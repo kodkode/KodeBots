@@ -97,6 +97,9 @@ CREATE TABLE IF NOT EXISTS pages (
 CREATE TABLE IF NOT EXISTS inbox (
   id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS phone_devices (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL, created INTEGER NOT NULL, last_seen INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS groups (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL, read_at INTEGER NOT NULL DEFAULT 0
 );
@@ -203,6 +206,7 @@ export function hasRule(botId: string, kind: string, pattern: string): boolean {
 const DEFAULTS: Record<string, string> = {
   // Tokens (input + output, all Bots) per day after which unattended work pauses. Chat is never blocked.
   daily_cap: "2000000",
+  phone_access: "0",   // the separate, paired-phone listener: off until switched on in Settings
   about_you: "",       // facts about the user shared by every Bot
   // When a conversation's requests grow past this many tokens, the Bot writes itself handover notes and
   // a fresh conversation starts from them. Keeps cost per message from growing without limit. 0 = never.

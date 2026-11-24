@@ -57,6 +57,10 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   or email (a dedicated IMAP/SMTP mailbox). Chat apps are paired with a one-time code; email is accepted only
   from listed addresses that the mail provider authenticated. Approvals are never answered over a channel.
   Nothing is exposed to the internet: all three connect outward.
+- `server/mobile.ts`: phone access for the iPhone app in `ios/`. A separate HTTPS listener (main port + 10),
+  off by default, for paired phones on the same network. The phone pins the Mac's certificate fingerprint
+  from pairing; each phone has its own token (only a hash is stored) and can be removed. A phone can list
+  Bots, read and send chat, stop a Bot and allow-once or deny a card. Nothing else is served there.
 - `server/team-tools.ts`: Bot-to-Bot messages (one hop only: a Bot woken by a Bot cannot hand work on) and Pages.
 - Auto Review (on for new Bots, switchable per Bot): a model checks each action before it runs and lets low-risk ones
   through; everything else, and any failed or unclear check, still shows a card. Rules are under Settings.

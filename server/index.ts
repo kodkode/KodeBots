@@ -7,6 +7,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { TEMPLATES } from "./templates.ts";
 import { anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, stopBot, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, type Group } from "./groups.ts";
+import { applyPhoneAccess, phoneStatus, removeDevice, setPhoneAccess, startPhonePairing } from "./mobile.ts";
 import { channelStatus, configure, removeChannel, startChannels, startPairing } from "./channels.ts";
 import { listLogins, rememberTransient, removeLogin, saveLogin, siteOf, updateLogin } from "./vault.ts";
 import type { ImageInput } from "./providers/types.ts";
@@ -339,6 +340,16 @@ const routes: [string, RegExp, Route][] = [
     if (!resolveSecureForm(m[1], a.cancel ? null : { username: a.username, password: a.password, save: a.save })) throw new HttpError(410, "This form is no longer waiting.");
     return {};
   }],
+  // Phone access (see mobile.ts). These routes only switch it on or off and manage paired phones;
+  // the phone itself talks to the separate listener.
+  ["GET", /^\/api\/phone$/, () => phoneStatus()],
+  ["PUT", /^\/api\/phone$/, async (_m, req) => { setPhoneAccess(parse(z.object({ enabled: z.boolean() }), await body(req)).enabled); return phoneStatus(); }],
+  ["POST", /^\/api\/phone\/pair$/, async () => {
+    if (!phoneStatus().listening) throw new HttpError(400, "Switch phone access on first.");
+    return startPhonePairing();
+  }],
+  ["DELETE", /^\/api\/phone\/devices\/([\w-]+)$/, (m) => { removeDevice(m[1]); return phoneStatus(); }],
+
   // Channels: tokens and passwords go in, never out. Status only.
   ["GET", /^\/api\/channels$/, () => channelStatus()],
   ["PUT", /^\/api\/channels\/(telegram|slack|email)$/, async (m, req) => {
@@ -661,5 +672,6 @@ setRedirectBase(`http://localhost:${PORT}`);
 server.listen(PORT, "127.0.0.1", () => {
   startScheduler();
   startChannels();
+  applyPhoneAccess();
   console.log(`BotClaw is running at http://localhost:${PORT}`);
 });

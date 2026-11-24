@@ -151,6 +151,26 @@ console.log("-- Bot behaviour (mock model)");
       } finally { await call("DELETE", `/api/groups/${g}`); }
     }
 
+    // Phone access: a separate door that gives nothing away without a paired phone's token.
+    {
+      const https = await import("node:https");
+      const hit = (path: string, token?: string) => new Promise<number>((resolve) => {
+        const rq = https.request({ host: "127.0.0.1", port: PORT + 10, path, method: "GET", rejectUnauthorized: false, headers: token ? { authorization: `Bearer ${token}` } : {} }, (rs) => { rs.resume(); resolve(rs.statusCode ?? 0); });
+        rq.on("error", () => resolve(0)); rq.end();
+      });
+      await call("PUT", "/api/phone", { enabled: false }); await wait(400);
+      check("phone access is off unless switched on", (await hit("/m/state")) === 0);
+      await call("PUT", "/api/phone", { enabled: true }); await wait(800);
+      check("the phone door refuses requests without a paired phone's token", (await hit("/m/state")) === 401 && (await hit("/m/state", "x".repeat(43))) === 401);
+      check("the phone door does not serve the main app's routes", (await hit("/api/state")) === 401 && (await hit("/api/vault")) === 401);
+      const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+      if (lan) {
+        const out = await sh(`curl -sk -m 5 -o /dev/null -w '%{http_code}' https://${lan}:${PORT + 10}/m/state; curl -s -m 4 -o /dev/null -w ' %{http_code}' http://${lan}:${PORT}/api/state`, true);
+        check("from the Bots' shell the phone door still needs a token, and the main app is not on the network address", /^(401|000) 000$/.test(out.out), out.out);
+      }
+      await call("PUT", "/api/phone", { enabled: false });
+    }
+
     // Webhook routines need their key.
     const r = (await call("POST", `/api/bots/${c}/routines`, { name: "hook", prompt: "remember hook ran", kind: "webhook" })).json;
     const post = async (auth?: string) => (await fetch(`${origin}/hooks/${r.id}`, { method: "POST", body: "x", headers: auth ? { authorization: auth } : {} })).status;

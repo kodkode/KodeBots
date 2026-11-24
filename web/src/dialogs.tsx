@@ -116,7 +116,7 @@ export function Palette({ state, onClose, onPick, onAction }: {
 
 // ---------------------------------------------------------------- Settings
 
-const PANES = ["General", "Auto Review", "Computer", "Vault", "Channels", "Models & keys", "Usage"] as const;
+const PANES = ["General", "Auto Review", "Computer", "Vault", "Channels", "Phone", "Models & keys", "Usage"] as const;
 type Pane = typeof PANES[number];
 
 export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
@@ -134,6 +134,7 @@ export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
           {pane === "Computer" && <Computer onError={onError} refresh={refresh} />}
           {pane === "Vault" && <Vault onError={onError} />}
           {pane === "Channels" && <Channels state={state} onError={onError} />}
+          {pane === "Phone" && <Phone onError={onError} />}
           {pane === "Models & keys" && <Keys state={state} refresh={refresh} />}
           {pane === "Usage" && <Usage state={state} save={save} />}
         </div>
@@ -324,6 +325,62 @@ function Channels({ state, onError }: { state: State; onError: (m: string) => vo
         <div className="row between"><strong>WhatsApp</strong><span className="pill">Not built</span></div>
         <p className="muted small">Skipped for now. WhatsApp's official route needs a business number and a public web address for this Mac; the unofficial route links your personal account and can get it banned.</p>
       </section>
+    </>
+  );
+}
+
+const groups4 = (hex: string) => hex.toUpperCase().match(/.{1,4}/g)?.join(" ") ?? "";
+
+function Phone({ onError }: { onError: (m: string) => void }) {
+  const [st, setSt] = useState<any>(null);
+  const [pair, setPair] = useState<any>(null);
+  const load = () => api("GET", "/api/phone").then(setSt).catch((e) => onError(e.message));
+  useEffect(() => { void load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, []); // eslint-disable-line
+  // Once a new phone shows up in the list, the pairing code has been used.
+  const count = st?.devices.length ?? 0;
+  useEffect(() => { setPair(null); }, [count]);
+  if (!st) return <p className="muted small">Loading…</p>;
+  return (
+    <>
+      <section>
+        <h3>Phone</h3>
+        <p className="muted small">
+          Lets the BotClaw iPhone app talk to this Mac while both are on the same network. It is a separate, encrypted door that only paired phones can use,
+          and a phone can only see your Bots, chat with them, stop them and answer approval cards. Keys, the vault, connectors, files and settings stay on the Mac.
+        </p>
+        <div className="setting">
+          <span>Phone access<br /><span className="muted small">{st.listening ? `On. Listening at ${st.address || "this Mac"}, port ${st.port}.` : "Off. Nothing outside this Mac can reach BotClaw."}</span></span>
+          <input type="checkbox" role="switch" checked={st.enabled} aria-label="Phone access" onChange={(e) => api("PUT", "/api/phone", { enabled: e.target.checked }).then(setSt).catch((er) => onError(er.message))} />
+        </div>
+      </section>
+      {st.listening && (
+        <section>
+          <h3>Paired phones</h3>
+          {st.devices.length === 0 && <p className="muted small">None yet.</p>}
+          {st.devices.map((d: any) => (
+            <div className="line" key={d.id}>
+              <span>{d.name} <span className="muted small">· last seen {new Date(d.last_seen).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span></span>
+              <button className="link" onClick={() => { if (confirm(`Remove ${d.name}? It will have to be paired again.`)) void api("DELETE", `/api/phone/devices/${d.id}`).then(setSt); }}>Remove</button>
+            </div>
+          ))}
+          {pair ? (
+            <div className="pairing">
+              <div className="qr" dangerouslySetInnerHTML={{ __html: pair.qr }} />
+              <div className="form">
+                <p className="small">In the iPhone app, scan this code, or type these in. The code works once, for 10 minutes.</p>
+                <div className="kv"><span className="muted">Mac address</span><code>{pair.host}</code></div>
+                <div className="kv"><span className="muted">Port</span><code>{pair.port}</code></div>
+                <div className="kv"><span className="muted">Pairing code</span><code className="code-big">{pair.code}</code></div>
+                <div className="kv"><span className="muted">Check on the phone</span><code>{groups4(pair.fp.slice(0, 16))}</code></div>
+                <p className="muted small">When you type the details in, the phone shows a short check code. Only continue if it matches the one above: that proves the phone reached this Mac and not something pretending to be it.</p>
+                <div><button onClick={() => setPair(null)}>Done</button></div>
+              </div>
+            </div>
+          ) : (
+            <div><button className="primary" onClick={() => api("POST", "/api/phone/pair", {}).then(setPair).catch((e) => onError(e.message))}>Pair a phone</button></div>
+          )}
+        </section>
+      )}
     </>
   );
 }

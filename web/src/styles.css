@@ -349,3 +349,10 @@ label.check.small { font-size: 12.500px; margin: 0; }
 /* Teach a task */
 .steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; font-size: 13px; }
 .steps li > span { margin-right: 10px; }
+
+/* Phone pairing */
+.pairing { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; align-items: start; }
+.qr { background: #fff; border-radius: 12px; padding: 8px; line-height: 0; }
+.qr svg { width: 100%; height: auto; display: block; }
+.kv { display: grid; grid-template-columns: 130px 1fr; gap: 8px; align-items: baseline; font-size: 13px; }
+@media (max-width: 760px) { .pairing { grid-template-columns: 1fr; } }
