@@ -52,7 +52,7 @@ export function PrimaryIntro({ state, onClose, onPick, onCreate }: { state: Stat
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal intro" role="dialog" aria-label="Introducing Primary Bot">
-        <span className="intro-avatar"><Avatar bot={{ id: "intro", name: "P", color: "#1b1b1b", shape: "circle", avatar: 0 }} size={64} /><span className="intro-star"><Icon name="star" size={12} /></span></span>
+        <span className="intro-avatar"><Avatar bot={{ id: "intro", name: "P", color: "var(--intro-face)", shape: "circle", avatar: 0 }} size={64} /><span className="intro-star"><Icon name="star" size={12} /></span></span>
         <h2>Introducing Primary Bot</h2>
         <p className="muted">Your primary Bot works proactively. It is your go-to for everyday tasks, hands work to your other Bots, and checks in when it needs your help.</p>
         {choosing ? (

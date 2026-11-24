@@ -327,3 +327,5 @@ label.field, .form > label.field { display: flex; flex-direction: column; gap: 4
 .msg.user .tag.via { color: inherit; opacity: 0.6; }
 .settings-body section.card { gap: 10px; }
 label.check.small { font-size: 12.500px; margin: 0; }
+:root, [data-theme="dark"] { --intro-face: #4a4a4a; }
+[data-theme="light"] { --intro-face: #1b1b1b; }
