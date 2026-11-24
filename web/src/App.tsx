@@ -4,9 +4,18 @@ import { Avatar, Icon, Menu, type MenuItem } from "./ui.tsx";
 import { Chat } from "./chat.tsx";
 import { RightPanel, type PanelTab } from "./panels.tsx";
 import { Connectors } from "./connectors.tsx";
-import { NewBot, Palette, SettingsDialog } from "./dialogs.tsx";
+import { NewBot, Palette, PrimaryIntro, SettingsDialog } from "./dialogs.tsx";
 
-type ModalName = "new" | "settings" | "connectors" | "palette" | null;
+type ModalName = "new" | "new-primary" | "settings" | "connectors" | "palette" | "primary" | null;
+
+// Sidebar time, as the reference shows it: a clock time today, then "Yesterday", then a short date.
+function shortTime(ts: number) {
+  if (!ts) return "";
+  const d = new Date(ts), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  return d.toDateString() === y.toDateString() ? "Yesterday" : `${d.getMonth() + 1}/${d.getDate()}`;
+}
 
 function notify(bot: Bot, body: string) {
   if (!bot.notifications || typeof Notification === "undefined" || Notification.permission !== "granted") return;
@@ -108,6 +117,12 @@ export function App() {
     return () => { es.close(); clearTimeout(reload); };
   }, [loadDetail, loadState, refresh]);
 
+  // Offer a primary Bot once, when there are Bots and none has the role.
+  const needsPrimary = !!state && state.bots.length > 0 && !state.bots.some((b) => b.is_primary);
+  useEffect(() => {
+    if (needsPrimary && !localStorage.getItem("botclaw.primaryIntro")) setModal((m) => m ?? "primary");
+  }, [needsPrimary]);
+
   // Shortcuts a browser tab lets a page have.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -158,18 +173,24 @@ export function App() {
     });
   };
 
-  const status = (b: Bot) =>
+  const mark = (b: Bot) =>
     b.attention ? <span className="badge" title="Needs your OK">!</span>
-      : b.running ? <span className="dot working" title="Working" />
-        : b.unread && b.id !== selected ? <span className="dot unread" title="Unread" /> : null;
+      : b.unread && b.id !== selected ? <span className="dot unread" title="Unread" /> : null;
+  const face = (b: Bot, size: number) => (
+    <span className="face"><Avatar bot={b} size={size} />{b.running && <span className="dot working" title="Working" />}</span>
+  );
   const row = (b: Bot) => (
     <button key={b.id} className={"bot-row" + (b.id === selected ? " active" : "")} onClick={() => setSelected(b.id)} onContextMenu={(e) => botMenu(b, e)} title={compact ? b.name : undefined}>
-      <Avatar bot={b} size={34} />
+      {face(b, 34)}
       <span className="bot-text">
-        <span className="bot-name">{b.name.trim()}{b.is_primary ? <span className="star" title="Primary Bot"><Icon name="star" size={11} /></span> : null}</span>
+        <span className="bot-line">
+          <span className="bot-name">{b.name.trim()}</span>
+          {b.is_primary ? <span className="star" title="Primary Bot"><Icon name="star" size={11} /></span> : null}
+          {b.label && <span className="label-chip">{b.label}</span>}
+          <span className="bot-time">{mark(b) ?? shortTime(b.lastTs)}</span>
+        </span>
         <span className="bot-preview">{b.running ? "Working…" : b.preview || "No messages yet"}</span>
       </span>
-      {status(b)}
     </button>
   );
 
@@ -186,7 +207,7 @@ export function App() {
             <div className="tiles">
               {groups.pinned.map((b) => (
                 <button key={b.id} className={"tile" + (b.id === selected ? " active" : "")} onClick={() => setSelected(b.id)} onContextMenu={(e) => botMenu(b, e)}>
-                  <span className="tile-avatar"><Avatar bot={b} size={compact ? 34 : 52} />{status(b)}</span>
+                  <span className="tile-avatar">{face(b, compact ? 34 : 54)}{mark(b)}</span>
                   <span className="tile-name">{b.name.trim()}</span>
                 </button>
               ))}
@@ -231,7 +252,15 @@ export function App() {
         <RightPanel tab={panel} setTab={setPanel} bot={bot} detail={detail} state={state} tick={tick} refresh={refresh} onError={setError} />
       )}
 
-      {modal === "new" && <NewBot state={state} onClose={() => setModal(null)} onCreated={async (id) => { await loadState(); setSelected(id); setModal(null); }} />}
+      {(modal === "new" || modal === "new-primary") && (
+        <NewBot state={state} makePrimary={modal === "new-primary"} startTemplate={modal === "new-primary" ? "Chief of Staff" : undefined}
+          onClose={() => setModal(null)} onCreated={async (id) => { await loadState(); setSelected(id); setModal(null); }} />
+      )}
+      {modal === "primary" && (
+        <PrimaryIntro state={state} onClose={() => { localStorage.setItem("botclaw.primaryIntro", "seen"); setModal(null); }}
+          onPick={(id) => { localStorage.setItem("botclaw.primaryIntro", "seen"); setModal(null); setSelected(id); act(api("POST", `/api/bots/${id}/primary`, {})); }}
+          onCreate={() => { localStorage.setItem("botclaw.primaryIntro", "seen"); setModal("new-primary"); }} />
+      )}
       {modal === "connectors" && <Connectors state={state} refresh={refresh} close={() => setModal(null)} />}
       {modal === "settings" && <SettingsDialog state={state} refresh={refresh} onClose={() => setModal(null)} onError={setError} openBot={(id) => { setSelected(id); setModal(null); }} />}
       {modal === "palette" && <Palette state={state} onClose={() => setModal(null)} onPick={(id) => { setSelected(id); setModal(null); }} onAction={(m) => setModal(m)} />}

@@ -285,3 +285,41 @@ details.card summary { cursor: pointer; }
   .provider { grid-template-columns: 1fr 1fr; }
 }
 .panel-body section.row { flex-direction: row; justify-content: center; }
+
+/* --- Second design pass, from screenshots of the real app (DESIGN.md) --- */
+.face { position: relative; display: inline-flex; flex: none; }
+.face .dot.working { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border: 2px solid var(--side); box-sizing: content-box; }
+.bot-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.bot-name { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.bot-time { margin-left: auto; padding-left: 6px; font-size: 11.500px; color: var(--muted); font-weight: 400; flex: none; display: inline-flex; align-items: center; }
+.label-chip { font-size: 10.500px; font-weight: 500; color: var(--muted); background: var(--raised); border-radius: 5px; padding: 0 5px; flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact .face .dot.working { display: block; }
+.identity { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 4px 0 6px; }
+.shape-row { gap: 8px; }
+.swatch { width: 20px; height: 20px; border: 0; outline: 2px solid transparent; outline-offset: 2px; }
+.swatch.active { outline-color: var(--text); border: 0; }
+.shape { width: 36px; height: 36px; border-radius: 9px; border: 1.500px solid transparent; }
+.shape.active { background: transparent; border-color: var(--text); }
+label.field, .form > label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12.500px; color: var(--muted); }
+.field-label { font-size: 12.500px; color: var(--muted); }
+.box { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.subhead { display: grid; grid-template-columns: 30px 1fr 30px; align-items: center; text-align: center; }
+.suggestions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.suggestion { border-radius: 14px; padding: 10px 12px; display: flex; gap: 10px; align-items: center; text-align: left; white-space: normal; font-weight: 400; }
+.suggestion > span { display: flex; flex-direction: column; min-width: 0; }
+.suggestion.on { border-color: var(--text); background: var(--surface); }
+.modal.intro { max-width: 380px; align-items: center; text-align: center; gap: 12px; padding: 26px 24px 18px; }
+.intro-avatar { position: relative; display: inline-flex; }
+.intro-star { position: absolute; right: -2px; bottom: -2px; width: 22px; height: 22px; border-radius: 50%; background: var(--warn); color: #201803; display: grid; place-items: center; border: 2px solid var(--bg); }
+.bob { display: inline-flex; animation: bob 1.300s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-3px) rotate(-4deg); } }
+.filecards { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.filecard { display: inline-flex; align-items: center; gap: 9px; background: color-mix(in srgb, currentColor 9%, transparent); border-radius: 12px; padding: 7px 12px 7px 8px; font-size: 13px; }
+.filecard-icon { width: 28px; height: 28px; border-radius: 8px; background: color-mix(in srgb, currentColor 12%, transparent); display: grid; place-items: center; }
+.catalog { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; }
+.catalog-row { display: flex; align-items: center; gap: 12px; padding: 6px 0; min-width: 0; }
+.catalog-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.app-icon { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; color: #fff; font-weight: 700; flex: none; }
+.composer { border-radius: 22px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
+.composer .round.live { background: var(--danger); color: #fff; animation: pulse 1.200s infinite; }
+@media (max-width: 760px) { .suggestions, .catalog { grid-template-columns: 1fr; } }

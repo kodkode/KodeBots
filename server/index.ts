@@ -23,7 +23,8 @@ const ORIGINS = new Set([...HOSTS].map((h) => `http://${h}`));
 
 // Claude model ids; other providers take whatever model name the user types.
 const CLAUDE_MODELS = ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"];
-const COLORS = ["#c2603a", "#3f7d6b", "#5b6fb5", "#a2527f", "#8a7a2e", "#3b7ea1"];
+const COLORS = ["#5f8df0", "#8b5cf6", "#6fc16d", "#e07f2e", "#de5598", "#6cb3a4", "#e3a637", "#d5534a", "#8a6a3c", "#777777"];
+const SHAPE_NAMES = ["circle", "blob", "square", "pill", "triangle", "hex", "cloud", "drop"] as const;
 
 class HttpError extends Error {
   status: number;
@@ -57,7 +58,7 @@ const botInput = z.object({
   network: z.boolean().default(false),
   browser: z.boolean().default(false),
   pinned: z.boolean().default(false), hidden: z.boolean().default(false),
-  section: z.string().max(40).default(""), shape: z.enum(["squircle", "circle", "hex", "shield", "drop", "flower"]).default("squircle"),
+  section: z.string().max(40).default(""), shape: z.enum(SHAPE_NAMES).default("circle"), label: z.string().max(24).default(""),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   notifications: z.boolean().default(true), auto_review: z.boolean().default(false),
 });
@@ -132,15 +133,16 @@ const routes: [string, RegExp, Route][] = [
   })],
 
   ["POST", /^\/api\/bots$/, async (_m, req) => {
-    const b = parse(botInput, await body(req));
+    const raw = await body(req);
+    const b = parse(botInput, raw);
     if (!get("SELECT 1 FROM providers WHERE id = ?", b.provider_id)) throw new HttpError(400, "unknown provider");
     const id = uid();
     const count = all("SELECT id FROM bots").length;
     const color = b.color ?? COLORS[count % COLORS.length];
-    const shapes = ["squircle", "circle", "hex", "shield", "drop", "flower"];
+    const shapes = SHAPE_NAMES;
     run("INSERT INTO bots (id, name, color, job, provider_id, model, effort, network, browser, shape, is_primary, created, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id, b.name, color, b.job, b.provider_id, b.model, b.effort, b.network ? 1 : 0, b.browser ? 1 : 0,
-      shapes[count % shapes.length], count === 0 ? 1 : 0, Date.now(), Date.now()); // the first Bot starts as the primary one
+      raw.shape ? b.shape : shapes[count % shapes.length], count === 0 ? 1 : 0, Date.now(), Date.now()); // the first Bot starts as the primary one
     return { id };
   }],
   ["GET", /^\/api\/bots\/([\w-]+)$/, (m) => {
@@ -174,9 +176,9 @@ const routes: [string, RegExp, Route][] = [
       ...Object.fromEntries(Object.entries(sent).filter(([k]) => k in raw)), // schema defaults must not overwrite
     } as z.infer<typeof botInput>;
     if (!get("SELECT 1 FROM providers WHERE id = ?", b.provider_id)) throw new HttpError(400, "unknown provider");
-    run("UPDATE bots SET name = ?, job = ?, provider_id = ?, model = ?, effort = ?, network = ?, browser = ?, pinned = ?, hidden = ?, section = ?, shape = ?, color = ?, notifications = ?, auto_review = ? WHERE id = ?",
+    run("UPDATE bots SET name = ?, job = ?, provider_id = ?, model = ?, effort = ?, network = ?, browser = ?, pinned = ?, hidden = ?, section = ?, shape = ?, color = ?, notifications = ?, auto_review = ?, label = ? WHERE id = ?",
       b.name, b.job, b.provider_id, b.model, b.effort, b.network ? 1 : 0, b.browser ? 1 : 0, b.pinned ? 1 : 0, b.hidden ? 1 : 0,
-      b.section.trim(), b.shape, b.color ?? cur.color, b.notifications ? 1 : 0, b.auto_review ? 1 : 0, m[1]);
+      b.section.trim(), b.shape, b.color ?? cur.color, b.notifications ? 1 : 0, b.auto_review ? 1 : 0, b.label.trim(), m[1]);
     return {};
   }],
   ["DELETE", /^\/api\/bots\/([\w-]+)$/, (m) => {

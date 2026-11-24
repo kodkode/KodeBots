@@ -4,7 +4,7 @@ export type BotRow = {
   id: string; name: string; color: string; job: string; provider_id: string; model: string;
   effort: string; network: number; browser: number; created: number;
   pinned: number; hidden: number; section: string; shape: string; avatar: number; is_primary: number;
-  notifications: number; auto_review: number; read_at: number;
+  notifications: number; auto_review: number; read_at: number; label: string;
 };
 
 // What a tool asks permission for. `rule`, when present, is what "Always allow" would save.

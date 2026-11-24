@@ -1,7 +1,7 @@
 export type Bot = {
   id: string; name: string; color: string; job: string; provider_id: string; model: string; effort: string;
   network: number; browser: number; pinned: number; hidden: number; section: string; shape: string; avatar: number;
-  is_primary: number; notifications: number; auto_review: number;
+  is_primary: number; notifications: number; auto_review: number; label: string;
   running: boolean; queued: number; attention: boolean; unread: boolean; preview: string; lastTs: number;
 };
 export type Provider = { id: string; name: string; kind: string; base_url: string | null; hasKey: boolean };

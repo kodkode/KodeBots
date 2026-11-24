@@ -28,7 +28,7 @@ function ItemView({ item, bot, onError, openPages }: { item: Item; bot: Bot; onE
           {d.origin === "webhook" && <div className="tag">Webhook · {d.routineName}</div>}
           {d.origin === "bot" && <div className="tag">From {d.from}</div>}
           {withMentions(d.text)}
-          {d.files?.length > 0 && <div className="chips">{d.files.map((f: string) => <span className="chip" key={f}><Icon name="file" size={12} />{f.replace(/^uploads\/[a-z0-9]+-/, "")}</span>)}</div>}
+          {d.files?.length > 0 && <div className="filecards">{d.files.map((f: string) => <span className="filecard" key={f}><span className="filecard-icon"><Icon name="file" size={15} /></span>{f.replace(/^uploads\/[a-z0-9]+-/, "")}</span>)}</div>}
         </div>
       );
     case "assistant":
@@ -215,7 +215,7 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
           })}
           {stream.text && <div className="msg bot"><Md>{stream.text}</Md></div>}
           {bot.running && !stream.text && !waiting && (
-            <div className="activity"><span className="pulse" /><span>{stream.activity || "Working"}</span>{stream.thinking && <span className="activity-detail">{stream.thinking.slice(-120)}</span>}</div>
+            <div className="activity"><span className="bob"><Avatar bot={bot} size={22} /></span><span>{stream.activity || "Working"}</span>{stream.thinking && <span className="activity-detail">{stream.thinking.slice(-120)}</span>}</div>
           )}
           {bot.queued > 0 && <div className="divider">{bot.queued} message{bot.queued === 1 ? "" : "s"} waiting for {bot.name.trim()} to finish</div>}
         </div>
@@ -252,11 +252,10 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
                 }
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
               }} />
+            {Speech && <button className={"round" + (listening ? " live" : "")} onClick={dictate} aria-label={listening ? "Stop voice input" : "Start voice input"} title="Voice input"><Icon name="mic" /></button>}
             {bot.running && !hasText
               ? <button className="round solid" onClick={() => api("POST", `/api/bots/${bot.id}/stop`, {}).catch((e) => onError(e.message))} aria-label="Stop" title="Stop"><Icon name="stop" /></button>
-              : hasText || !Speech
-                ? <button className="round solid" disabled={!hasText || uploading > 0} onClick={send} aria-label="Send" title={bot.running ? "Send (waits until the Bot is free)" : "Send"}><Icon name="send" /></button>
-                : <button className={"round solid" + (listening ? " live" : "")} onClick={dictate} aria-label={listening ? "Stop voice input" : "Start voice input"} title="Voice input"><Icon name="mic" /></button>}
+              : <button className="round solid" disabled={!hasText || uploading > 0} onClick={send} aria-label="Send" title={bot.running ? "Send (waits until the Bot is free)" : "Send"}><Icon name="send" /></button>}
           </div>
         </div>
       </footer>

@@ -148,8 +148,8 @@ export type BotValues = { name: string; job: string; provider_id: string; model:
 
 // `initial` is an existing Bot being edited (Save stays off until something changes).
 // `start` only pre-fills a new Bot, for example from a template.
-export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel }: {
-  state: State; initial?: BotValues; start?: BotValues; submitLabel: string; onSubmit: (v: BotValues) => Promise<void>; onCancel?: () => void;
+export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel, onName }: {
+  state: State; initial?: BotValues; start?: BotValues; submitLabel: string; onSubmit: (v: BotValues) => Promise<void>; onCancel?: () => void; onName?: (name: string) => void;
 }) {
   const [v, setV] = useState<BotValues>(initial ?? start ?? { name: "", job: "", provider_id: "anthropic", model: state.claudeModels[0], effort: "medium", network: false, browser: false });
   const [err, setErr] = useState("");
@@ -168,7 +168,7 @@ export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel
       setBusy(true); setErr("");
       try { await onSubmit(v); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
     }}>
-      <label>Name<input value={v.name} onChange={(e) => set({ name: e.target.value })} placeholder="Chief of Staff" required /></label>
+      <label>Name<input value={v.name} onChange={(e) => { set({ name: e.target.value }); onName?.(e.target.value); }} placeholder="New Bot" required /></label>
       <label>Job
         <textarea rows={4} value={v.job} onChange={(e) => set({ job: e.target.value })} placeholder="One job: what this Bot is responsible for, where it should look, and what it must ask before doing." />
       </label>
@@ -206,34 +206,100 @@ export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel
 const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "site-read": "Read", "site-act": "Click and type on" };
 const fmt = (ts: number) => new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-function RoutineCard({ r, bot, call }: { r: Routine; bot: Bot; call: (m: string, u: string, b?: unknown) => Promise<any> }) {
-  const [edit, setEdit] = useState<{ name: string; prompt: string } | null>(null);
+type Draft = { name: string; prompt: string; kind: "daily" | "interval" | "webhook"; time: string; minutes: number };
+const draftOf = (r?: Routine): Draft => r
+  ? { name: r.name, prompt: r.prompt, kind: r.kind === "webhook" ? "webhook" : r.schedule?.type === "daily" ? "daily" : "interval", time: r.schedule?.time ?? "08:00", minutes: r.schedule?.minutes ?? 60 }
+  : { name: "", prompt: "", kind: "daily", time: "08:00", minutes: 60 };
+
+// One routine, laid out like the reference: Active switch, Delete, Test run, then name, instruction,
+// when it runs, and the run history.
+function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; call: (m: string, u: string, b?: unknown) => Promise<any>; onBack: () => void }) {
+  const [d, setD] = useState<Draft>(draftOf(r ?? undefined));
+  const [hookKey, setHookKey] = useState("");
+  const set = (patch: Partial<Draft>) => setD((cur) => ({ ...cur, ...patch }));
+  const schedule = d.kind === "daily" ? { type: "daily", time: d.time } : { type: "interval", minutes: Number(d.minutes) };
+  const dirty = JSON.stringify(d) !== JSON.stringify(draftOf(r ?? undefined));
+  const save = async () => {
+    if (r) await call("PATCH", `/api/routines/${r.id}`, { name: d.name, prompt: d.prompt, ...(r.kind === "schedule" ? { schedule } : {}) });
+    else {
+      const res = await call("POST", `/api/bots/${bot.id}/routines`, { name: d.name, prompt: d.prompt, ...(d.kind === "webhook" ? { kind: "webhook" } : { kind: "schedule", schedule }) });
+      if (res.hookKey) setHookKey(res.hookKey); else onBack();
+    }
+  };
   return (
-    <div className="card">
-      <div className="row between"><strong>{r.name}</strong><span className="muted small">{r.enabled ? r.scheduleText : "paused"}</span></div>
-      {edit ? (
-        <div className="form">
-          <input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} aria-label="Routine name" />
-          <textarea rows={4} value={edit.prompt} onChange={(e) => setEdit({ ...edit, prompt: e.target.value })} aria-label="What the Bot should do" />
-          <div className="row"><button className="primary" onClick={() => call("PATCH", `/api/routines/${r.id}`, edit).then(() => setEdit(null))}>Save</button><button onClick={() => setEdit(null)}>Cancel</button></div>
-        </div>
-      ) : <p className="small clamp">{r.prompt}</p>}
-      {r.hookUrl && <p className="muted small">POST to <code>{r.hookUrl}</code> with the key as a Bearer token.</p>}
-      {r.enabled && r.next_run ? <p className="muted small">Next run {fmt(r.next_run)}</p> : null}
-      {!edit && (
-        <div className="row">
-          <button onClick={() => call("POST", `/api/routines/${r.id}/run`, {})}>Test</button>
-          <button onClick={() => call("PATCH", `/api/routines/${r.id}`, { enabled: !r.enabled })}>{r.enabled ? "Pause" : "Resume"}</button>
-          <button onClick={() => setEdit({ name: r.name, prompt: r.prompt })}>Edit</button>
-          <button onClick={() => { if (confirm(`Delete the routine "${r.name}"?`)) void call("DELETE", `/api/routines/${r.id}`); }}>Delete</button>
+    <div className="panel-body">
+      <div className="subhead">
+        <button className="round quiet" onClick={onBack} aria-label="Back to details"><Icon name="back" /></button>
+        <strong>{r ? "Routine" : "New routine"}</strong><span />
+      </div>
+      {r && (
+        <div className="row between">
+          <label className="row"><input type="checkbox" role="switch" checked={!!r.enabled} onChange={() => void call("PATCH", `/api/routines/${r.id}`, { enabled: !r.enabled }).catch(() => {})} /><span>{r.enabled ? "Active" : "Paused"}</span></label>
+          <span className="row">
+            <button onClick={() => { if (confirm(`Delete the routine "${r.name}"?`)) void call("DELETE", `/api/routines/${r.id}`).then(onBack).catch(() => {}); }}>Delete</button>
+            <button className="primary" onClick={() => void call("POST", `/api/routines/${r.id}/run`, {}).catch(() => {})}>Test run</button>
+          </span>
         </div>
       )}
-      {r.runs.length > 0 && (
-        <details className="runs">
-          <summary>Last {r.runs.length} run{r.runs.length === 1 ? "" : "s"}</summary>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); void save().catch(() => {}); }}>
+        <label>Name<input value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder="Daily review" required /></label>
+        <label>Instruction<textarea rows={6} value={d.prompt} onChange={(e) => set({ prompt: e.target.value })} placeholder="What the Bot should do each time. Write it to stand alone." required /></label>
+        <div className="field-label">When to run</div>
+        <div className="box">
+          {r?.kind === "webhook" ? (
+            <p className="small">When its webhook is called. POST to <code>{r.hookUrl}</code> with the routine's key as a Bearer token.</p>
+          ) : (
+            <div className="row">
+              <select value={d.kind} onChange={(e) => set({ kind: e.target.value as Draft["kind"] })} aria-label="When it runs">
+                <option value="daily">Every day at</option><option value="interval">Every N minutes</option>
+                {!r && <option value="webhook">When a webhook is called</option>}
+              </select>
+              {d.kind === "daily" && <input type="time" value={d.time} onChange={(e) => set({ time: e.target.value })} required aria-label="Time" />}
+              {d.kind === "interval" && <input type="number" min={5} value={d.minutes} onChange={(e) => set({ minutes: Number(e.target.value) })} required aria-label="Minutes" />}
+            </div>
+          )}
+          {r?.enabled && r.next_run ? <p className="muted small">Next run {fmt(r.next_run)}</p> : null}
+        </div>
+        {hookKey && (
+          <div className="note">Key for this webhook, shown only once: <code>{hookKey}</code>
+            <div className="row"><button type="button" onClick={() => { void navigator.clipboard.writeText(hookKey); }}>Copy</button><button type="button" onClick={onBack}>Done</button></div>
+          </div>
+        )}
+        {!hookKey && <div className="row end"><button className="primary" disabled={!dirty}>{r ? "Save" : "Create routine"}</button></div>}
+      </form>
+      {r && (
+        <section>
+          <div className="field-label">Run history</div>
+          {r.runs.length === 0 && <p className="muted small">No runs yet</p>}
           {r.runs.map((x) => <div key={x.ts} className="run"><span className={"run-status " + x.status}>{x.status}</span><span className="muted">{fmt(x.ts)}</span><span className="clamp1">{x.summary}</span></div>)}
-        </details>
+        </section>
       )}
+    </div>
+  );
+}
+
+// Big preview, colour row, shape row: the same picker when creating a Bot and when editing one.
+export function AvatarPicker({ bot, onChange, onUpload }: {
+  bot: Pick<Bot, "id" | "name" | "color" | "shape" | "avatar">; onChange: (patch: { color?: string; shape?: string }) => void; onUpload?: (f: File) => void;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <div className="identity">
+      <Avatar bot={bot} size={84} />
+      <div className="shape-row">
+        {COLORS.map((c) => <button type="button" key={c} className={"swatch" + (bot.color.toLowerCase() === c ? " active" : "")} style={{ background: c }} onClick={() => onChange({ color: c })} aria-label={`Colour ${c}`} />)}
+      </div>
+      <div className="shape-row">
+        {Object.keys(SHAPES).map((s) => (
+          <button type="button" key={s} className={"shape" + (bot.shape === s && !bot.avatar ? " active" : "")} onClick={() => onChange({ shape: s })} aria-label={`Shape: ${s}`}>
+            <Avatar bot={{ ...bot, id: `pick-${s}`, shape: s, avatar: 0 }} size={26} />
+          </button>
+        ))}
+        {onUpload && <>
+          <button type="button" className="pill" onClick={() => picker.current?.click()}>Upload</button>
+          <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onUpload(f); e.target.value = ""; }} />
+        </>}
+      </div>
     </div>
   );
 }
@@ -241,31 +307,18 @@ function RoutineCard({ r, bot, call }: { r: Routine; bot: Bot; call: (m: string,
 function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
   const call = (method: string, url: string, body?: unknown) => api(method, url, body).then((r) => refresh().then(() => r)).catch((e) => { onError(e.message); throw e; });
   const quiet = (p: Promise<unknown>) => { p.catch(() => {}); };
-  const [routine, setRoutine] = useState({ name: "", prompt: "", kind: "daily", time: "08:00", minutes: 60 });
-  const [hookKey, setHookKey] = useState<{ name: string; key: string } | null>(null);
-  const picker = useRef<HTMLInputElement>(null);
+  const [openRoutine, setOpenRoutine] = useState<string | null>(null); // routine id, or "new"
   const patch = (body: Record<string, unknown>) => quiet(call("PATCH", `/api/bots/${bot.id}`, body));
 
+  if (openRoutine) {
+    const r = detail.routines.find((x) => x.id === openRoutine) ?? null;
+    if (r || openRoutine === "new") return <RoutineView key={openRoutine} r={r} bot={bot} call={call} onBack={() => setOpenRoutine(null)} />;
+  }
   return (
     <div className="panel-body">
-      <section className="identity">
-        <Avatar bot={bot} size={72} />
-        <div className="shape-row">
-          {Object.keys(SHAPES).map((s) => (
-            <button key={s} className={"shape" + (bot.shape === s ? " active" : "")} onClick={() => patch({ shape: s })} aria-label={`Shape: ${s}`}>
-              <svg width="22" height="22" viewBox="0 0 100 100"><path d={SHAPES[s]} fill="currentColor" /></svg>
-            </button>
-          ))}
-        </div>
-        <div className="shape-row">
-          {COLORS.map((c) => <button key={c} className={"swatch" + (bot.color.toLowerCase() === c ? " active" : "")} style={{ background: c }} onClick={() => patch({ color: c })} aria-label={`Colour ${c}`} />)}
-          <button className="pill" onClick={() => picker.current?.click()}>Upload</button>
-          <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void upload(`/api/bots/${bot.id}/avatar`, f, "PUT").then(refresh).catch((er) => onError(er.message));
-            e.target.value = "";
-          }} />
-        </div>
+      <section>
+        <AvatarPicker bot={bot} onChange={patch} onUpload={(f) => void upload(`/api/bots/${bot.id}/avatar`, f, "PUT").then(refresh).catch((er) => onError(er.message))} />
+        <label className="field">Label<input defaultValue={bot.label} key={bot.label} maxLength={24} placeholder="A short tag shown next to the name, e.g. Daily" onBlur={(e) => { if (e.target.value.trim() !== bot.label) patch({ label: e.target.value.trim() }); }} /></label>
       </section>
 
       <section>
@@ -293,35 +346,15 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
       </section>
 
       <section>
-        <h3>Routines</h3>
+        <div className="row between"><h3>Routines</h3><button className="pill" onClick={() => setOpenRoutine("new")}>New routine</button></div>
         {detail.routines.length === 0 && <p className="muted small">None yet. Add one here, or ask in chat to set a routine.</p>}
-        {detail.routines.map((r) => <RoutineCard key={r.id} r={r} bot={bot} call={call} />)}
-        {hookKey && (
-          <div className="note">
-            Key for “{hookKey.name}”, shown only once: <code>{hookKey.key}</code>
-            <div className="row"><button onClick={() => { void navigator.clipboard.writeText(hookKey.key); }}>Copy</button><button onClick={() => setHookKey(null)}>Done</button></div>
-          </div>
-        )}
-        <form className="form" onSubmit={(e) => {
-          e.preventDefault();
-          const body = routine.kind === "webhook" ? { kind: "webhook" }
-            : { kind: "schedule", schedule: routine.kind === "daily" ? { type: "daily", time: routine.time } : { type: "interval", minutes: Number(routine.minutes) } };
-          quiet(call("POST", `/api/bots/${bot.id}/routines`, { name: routine.name, prompt: routine.prompt, ...body }).then((r) => {
-            if (r.hookKey) setHookKey({ name: routine.name, key: r.hookKey });
-            setRoutine((x) => ({ ...x, name: "", prompt: "" }));
-          }));
-        }}>
-          <input placeholder="Routine name" value={routine.name} onChange={(e) => setRoutine({ ...routine, name: e.target.value })} required />
-          <textarea rows={2} placeholder="What the Bot should do each time" value={routine.prompt} onChange={(e) => setRoutine({ ...routine, prompt: e.target.value })} required />
-          <div className="row">
-            <select value={routine.kind} onChange={(e) => setRoutine({ ...routine, kind: e.target.value })} aria-label="When it runs">
-              <option value="daily">Every day at</option><option value="interval">Every N minutes</option><option value="webhook">When a webhook is called</option>
-            </select>
-            {routine.kind === "daily" && <input type="time" value={routine.time} onChange={(e) => setRoutine({ ...routine, time: e.target.value })} required aria-label="Time" />}
-            {routine.kind === "interval" && <input type="number" min={5} value={routine.minutes} onChange={(e) => setRoutine({ ...routine, minutes: Number(e.target.value) })} required aria-label="Minutes" />}
-            <button>Add routine</button>
-          </div>
-        </form>
+        <div className="files">
+          {detail.routines.map((r) => (
+            <button key={r.id} className="file page" onClick={() => setOpenRoutine(r.id)}>
+              <span><Icon name="clock" size={14} /> {r.name}</span><span className="muted small">{r.enabled ? r.scheduleText : "paused"}</span>
+            </button>
+          ))}
+        </div>
       </section>
 
       <section>

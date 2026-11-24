@@ -2,27 +2,32 @@ import { useEffect, useRef, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import type { Bot } from "./api.ts";
 
-// BotClaw's own avatar set: six soft shapes in the Bot's colour, with its initial or an uploaded picture.
-export const SHAPES: Record<string, string> = {
-  squircle: "M50 4C82 4 96 18 96 50S82 96 50 96 4 82 4 50 18 4 50 4Z",
-  circle: "M50 4A46 46 0 1 1 50 96A46 46 0 1 1 50 4Z",
-  hex: "M58 7.5 86 23.7a16 16 0 0 1 8 13.9v24.8a16 16 0 0 1-8 13.9L58 92.5a16 16 0 0 1-16 0L14 76.3a16 16 0 0 1-8-13.9V37.6a16 16 0 0 1 8-13.9L42 7.5a16 16 0 0 1 16 0Z",
-  shield: "M50 5c14 8 26 10 38 10 4 0 6 2 6 6v24c0 24-18 42-40 50a12 12 0 0 1-8 0C24 87 6 69 6 45V21c0-4 2-6 6-6 12 0 24-2 38-10Z",
-  drop: "M50 4c6 0 10 5 16 14 12 17 24 30 24 46a40 40 0 0 1-80 0c0-16 12-29 24-46C40 9 44 4 50 4Z",
-  flower: "M50 5a24 24 0 0 1 22 14 24 24 0 0 1 9 37 24 24 0 0 1-14 33 24 24 0 0 1-34 0 24 24 0 0 1-14-33 24 24 0 0 1 9-37A24 24 0 0 1 50 5Z",
+// Avatars in the style the reference app uses: a flat shape in the Bot's colour with two tilted white
+// eye bars. The shapes are drawn here from scratch; an uploaded picture replaces the face.
+export const SHAPES: Record<string, { d: string; eye: [number, number] }> = {
+  circle: { d: "M50 4A46 46 0 1 1 50 96A46 46 0 1 1 50 4Z", eye: [57, 43] },
+  blob: { d: "M52 12c26-2 44 14 44 38 0 26-20 40-46 40C24 90 4 78 4 52 4 28 24 14 52 12Z", eye: [59, 46] },
+  square: { d: "M30 7h40c15 0 23 8 23 23v40c0 15-8 23-23 23H30C15 93 7 85 7 70V30C7 15 15 7 30 7Z", eye: [57, 43] },
+  pill: { d: "M30 23h40a27 27 0 0 1 0 54H30a27 27 0 0 1 0-54Z", eye: [62, 49] },
+  triangle: { d: "M50 9c5 0 8 3 11 8l31 54c6 10 0 19-11 19H19C8 90 2 81 8 71l31-54c3-5 6-8 11-8Z", eye: [53, 63] },
+  hex: { d: "M58 7.500 86 23.700a16 16 0 0 1 8 13.900v24.800a16 16 0 0 1-8 13.900L58 92.500a16 16 0 0 1-16 0L14 76.300a16 16 0 0 1-8-13.900V37.600a16 16 0 0 1 8-13.900L42 7.500a16 16 0 0 1 16 0Z", eye: [56, 45] },
+  cloud: { d: "M27 86a21 21 0 0 1-9-40 25 25 0 0 1 45-17 21 21 0 0 1 24 22 18 18 0 0 1-9 35Z", eye: [54, 57] },
+  drop: { d: "M50 4c6 0 10 5 16 14 12 17 24 30 24 46a40 40 0 0 1-80 0c0-16 12-29 24-46C40 9 44 4 50 4Z", eye: [53, 62] },
 };
-export const COLORS = ["#7c6cf0", "#5b8def", "#3fb6a8", "#63b36a", "#d9a23b", "#e0763a", "#d9534f", "#d4589b", "#8a8f98"];
+export const COLORS = ["#8a6a3c", "#d5534a", "#e07f2e", "#e3a637", "#6fc16d", "#6cb3a4", "#5f8df0", "#8b5cf6", "#de5598", "#777777"];
 
 export function Avatar({ bot, size = 32 }: { bot: Pick<Bot, "id" | "name" | "color" | "shape" | "avatar">; size?: number }) {
-  const path = SHAPES[bot.shape] ?? SHAPES.squircle;
+  const shape = SHAPES[bot.shape] ?? SHAPES.circle;
   const clip = `clip-${bot.id}-${size}`;
   return (
     <svg className="avatar" width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
-      <defs><clipPath id={clip}><path d={path} /></clipPath></defs>
-      <path d={path} fill={bot.color} />
+      <defs><clipPath id={clip}><path d={shape.d} /></clipPath></defs>
+      <path d={shape.d} fill={bot.color} />
       {bot.avatar
         ? <image href={`/api/bots/${bot.id}/avatar?v=${bot.avatar}`} width="100" height="100" preserveAspectRatio="xMidYMid slice" clipPath={`url(#${clip})`} />
-        : <text x="50" y="52" textAnchor="middle" dominantBaseline="central" fontSize="44" fontWeight="650" fill="rgba(0,0,0,0.72)">{bot.name.trim().charAt(0).toUpperCase() || "?"}</text>}
+        : <g transform={`translate(${shape.eye[0]} ${shape.eye[1]}) rotate(13)`} fill="#fff">
+            <rect x="-12" y="-10.500" width="9" height="21" rx="4.500" /><rect x="4" y="-10.500" width="9" height="21" rx="4.500" />
+          </g>}
     </svg>
   );
 }
@@ -41,6 +46,11 @@ const ICONS: Record<string, ReactNode> = {
   file: <><path d="M7 3h7l4 4v14H7Z" /><path d="M14 3v4h4" /></>,
   dots: <><circle cx="5" cy="12" r="1.4" fill="currentColor" /><circle cx="12" cy="12" r="1.4" fill="currentColor" /><circle cx="19" cy="12" r="1.4" fill="currentColor" /></>,
   chevron: <path d="m9 6 6 6-6 6" />,
+  back: <path d="m15 6-6 6 6 6" />,
+  clock: <><circle cx="12" cy="12" r="8.500" /><path d="M12 7.500V12l3 2" /></>,
+  share: <><path d="M12 15V4M8 7.500 12 4l4 3.500" /><path d="M6 12v6.500a1.500 1.500 0 0 0 1.500 1.500h9a1.500 1.500 0 0 0 1.500-1.500V12" /></>,
+  key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 8-8M16 7l2.500 2.500" /></>,
+  chat: <path d="M5 5.500h14a1.500 1.500 0 0 1 1.500 1.500v9a1.500 1.500 0 0 1-1.500 1.500h-7l-4.500 3.500v-3.500H5A1.500 1.500 0 0 1 3.500 16V7A1.500 1.500 0 0 1 5 5.500Z" />,
   sidebar: <><rect x="3" y="4.500" width="18" height="15" rx="2.500" /><path d="M9 4.500v15" /></>,
 };
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {

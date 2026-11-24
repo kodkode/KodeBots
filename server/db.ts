@@ -76,9 +76,12 @@ for (const ddl of [
   "ALTER TABLE bots ADD COLUMN notifications INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE bots ADD COLUMN auto_review INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE bots ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE bots ADD COLUMN label TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE routines ADD COLUMN kind TEXT NOT NULL DEFAULT 'schedule'", // 'schedule' or 'webhook'
   "ALTER TABLE routines ADD COLUMN hook_key TEXT",
 ]) { try { db.exec(ddl); } catch {} }
+// Shape names from before the avatar redesign.
+db.exec("UPDATE bots SET shape = 'square' WHERE shape = 'squircle'; UPDATE bots SET shape = 'blob' WHERE shape = 'shield'; UPDATE bots SET shape = 'cloud' WHERE shape = 'flower';");
 db.exec(`
 CREATE TABLE IF NOT EXISTS routine_runs (
   id TEXT PRIMARY KEY, routine_id TEXT NOT NULL, ts INTEGER NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL

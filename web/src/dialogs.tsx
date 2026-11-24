@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Settings, type State, type Template } from "./api.ts";
-import { Avatar, Modal } from "./ui.tsx";
-import { BotForm, type BotValues } from "./panels.tsx";
+import { Avatar, COLORS, Icon, Modal, SHAPES } from "./ui.tsx";
+import { AvatarPicker, BotForm, type BotValues } from "./panels.tsx";
 
 // ---------------------------------------------------------------- New Bot
 
-export function NewBot({ state, onClose, onCreated }: { state: State; onClose: () => void; onCreated: (id: string) => Promise<void> }) {
-  const [template, setTemplate] = useState<Template | null>(null);
+export function NewBot({ state, onClose, onCreated, makePrimary, startTemplate }: {
+  state: State; onClose: () => void; onCreated: (id: string) => Promise<void>; makePrimary?: boolean; startTemplate?: string;
+}) {
+  const [template, setTemplate] = useState<Template | null>(state.templates.find((t) => t.name === startTemplate) ?? null);
   const [addRoutine, setAddRoutine] = useState(true);
+  const [look, setLook] = useState({ color: COLORS[(state.bots.length + 6) % COLORS.length], shape: Object.keys(SHAPES)[state.bots.length % 8] });
+  const [name, setName] = useState(template?.name ?? "");
   const hasKey = state.providers.find((p) => p.id === "anthropic")?.hasKey;
   const first = state.providers.find((p) => p.hasKey) ?? state.providers.find((p) => p.kind === "mock")!;
   const base: BotValues = {
@@ -16,22 +20,54 @@ export function NewBot({ state, onClose, onCreated }: { state: State; onClose: (
   };
   const start = useMemo(() => (template ? { ...base, name: template.name, job: template.job } : base), [template]); // eslint-disable-line
   return (
-    <Modal title="Create a Bot" onClose={onClose}>
-      <p className="muted small">Give each Bot one job. Start from a role, or write your own.</p>
-      <div className="chips pick">
-        {state.templates.map((t) => <button key={t.name} className={"chip" + (template?.name === t.name ? " on" : "")} onClick={() => setTemplate(template?.name === t.name ? null : t)}>{t.name}</button>)}
-      </div>
+    <Modal title={makePrimary ? "Create your primary Bot" : "New Bot"} onClose={onClose}>
+      <AvatarPicker bot={{ id: "new", name, avatar: 0, ...look }} onChange={(p) => setLook((l) => ({ ...l, ...p }))} />
+      <BotForm state={state} key={template?.name ?? "blank"} start={start} submitLabel="Get started" onCancel={onClose} onName={setName}
+        onSubmit={async (v) => {
+          const { id } = await api("POST", "/api/bots", { ...v, ...look });
+          if (template?.routine && addRoutine) await api("POST", `/api/bots/${id}/routines`, { ...template.routine, kind: "schedule" });
+          if (makePrimary) await api("POST", `/api/bots/${id}/primary`, {});
+          await onCreated(id);
+        }} />
       {template?.routine && (
         <label className="check"><input type="checkbox" checked={addRoutine} onChange={(e) => setAddRoutine(e.target.checked)} />
           <span>Also add the routine “{template.routine.name}”<br /><span className="muted small">You can change or remove it under Details.</span></span></label>
       )}
-      <BotForm state={state} key={template?.name ?? "blank"} start={start} submitLabel="Create" onCancel={onClose}
-        onSubmit={async (v) => {
-          const { id } = await api("POST", "/api/bots", v);
-          if (template?.routine && addRoutine) await api("POST", `/api/bots/${id}/routines`, { ...template.routine, kind: "schedule" });
-          await onCreated(id);
-        }} />
+      <div className="field-label">Suggestions</div>
+      <div className="suggestions">
+        {state.templates.map((t, i) => (
+          <button key={t.name} className={"suggestion" + (template?.name === t.name ? " on" : "")} onClick={() => { setTemplate(template?.name === t.name ? null : t); setName(template?.name === t.name ? "" : t.name); }}>
+            <Avatar bot={{ id: `tpl-${i}`, name: t.name, color: COLORS[(i * 3 + 2) % COLORS.length], shape: Object.keys(SHAPES)[(i * 5 + 5) % 8], avatar: 0 }} size={38} />
+            <span><strong>{t.name}</strong><span className="muted small clamp">{t.job}</span></span>
+          </button>
+        ))}
+      </div>
     </Modal>
+  );
+}
+
+// Shown once when there are Bots but none is the primary one.
+export function PrimaryIntro({ state, onClose, onPick, onCreate }: { state: State; onClose: () => void; onPick: (id: string) => void; onCreate: () => void }) {
+  const [choosing, setChoosing] = useState(false);
+  return (
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal intro" role="dialog" aria-label="Introducing Primary Bot">
+        <span className="intro-avatar"><Avatar bot={{ id: "intro", name: "P", color: "#1b1b1b", shape: "circle", avatar: 0 }} size={64} /><span className="intro-star"><Icon name="star" size={12} /></span></span>
+        <h2>Introducing Primary Bot</h2>
+        <p className="muted">Your primary Bot works proactively. It is your go-to for everyday tasks, hands work to your other Bots, and checks in when it needs your help.</p>
+        {choosing ? (
+          <div className="files">
+            {state.bots.map((b) => <button key={b.id} className="file page" onClick={() => onPick(b.id)}><span><Avatar bot={b} size={24} /> {b.name.trim()}</span></button>)}
+          </div>
+        ) : (
+          <div className="row" style={{ justifyContent: "center" }}>
+            <button onClick={() => setChoosing(true)}>Use an existing Bot</button>
+            <button className="primary" onClick={onCreate}>Create Primary Bot</button>
+          </div>
+        )}
+        <button className="link" onClick={onClose}>Not now</button>
+      </div>
+    </div>
   );
 }
 

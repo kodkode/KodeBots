@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, type Connector, type State } from "./api.ts";
 import { Modal } from "./ui.tsx";
 
@@ -59,6 +59,14 @@ function Row({ c, refresh }: { c: Connector; refresh: () => Promise<void> }) {
   );
 }
 
+// Hosted connectors known to exist (looked up November 2026). All three sign in with OAuth and need a
+// client ID you register with the service; "Add" fills in the address and opens the sign-in options.
+const FEATURED = [
+  { name: "gmail", title: "Gmail", description: "Search, read, draft and manage email.", url: "https://gmailmcp.googleapis.com/mcp/v1", color: "#d5534a" },
+  { name: "google-calendar", title: "Google Calendar", description: "Search events and schedule meetings.", url: "https://calendarmcp.googleapis.com/mcp/v1", color: "#5f8df0" },
+  { name: "slack", title: "Slack", description: "Search and read channels, send messages.", url: "https://mcp.slack.com/mcp", color: "#8b5cf6" },
+];
+
 export function Connectors({ state, refresh, close }: { state: State; refresh: () => Promise<void>; close: () => void }) {
   const blank = { name: "", description: "", kind: "remote" as "remote" | "command", url: "", command: "", args: "", client_id: "", client_secret: "" };
   const [f, setF] = useState(blank);
@@ -67,6 +75,14 @@ export function Connectors({ state, refresh, close }: { state: State; refresh: (
   const [err, setErr] = useState("");
   const set = (patch: Partial<typeof blank>) => setF((cur) => ({ ...cur, ...patch }));
   const clean = (p: Pair[]) => p.filter((x) => x.name.trim());
+  const [oauthOpen, setOauthOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const prefill = (a: typeof FEATURED[number]) => {
+    setF({ ...blank, kind: "remote", name: a.name, description: a.description, url: a.url });
+    setOauthOpen(true);
+    requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+  const installed = new Set(state.connectors.map((c) => c.url));
 
   return (
     <Modal title="Connect apps" wide onClose={close}>
@@ -77,8 +93,20 @@ export function Connectors({ state, refresh, close }: { state: State; refresh: (
         {state.connectors.length === 0 && <p className="muted small">No connectors yet.</p>}
         {state.connectors.map((c) => <Row key={c.id} c={c} refresh={refresh} />)}
 
+        <div className="field-label">Featured</div>
+        <div className="catalog">
+          {FEATURED.map((a) => (
+            <div className="catalog-row" key={a.name}>
+              <span className="app-icon" style={{ background: a.color }}>{a.title.charAt(0)}</span>
+              <span className="catalog-text"><strong>{a.title}</strong><span className="muted small clamp1">{a.description}</span></span>
+              <button className="pill" disabled={installed.has(a.url)} onClick={() => prefill(a)}>{installed.has(a.url) ? "Added" : "Add"}</button>
+            </div>
+          ))}
+        </div>
+        <p className="muted small">These need a client ID and secret from the service (a Google Cloud OAuth client, or a Slack app). Any other MCP server can be added below.</p>
+
         <h3>Add a connector</h3>
-        <form className="form" onSubmit={async (e) => {
+        <form className="form" ref={formRef} onSubmit={async (e) => {
           e.preventDefault();
           setErr("");
           try {
@@ -104,7 +132,7 @@ export function Connectors({ state, refresh, close }: { state: State; refresh: (
             <>
               <label>Server URL<input value={f.url} onChange={(e) => set({ url: e.target.value })} placeholder="https://…/mcp" required /></label>
               <Pairs label="Headers" hint="For services that give you a token, e.g. Authorization: Bearer …" pairs={headers} set={setHeaders} namePh="Header" />
-              <details>
+              <details open={oauthOpen} onToggle={(e) => setOauthOpen((e.target as HTMLDetailsElement).open)}>
                 <summary className="muted small">Sign-in (OAuth) options</summary>
                 <p className="muted small">Most services that use sign-in need nothing here. Fill these only if the service gave you a client ID.</p>
                 <div className="two">
