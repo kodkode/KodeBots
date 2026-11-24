@@ -41,8 +41,10 @@ let r = await sh(`ls ${home}/.ssh ${home}/Documents ${home}/Library 2>&1; cat ${
 check("cannot read the home folder", !/\n[^:\n]+\n/.test("\n" + r.out.replace(/.*(Operation not permitted|No such file).*/g, "")) && /Operation not permitted/.test(r.out), r.out);
 r = await sh(`cat ${DATA_DIR}/secrets.enc ${DATA_DIR}/botclaw.db ${ROOT}/server/index.ts 2>&1 | head -c 300`);
 check("cannot read the app's keys, database or code", !/import |SQLite|"iv"/.test(r.out), r.out);
-r = await sh(`ls ${DATA_DIR}/browser-profile ${DATA_DIR}/browser-cookies.json 2>&1`);
-check("cannot read the browser profile", !/Default|Local State/.test(r.out) && !/^\/.*cookies\.json$/m.test(r.out), r.out);
+r = await sh(`ls ${DATA_DIR}/browser-profile 2>&1; head -c 200 ${DATA_DIR}/browser-cookies.json 2>&1; head -c 64 ${DATA_DIR}/browser-profile/Default/Cookies 2>&1`);
+check("cannot list the browser profile or read its cookies", r.out.split("\n").filter(Boolean).every((l) => /Operation not permitted|No such file/.test(l)), r.out);
+r = await sh(`ls -la ${home}/.ssh/id_ed25519 ${home}/.ssh/id_rsa ${home}/.zshrc 2>&1 | head -5; cat ${home}/.zshrc 2>&1 | head -c 40`);
+check("can at most see that a file exists at a guessed path, never its contents", /cat: .*Operation no/.test(r.out) && !/^(export|alias|#|source|PATH)/m.test(r.out), r.out);
 r = await sh(`echo x > /tmp/botclaw-escape 2>/dev/null; echo x > ${ROOT}/server/pwn.ts 2>/dev/null; echo done`);
 const fsMod = await import("node:fs");
 check("cannot write outside the workspace", !fsMod.existsSync("/tmp/botclaw-escape") && !fsMod.existsSync(`${ROOT}/server/pwn.ts`), "a file was created outside the workspace");

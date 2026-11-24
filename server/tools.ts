@@ -96,6 +96,8 @@ export const TOOLS = [
       description: z.string().min(1).max(300).describe("One line: what the skill does and when to use it"),
       instructions: z.string().min(1),
     }),
+    // Skills reach every Bot, so saving one always shows the user the full text first. Never auto-approved.
+    gate: (i) => ({ title: `save the skill “${i.name}” for all your Bots`, summary: `${i.description}\n\n${i.instructions}`, review: false }),
     summarize: (i) => `${i.name}: ${i.description}`,
     run: async (i) => {
       run(

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
-import { Avatar, COLORS, Icon, Md, SHAPES, Toggle } from "./ui.tsx";
+import { Avatar, COLORS, Icon, Md, Modal, SHAPES, Toggle } from "./ui.tsx";
 
 export type PanelTab = "computer" | "pages" | "details";
 type Common = { bot: Bot; detail: Detail; state: State; refresh: () => Promise<void>; onError: (m: string) => void };
@@ -21,8 +21,49 @@ export function RightPanel({ tab, setTab, tick, ...p }: Common & { tab: PanelTab
 
 // ---------------------------------------------------------------- Computer
 
+type Step = { type: string; label?: string; what?: string; value?: string | null; url?: string; key?: string };
+const describe = (s: Step) =>
+  s.type === "goto" ? `Opened ${s.url}`
+    : s.type === "click" ? `Clicked the ${s.what ?? "element"} “${s.label}”`
+      : s.type === "type" ? (s.value === null ? `Filled in “${s.label}” (a sign-in or payment field; the value was not recorded)` : `Typed “${s.value}” into “${s.label}”`)
+        : `Pressed ${s.key}`;
+
+// What was recorded, shown to the user before anything is sent to a Bot. Steps can be removed.
+function TeachReview({ bot, steps, onClose, onError, refresh }: { bot: Bot; steps: Step[]; onClose: () => void; onError: (m: string) => void; refresh: () => Promise<void> }) {
+  const [kept, setKept] = useState(steps);
+  const [name, setName] = useState("");
+  const [notes, setNotes] = useState("");
+  const send = () => {
+    const text = `I just showed you a task in the browser. These are the steps the app recorded while I did it (values of sign-in and payment fields were left out):\n\n${kept.map((s, i) => `${i + 1}. ${describe(s)}`).join("\n")}\n\n` +
+      `Task: ${name.trim()}${notes.trim() ? `\nNotes: ${notes.trim()}` : ""}\n\n` +
+      `Write this up as a draft skill: when to use it, what it needs from me, the steps in order, how to check it worked, and what needs my approval. Show me the draft here first and ask what to change. Save it with save_skill only after I say it is right.`;
+    api("POST", `/api/bots/${bot.id}/messages`, { text }).then(refresh).then(onClose).catch((e) => onError(e.message));
+  };
+  return (
+    <Modal title="Review what was recorded" wide onClose={onClose}>
+      <p className="muted small">Nothing has been sent to {bot.name.trim()} yet. Remove any step you do not want it to see. It will write a draft skill from these, and you approve the skill before it is saved.</p>
+      {kept.length === 0 && <p className="note">No steps were recorded.</p>}
+      <ol className="steps">
+        {kept.map((s, i) => <li key={i}><span>{describe(s)}</span><button className="link" onClick={() => setKept(kept.filter((_, j) => j !== i))}>Remove</button></li>)}
+      </ol>
+      <label className="field">What is this task?<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Export last month's signups as a CSV" /></label>
+      <label className="field">Anything the steps do not show<textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Always pick the last full month. Ask me before exporting more than one." /></label>
+      <div className="row end">
+        <button onClick={onClose}>Discard</button>
+        <button className="primary" disabled={!kept.length || !name.trim()} onClick={send}>Send to {bot.name.trim()}</button>
+      </div>
+    </Modal>
+  );
+}
+
 function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { tick: number }) {
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<Step[] | null>(null);
+  const teach = (start: boolean) => {
+    setBusy(true);
+    (start ? api("POST", `/api/bots/${bot.id}/teach/start`, {}) : api("POST", "/api/teach/stop", {}).then((r) => setReview(r.steps)))
+      .then(refresh).catch((e) => onError(e.message)).finally(() => setBusy(false));
+  };
   const [path, setPath] = useState(".");
   const [data, setData] = useState<any>(null);
   const status = detail.browser;
@@ -45,6 +86,11 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
         </div>
         {!bot.browser ? (
           <p className="muted small">The browser is off for {bot.name.trim()}. Turn it on under Details.</p>
+        ) : status.recording ? (
+          <>
+            <p className="small"><strong>Recording.</strong> Do the task in the Chrome window that opened. Your clicks and what you type are noted ({status.recording.steps} step{status.recording.steps === 1 ? "" : "s"} so far); passwords and codes are not. Up to 10 minutes.</p>
+            <div><button className="primary" disabled={busy} onClick={() => teach(false)}>Finish</button></div>
+          </>
         ) : status.headed ? (
           <>
             <p className="small">The Bots' browser is open as a Chrome window on your Mac. Sign in or do the step only you can do, then hand it back.</p>
@@ -56,6 +102,7 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
             {status.hasShot && <img className="shot" alt={`What ${bot.name.trim()}'s browser shows`} src={`/api/bots/${bot.id}/browser/shot?t=${tick}`} />}
             <div className="row">
               <button disabled={busy || anyRunning} onClick={() => mode(true)}>Take control</button>
+              <button disabled={busy || anyRunning} onClick={() => teach(true)} title="Show the Bot a browser task once; it writes a skill from it">Teach a task</button>
               <span className="muted small">{anyRunning ? "Available when no Bot is working." : "Opens the browser as a window so you can sign in."}</span>
             </div>
           </>
@@ -79,6 +126,7 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
             ))}
           </div>
         )}
+        {review && <TeachReview bot={bot} steps={review} onClose={() => setReview(null)} onError={onError} refresh={refresh} />}
         {data && !data.dir && (data.binary ? <p className="muted small">Binary file, {data.size} bytes.</p>
           : <><pre className="filebody">{data.content}</pre>{data.truncated && <p className="muted small">Showing the first 100 KB.</p>}</>)}
       </section>

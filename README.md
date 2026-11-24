@@ -99,6 +99,8 @@ connector with the URL, open "Sign-in (OAuth) options" and paste the client ID a
 
 ## Other limits
 
+- The shell sandbox blocks reading files and listing folders outside the workspace, but a command can still
+  tell whether a file exists at a path it guesses (its name and size, not its contents).
 - With shell network on, a Bot's commands can reach the internet and other devices on your local network,
   but not this Mac itself.
 - Connector results pass on text only; images and files a tool returns are left out.
@@ -118,7 +120,9 @@ Built (second batch): git; avatars and screens redone from real app screenshots 
 vault with Secure Forms; channels (Telegram tested against a stand-in; Slack and email untested live);
 start at login from a released copy.
 
-Built (third batch): group chats (`server/groups.ts`: two to six Bots, @Name and @everyone, turn passing
+Built (third batch): voice chat in the browser (speech recognition and synthesis; the microphone path is
+untested because the test browser blocks it); teach a task (record a demonstration in the visible browser,
+review the steps, the Bot drafts a skill; saving any skill now always asks). Also group chats (`server/groups.ts`: two to six Bots, @Name and @everyone, turn passing
 capped at four Bot-started turns per user message, cards only in a Bot's own chat).
 
 Built: Bots, chat with step trace, sandboxed shell and files, approvals, memory, skills, routines (schedule
@@ -132,7 +136,7 @@ Interface limits: Bot-written images are shown as links, never loaded. Keyboard 
 a browser tab allows (Cmd+K search, Cmd+B compact sidebar, Cmd+I focus the message box).
 
 Not built: WhatsApp (skipped for now), payment cards in the vault, voice
-calls, meeting bots, teach-by-demonstration, team sharing, mobile app.
+meeting bots, team sharing.
 
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).

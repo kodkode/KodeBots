@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { DATA_DIR } from "./db.ts";
+import { scrubSecrets } from "./vault.ts";
 
 // The Bots' browser is the installed Google Chrome on its own profile (not the user's), kept outside
 // the workspace so shell commands cannot read its cookies. It runs outside the shell sandbox, so the
@@ -143,8 +144,9 @@ async function context(): Promise<BrowserContext> {
     c.setDefaultTimeout(15_000);
     c.setDefaultNavigationTimeout(30_000);
     // If the user closes the visible window themselves, go back to the hidden browser next time.
-    c.on("close", () => { ctx = null; pages.clear(); if (!closingOnPurpose) headed = false; });
+    c.on("close", () => { ctx = null; pages.clear(); if (!closingOnPurpose) { headed = false; recording = null; } });
     await restoreCookies(c);
+    if (recording) await installRecorder(c);
     if (TEST_SITE) await c.route(`https://${TEST_SITE}/**`, (route) => route.fulfill({ contentType: "text/html", body: TEST_PAGE }));
     ctx = c;
     return c;
@@ -180,12 +182,12 @@ export const screenshot = (botId: string) => shots.get(botId);
 export function browserStatus(botId: string) {
   const page = pages.get(botId);
   const open = !!page && !page.isClosed();
-  return { open, url: open ? page!.url() : "", headed, hasShot: shots.has(botId) };
+  return { open, url: open ? page!.url() : "", headed, hasShot: shots.has(botId), recording: recordingStatus() };
 }
 
 /** Switch between the hidden browser and a visible window the user can sign in with. Same profile, same tabs. */
-export async function setHeaded(want: boolean): Promise<void> {
-  if (want === headed && ctx) return;
+export async function setHeaded(want: boolean, relaunch = false): Promise<void> {
+  if (want === headed && ctx && !relaunch) return;
   const urls = [...pages.entries()].filter(([, p]) => !p.isClosed()).map(([id, p]) => [id, p.url()] as const);
   await closeContext();
   headed = want;
@@ -196,6 +198,64 @@ export async function setHeaded(want: boolean): Promise<void> {
   }
   if (want && !urls.length) await context();
 }
+
+// --- Teach a task --------------------------------------------------------------------------
+// The user demonstrates a workflow in the visible browser while a small script in the page notes each
+// click and each field they fill. This records the user, so: values of password, code and payment fields
+// are never captured; addresses lose their query strings; everything passes the vault scrubber; and the
+// steps are shown to the user before any model sees them. The recorder lives only in that browser session:
+// finishing relaunches the browser without it.
+export type Step = { type: "goto" | "click" | "type" | "press"; label?: string; what?: string; value?: string | null; url?: string; key?: string };
+let recording: { botId: string; steps: Step[]; started: number } | null = null;
+const MAX_STEPS = 300, MAX_MS = 10 * 60_000;
+
+const RECORDER = `(() => {
+  if (window.__bcRec) return; window.__bcRec = true;
+  const secret = (el) => el.type === "password" || /^cc-|one-time-code|password/.test(el.autocomplete || "") || /card.?num|cvv|cvc|security.?code|passw|otp|token|secret/i.test((el.name || "") + " " + (el.id || ""));
+  const label = (el) => String(el.getAttribute("aria-label") || el.innerText || el.placeholder || el.name || el.title || el.alt || el.tagName.toLowerCase()).replace(/\\s+/g, " ").trim().slice(0, 80);
+  const kind = (el) => el.tagName === "A" ? "link" : el.tagName === "BUTTON" || el.getAttribute("role") === "button" || el.type === "submit" ? "button" : el.tagName.toLowerCase();
+  document.addEventListener("click", (e) => {
+    const el = e.target && e.target.closest && e.target.closest("a,button,[role=button],[role=link],[role=tab],[role=menuitem],input[type=submit],input[type=checkbox],input[type=radio],summary");
+    if (el) window.__bcRecord({ type: "click", what: kind(el), label: label(el) });
+  }, true);
+  document.addEventListener("change", (e) => {
+    const el = e.target;
+    if (!el || !el.matches || !el.matches("input,textarea,select") || el.type === "checkbox" || el.type === "radio") return;
+    window.__bcRecord({ type: "type", label: label(el), value: secret(el) ? null : String(el.tagName === "SELECT" ? (el.selectedOptions[0] || {}).text : el.value).slice(0, 200) });
+  }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target && e.target.matches && e.target.matches("input")) window.__bcRecord({ type: "press", key: "Enter" }); }, true);
+})()`;
+
+const bare = (url: string) => { try { const u = new URL(url); return u.origin + u.pathname; } catch { return ""; } };
+function note(step: Step) {
+  if (!recording || recording.steps.length >= MAX_STEPS || Date.now() - recording.started > MAX_MS) return;
+  const clean = (v: unknown) => (typeof v === "string" ? scrubSecrets(v).slice(0, 200) : undefined);
+  const s: Step = { type: step.type, label: clean(step.label), what: clean(step.what), key: clean(step.key), url: step.url ? bare(step.url) : undefined,
+    value: step.value === null ? null : clean(step.value) };
+  const last = recording.steps[recording.steps.length - 1];
+  if (s.type === "goto" && (!s.url || (last?.type === "goto" && last.url === s.url))) return;
+  recording.steps.push(s);
+}
+async function installRecorder(c: BrowserContext) {
+  await c.exposeBinding("__bcRecord", (_source, step: Step) => { if (step && ["click", "type", "press"].includes(step.type)) note(step); });
+  await c.addInitScript(RECORDER);
+  const watch = (p: Page) => p.on("framenavigated", (f) => { if (f === p.mainFrame() && /^https?:/.test(f.url())) note({ type: "goto", url: f.url() }); });
+  c.pages().forEach(watch);
+  c.on("page", watch);
+}
+export async function startRecording(botId: string) {
+  recording = { botId, steps: [], started: Date.now() };
+  await setHeaded(true, true);
+  await pageFor(botId);
+}
+/** Stop recording and return what was captured. The browser is relaunched hidden, without the recorder. */
+export async function stopRecording(): Promise<{ botId: string; steps: Step[] } | null> {
+  const r = recording;
+  recording = null;
+  await setHeaded(false, true);
+  return r ? { botId: r.botId, steps: r.steps } : null;
+}
+export const recordingStatus = () => (recording ? { botId: recording.botId, steps: recording.steps.length, started: recording.started } : null);
 
 export async function closePage(botId: string) {
   shots.delete(botId);

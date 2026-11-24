@@ -345,3 +345,7 @@ label.check.small { font-size: 12.500px; margin: 0; }
 .voicebar { display: flex; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 9px 12px; margin-bottom: 8px; }
 .voice-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .bob.still { animation: none; }
+
+/* Teach a task */
+.steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; font-size: 13px; }
+.steps li > span { margin-right: 10px; }

@@ -10,7 +10,7 @@ import { createGroup, deleteGroup, membersOf, postToGroup, type Group } from "./
 import { channelStatus, configure, removeChannel, startChannels, startPairing } from "./channels.ts";
 import { listLogins, rememberTransient, removeLogin, saveLogin, siteOf, updateLogin } from "./vault.ts";
 import type { ImageInput } from "./providers/types.ts";
-import { browserStatus, closePage, screenshot, setHeaded, shutdownBrowser } from "./browser.ts";
+import { browserStatus, closePage, recordingStatus, screenshot, setHeaded, shutdownBrowser, startRecording, stopRecording } from "./browser.ts";
 import {
   REDIRECT_PATH, connectorStatus, connectorsFor, finishOAuth, listTools, removeConnector, scrub, setRedirectBase,
   shutdownConnectors, storeSecrets, type ConnectorRow,
@@ -459,10 +459,28 @@ const routes: [string, RegExp, Route][] = [
     return {};
   }],
 
+  // Teach a task: record the user's own demonstration in the visible browser. The steps come back to the
+  // interface for the user to review; nothing is sent to a model from here.
+  ["POST", /^\/api\/bots\/([\w-]+)\/teach\/start$/, async (m) => {
+    const bot = botOr404(m[1]);
+    if (!bot.browser) throw new HttpError(400, "Switch the web browser on for this Bot first.");
+    if (anyRunning()) throw new HttpError(409, "Wait until no Bot is working, or stop it first.");
+    if (recordingStatus()) throw new HttpError(409, "A recording is already in progress.");
+    await startRecording(bot.id);
+    bus.emit("event", { botId: "*", type: "browser" });
+    return {};
+  }],
+  ["POST", /^\/api\/teach\/stop$/, async () => {
+    const r = await stopRecording();
+    bus.emit("event", { botId: "*", type: "browser" });
+    return r ?? { botId: "", steps: [] };
+  }],
+
   // "Take control": show the Bots' browser as a normal window so the user can sign in, then hide it again.
   ["POST", /^\/api\/browser\/mode$/, async (_m, req) => {
     const { headed } = parse(z.object({ headed: z.boolean() }), await body(req));
     if (anyRunning()) throw new HttpError(409, "Wait until no Bot is working, or stop it first.");
+    if (recordingStatus()) throw new HttpError(409, "Finish the recording first.");
     await setHeaded(headed);
     bus.emit("event", { botId: "*", type: "browser" });
     return {};

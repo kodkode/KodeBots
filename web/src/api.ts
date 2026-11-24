@@ -30,7 +30,7 @@ export type State = {
 export type Detail = {
   bot: Bot; items: Item[]; memory: { id: string; text: string }[];
   rules: { id: string; kind: string; pattern: string }[]; routines: Routine[];
-  browser: { open: boolean; url: string; headed: boolean; hasShot: boolean };
+  browser: { open: boolean; url: string; headed: boolean; hasShot: boolean; recording: { botId: string; steps: number; started: number } | null };
   connectorIds: string[]; pages: { id: string; title: string; updated: number }[];
 };
 
