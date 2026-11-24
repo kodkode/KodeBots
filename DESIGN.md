@@ -41,3 +41,22 @@ The real app was not seen. Match layout, structure and feel; keep BotClaw's own 
 - Attention states in the sidebar: needs attention, unread, working.
 - Shortcuts: Cmd+K palette, Cmd+N new Bot, Cmd+1..9 Bots, Cmd+, settings, Cmd+B compact sidebar.
 - Approvals from unattended work expire after ~30 minutes.
+
+## Second pass: screenshots of the real app (flaviocopes.com/grok-bot, viewed 2026-11-24)
+
+Those screenshots span versions. The newest ones (round search and + buttons, centred title pill) match the
+shell above, so the shell stays. Taken from them:
+
+- **Avatars:** flat shape in the Bot's colour with two tilted white eye bars. Eight shapes (circle, blob,
+  rounded square, pill, triangle, hexagon, cloud, drop) and ten colours (brown, red, orange, yellow, green,
+  teal, blue, purple, pink, grey). Drawn from scratch in `web/src/ui.tsx`; not xAI's files.
+- **New Bot screen:** large avatar, colour row, shape row, Name, "Get started", then "Suggestions" cards.
+- **Sidebar rows:** name, optional small label chip, time on the right (clock time today, "Yesterday", then
+  M/D), preview line; a green dot on the avatar while working; small grey section labels.
+- **Routine panel:** back arrow and centred title; Active switch, Delete, black "Test run"; Name;
+  Instruction; "When to run" box; "Run history".
+- **Plugin browser:** title, search, category chips, two-column rows with icon, name, description, "Add".
+- **Primary Bot dialog:** black round avatar with a star badge, title, one paragraph, two buttons.
+- **Composer:** rounded box, grey "+" on the left, grey microphone and a solid round send button on the right.
+- **In chat:** user bubbles solid (black in light theme), Bot bubbles grey, centred system notes and time
+  stamps, file cards with an icon tile, the Bot's small avatar as the working indicator.

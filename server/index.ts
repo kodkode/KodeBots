@@ -5,7 +5,9 @@ import { z } from "zod";
 import { DATA_DIR, ROOT, WORKSPACE, all, get, getKey, getSetting, run, setKey, setSetting, tokensToday, uid } from "./db.ts";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { TEMPLATES } from "./templates.ts";
-import { anyRunning, bus, isRunning, newConversation, queued, resolveApproval, stopBot, submit } from "./agent.ts";
+import { anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, stopBot, submit } from "./agent.ts";
+import { channelStatus, configure, removeChannel, startChannels, startPairing } from "./channels.ts";
+import { listLogins, rememberTransient, removeLogin, saveLogin, siteOf, updateLogin } from "./vault.ts";
 import type { ImageInput } from "./providers/types.ts";
 import { browserStatus, closePage, screenshot, setHeaded, shutdownBrowser } from "./browser.ts";
 import {
@@ -288,6 +290,42 @@ const routes: [string, RegExp, Route][] = [
     if (!resolveApproval(m[1], decision)) throw new HttpError(410, "This approval is no longer waiting.");
     return {};
   }],
+  // What the user typed into a Secure Form. It goes to the waiting tool and nowhere else.
+  ["POST", /^\/api\/secure-forms\/([\w-]+)$/, async (m, req) => {
+    const a = parse(z.object({ cancel: z.boolean().default(false), username: z.string().max(300).default(""), password: z.string().max(1000).default(""), save: z.boolean().default(false) }), await body(req));
+    if (!a.cancel && (!a.username || !a.password)) throw new HttpError(400, "Enter both the username and the password.");
+    if (!a.cancel) rememberTransient(a.password);
+    if (!resolveSecureForm(m[1], a.cancel ? null : { username: a.username, password: a.password, save: a.save })) throw new HttpError(410, "This form is no longer waiting.");
+    return {};
+  }],
+  // Channels: tokens and passwords go in, never out. Status only.
+  ["GET", /^\/api\/channels$/, () => channelStatus()],
+  ["PUT", /^\/api\/channels\/(telegram|slack|email)$/, async (m, req) => {
+    const str = z.string().max(500).optional();
+    const schema = m[1] === "telegram" ? z.object({ token: str, botId: str, enabled: z.boolean().optional() })
+      : m[1] === "slack" ? z.object({ appToken: str, botToken: str, botId: str, enabled: z.boolean().optional() })
+      : z.object({ imapHost: str, imapPort: z.number().int().min(1).max(65535).optional(), smtpHost: str, smtpPort: z.number().int().min(1).max(65535).optional(),
+          user: str, password: str, allowFrom: str, authServer: str, botId: str, enabled: z.boolean().optional() });
+    configure(m[1] as "telegram" | "slack" | "email", parse(schema, await body(req)));
+    return channelStatus();
+  }],
+  ["POST", /^\/api\/channels\/(telegram|slack)\/pair$/, (m) => ({ code: startPairing(m[1] as "telegram" | "slack") })],
+  ["DELETE", /^\/api\/channels\/(telegram|slack|email)$/, (m) => { removeChannel(m[1] as "telegram" | "slack" | "email"); return channelStatus(); }],
+
+  // The vault: passwords go in, never out. The list carries site, username and hint only.
+  ["GET", /^\/api\/vault$/, () => ({ logins: listLogins() })],
+  ["POST", /^\/api\/vault$/, async (_m, req) => {
+    const v = parse(z.object({ site: z.string().min(3).max(300), username: z.string().min(1).max(300), password: z.string().min(1).max(1000), hint: z.string().max(300).default("") }), await body(req));
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(siteOf(v.site))) throw new HttpError(400, "Enter the website's address, for example example.com.");
+    return { id: saveLogin(v) };
+  }],
+  ["PATCH", /^\/api\/vault\/([\w-]+)$/, async (m, req) => {
+    const v = parse(z.object({ username: z.string().min(1).max(300), password: z.string().min(1).max(1000), hint: z.string().max(300) }).partial(), await body(req));
+    if (!updateLogin(m[1], v)) throw new HttpError(404, "no such login");
+    return {};
+  }],
+  ["DELETE", /^\/api\/vault\/([\w-]+)$/, (m) => { removeLogin(m[1]); return {}; }],
+
   ["DELETE", /^\/api\/memory\/([\w-]+)$/, (m) => { run("DELETE FROM memory WHERE id = ?", m[1]); return {}; }],
   ["DELETE", /^\/api\/rules\/([\w-]+)$/, (m) => { run("DELETE FROM rules WHERE id = ?", m[1]); return {}; }],
   ["DELETE", /^\/api\/skills\/([\w-]+)$/, (m) => { run("DELETE FROM skills WHERE id = ?", m[1]); return {}; }],
@@ -563,5 +601,6 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
 setRedirectBase(`http://localhost:${PORT}`);
 server.listen(PORT, "127.0.0.1", () => {
   startScheduler();
+  startChannels();
   console.log(`BotClaw is running at http://localhost:${PORT}`);
 });

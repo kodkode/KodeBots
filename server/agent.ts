@@ -9,6 +9,7 @@ import { openaiCompatAdapter, describeOpenAIError } from "./providers/openai-com
 import { mockAdapter } from "./providers/mock.ts";
 import type { ImageInput, ProviderAdapter, ProviderRow, ToolCall, ToolResult } from "./providers/types.ts";
 import { team } from "./team-tools.ts";
+import { scrubSecrets } from "./vault.ts";
 
 export const bus = new EventEmitter();
 bus.setMaxListeners(100);
@@ -61,9 +62,11 @@ function buildSystem(bot: BotRow): string {
     `fails for that reason, say so and mention it can be turned on in this Bot's settings.`,
     `## Your browser\nYou may have a web browser (the browser_* tools) with its own profile; if it is off, the tool ` +
     `says so and the person can turn it on in this Bot's settings. The person approves each website, separately ` +
-    `for reading it and for clicking or typing on it. You cannot fill in passwords, one-time codes or payment ` +
-    `details: when a site needs sign-in, stop and ask the person to use "Take control" in the Computer panel, ` +
-    `sign in themselves, and tell you when to continue. Before any step that sends, publishes, buys, deletes or ` +
+    `for reading it and for clicking or typing on it. When a page asks you to sign in, call \`browser_sign_in\`: ` +
+    `the app fills the person's saved login for that site, or asks them for it in a Secure Form, without showing ` +
+    `you the values. You never type passwords, one-time codes or payment details yourself, and you never ask for ` +
+    `them in chat. For single sign-on, passkeys, CAPTCHAs or codes sent to their phone, ask the person to use ` +
+    `"Take control" in the Computer panel and tell you when to continue. Before any step that sends, publishes, buys, deletes or ` +
     `changes account settings, describe it and wait for the person to say yes in chat. The browser cannot reach ` +
     `addresses on this Mac or the local network.`,
     `## Connectors\nThe person may have linked apps and services to you as connectors. Use \`connector_list_tools\` ` +
@@ -197,6 +200,34 @@ function approver(bot: BotRow, convId: string, tool: string, origin: string, sig
   };
 }
 
+// --- Secure Forms --------------------------------------------------------------------------
+// A Bot that needs a login it does not have asks through a form in chat. What the user types goes from
+// the interface to this process and straight into the web page: the chat item never holds the values.
+type SecureAnswer = { username?: string; password?: string; save: boolean } | null;
+const forms = new Map<string, (a: SecureAnswer) => void>();
+export function resolveSecureForm(id: string, answer: SecureAnswer): boolean {
+  const fn = forms.get(id);
+  if (!fn) return false;
+  fn(answer);
+  return true;
+}
+function secureFormFor(bot: BotRow, convId: string, origin: string, signal: AbortSignal): Ctx["secureForm"] {
+  return async (req) => {
+    const item = addItem(bot.id, convId, "secure_form", { site: req.site, fields: req.fields, status: "pending", origin });
+    let timer: NodeJS.Timeout | undefined;
+    const answer = await new Promise<SecureAnswer>((resolve) => {
+      forms.set(item.id, resolve);
+      if (origin !== "chat") timer = setTimeout(() => resolve(null), 30 * 60_000);
+      signal.addEventListener("abort", () => resolve(null), { once: true });
+    });
+    clearTimeout(timer);
+    forms.delete(item.id);
+    item.data.status = answer ? "filled" : signal.aborted ? "stopped" : "cancelled";
+    updateItem(item);
+    return answer;
+  };
+}
+
 // --- The loop ------------------------------------------------------------------------------
 
 export type Origin = "chat" | "routine" | "webhook" | "bot";
@@ -206,6 +237,7 @@ export type Job = {
   fromBotId?: string;      // for origin "bot": where the answer goes back to
   images?: ImageInput[];
   files?: string[];        // workspace paths of files the user attached
+  via?: string;            // "Telegram", "Slack", "Email": the user wrote from a paired channel
 };
 export type RunResult = { status: "done" | "error" | "stopped" | "skipped"; text: string };
 
@@ -275,7 +307,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
     };
     const history = () => all("SELECT raw FROM history WHERE conv_id = ? ORDER BY seq", conv.id).map((r) => JSON.parse(r.raw));
 
-    addItem(botId, conv.id, "user", { text: job.text, origin, routineName: job.label, from: origin === "bot" ? job.label : undefined, files: job.files, images: job.images?.length });
+    addItem(botId, conv.id, "user", { text: job.text, origin, routineName: job.label, from: origin === "bot" ? job.label : undefined, files: job.files, images: job.images?.length, via: job.via });
     // Work nobody is watching stops at the daily cap, so a runaway routine cannot run up a bill. Chat is never blocked.
     const overCap = () => origin !== "chat" && tokensToday() >= Number(getSetting("daily_cap"));
     if (overCap()) {
@@ -397,13 +429,17 @@ async function runTool(bot: BotRow, convId: string, call: ToolCall, origin: Orig
   emit(bot.id, { type: "activity", text: ACTIVITY[call.name.split("_")[0]] ?? "Working" });
   const item = addItem(bot.id, convId, "tool", { tool: call.name, summary, status: "running" });
   try {
-    const output = await (tool.run as (i: any, c: any) => Promise<string>)(input, { bot, signal, approve, grants, origin, convId });
+    // Whatever a tool returns passes through the vault scrubber: a page that echoes a password back, or a
+    // "show password" toggle, must not put it in front of a model.
+    const output = scrubSecrets(await (tool.run as (i: any, c: any) => Promise<string>)(input, {
+      bot, signal, approve, grants, origin, convId, secureForm: secureFormFor(bot, convId, origin, signal),
+    }));
     item.data = { ...item.data, status: "done", output };
     updateItem(item);
     if (call.name.startsWith("browser_")) emit(bot.id, { type: "browser" });
     return { id: call.id, name: call.name, content: output };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = scrubSecrets(err instanceof Error ? err.message : String(err));
     item.data = { ...item.data, status: "error", output: message };
     updateItem(item);
     if (call.name.startsWith("browser_")) emit(bot.id, { type: "browser" });
@@ -415,6 +451,6 @@ export const anyRunning = () => running.size > 0;
 
 // The word shown next to the activity dot while a tool runs.
 const ACTIVITY: Record<string, string> = {
-  shell: "Running a command", read: "Reading", write: "Writing", list: "Exploring", browser: "Browsing",
+  shell: "Running a command", sign: "Signing in", read: "Reading", write: "Writing", list: "Exploring", browser: "Browsing",
   connector: "Using an app", remember: "Remembering", save: "Saving", message: "Handing off", page: "Writing a Page", create: "Scheduling",
 };

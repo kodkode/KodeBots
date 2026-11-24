@@ -48,6 +48,15 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   the routine's key). Unattended runs stop at the daily usage cap. Their approval cards wait 30 minutes,
   then expire. Saved "always allow" answers and Auto Review (if switched on for that Bot) do apply to
   routines and webhooks; they never apply to work started by another Bot's message.
+- `server/vault.ts`: saved website logins for the Bots' browser, in the same encrypted file as the keys.
+  Passwords are write-only. The `browser_sign_in` tool fills the login saved for the page's exact site (https
+  only), after a card naming the site and account, or asks you through a Secure Form in chat. The model never
+  sees or chooses a password; every tool result is scrubbed of known passwords. Not available to work started
+  by another Bot. No payment cards.
+- `server/channels.ts`, `server/mail-auth.ts`: talk to Bots from Telegram (long polling), Slack (Socket Mode)
+  or email (a dedicated IMAP/SMTP mailbox). Chat apps are paired with a one-time code; email is accepted only
+  from listed addresses that the mail provider authenticated. Approvals are never answered over a channel.
+  Nothing is exposed to the internet: all three connect outward.
 - `server/team-tools.ts`: Bot-to-Bot messages (one hop only: a Bot woken by a Bot cannot hand work on) and Pages.
 - Auto Review (off by default, per Bot): a model checks each action before it runs and lets low-risk ones
   through; everything else, and any failed or unclear check, still shows a card. Rules are under Settings.
@@ -105,6 +114,10 @@ connector with the URL, open "Sign-in (OAuth) options" and paste the client ID a
 
 ## Status (kept current)
 
+Built (second batch): git; avatars and screens redone from real app screenshots (see DESIGN.md); password
+vault with Secure Forms; channels (Telegram tested against a stand-in; Slack and email untested live);
+start at login from a released copy.
+
 Built: Bots, chat with step trace, sandboxed shell and files, approvals, memory, skills, routines (schedule
 and webhook, with run history), browser, connectors (MCP, OAuth), encrypted keys, usage tracking with a daily
 cap on unattended work, message queueing, attachments (images are shown to the model), @ mentions, Bot-to-Bot
@@ -115,8 +128,18 @@ dark themes, desktop notifications, voice input where the browser supports it.
 Interface limits: Bot-written images are shown as links, never loaded. Keyboard shortcuts are limited to what
 a browser tab allows (Cmd+K search, Cmd+B compact sidebar, Cmd+I focus the message box).
 
-Not built: password vault and secure forms, messaging channels (Telegram, Slack bot), group chats, voice
+Not built: WhatsApp (needs a decision), payment cards in the vault, group chats, voice
 calls, meeting bots, teach-by-demonstration, team sharing, mobile app, start at login, context compaction
 for very long conversations.
 
-Parked for a decision: git, password vault, messaging channels, start at login, Auto Review default.
+Parked for a decision: WhatsApp route (official business number plus public address, or unofficial linked
+device), Auto Review default (currently off).
+
+## Running it for real
+
+- `scripts/release.sh` copies the last git commit into `.release/`, installs its dependencies there, builds the
+  interface and restarts the app from that copy. Your data stays in `data/`. Editing the source never changes
+  the running app until you run this again.
+- `scripts/login-item.sh on` makes that released copy start when you log in and restart if it stops;
+  `scripts/login-item.sh off` undoes it. Logs go to `data/logs/`.
+- Routines and channels only work while the Mac is awake.

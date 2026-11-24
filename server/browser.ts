@@ -56,9 +56,18 @@ function ipBlocked(ip: string): boolean {
   return blocked.check(ip, net.isIPv6(ip) ? "ipv6" : "ipv4");
 }
 
+// Development only (BOTCLAW_TEST_PAGES=1): a made-up site answered from memory, so sign-in can be tested
+// without a real account. Nothing is fetched for it and the proxy's rules are unchanged.
+export const TEST_SITE = process.env.BOTCLAW_TEST_PAGES === "1" ? "login.botclaw-test.example" : null;
+const TEST_PAGE = `<!doctype html><title>Test sign-in</title><body><h1>Sign in to Test Site</h1>
+<form id="f"><input type="email" name="email" placeholder="Email"><input type="password" name="password" placeholder="Password">
+<button>Continue</button></form><script>document.getElementById("f").addEventListener("submit", (e) => { e.preventDefault();
+const d = new FormData(e.target); document.body.innerHTML = "<h1>Welcome</h1><p>Signed in as " + d.get("email") + ". Your password is " + d.get("password") + "</p>"; });</script>`;
+
 /** Resolve a hostname to one public address, or throw. The caller connects to exactly this address. */
 export async function resolvePublic(hostname: string): Promise<{ address: string; family: number }> {
   const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (TEST_SITE && host === TEST_SITE) return { address: "203.0.113.1", family: 4 };
   if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
     throw new Error("local addresses are blocked");
   }
@@ -136,6 +145,7 @@ async function context(): Promise<BrowserContext> {
     // If the user closes the visible window themselves, go back to the hidden browser next time.
     c.on("close", () => { ctx = null; pages.clear(); if (!closingOnPurpose) headed = false; });
     await restoreCookies(c);
+    if (TEST_SITE) await c.route(`https://${TEST_SITE}/**`, (route) => route.fulfill({ contentType: "text/html", body: TEST_PAGE }));
     ctx = c;
     return c;
   })().finally(() => { launching = null; });
@@ -239,4 +249,24 @@ export async function isSecretField(page: Page, ref: number): Promise<boolean> {
   return page.locator(`[data-bc="${ref}"]`).first().evaluate((el: any) =>
     /^(INPUT|TEXTAREA)$/.test(el.tagName) && (el.type === "password" || /^cc-|one-time-code|current-password|new-password/.test(el.autocomplete || "")
     || /card.?num|cvv|cvc|security.?code|passw/i.test((el.name || "") + " " + (el.id || ""))));
+}
+
+/** Type a login into the sign-in fields of the current page and submit it. Handles username-then-password pages. */
+export async function fillLogin(page: Page, username: string, password: string): Promise<"submitted" | "username-only"> {
+  const pw = page.locator('input[type="password"]:visible').first();
+  const user = page.locator([
+    'input[type="email"]:visible', 'input[autocomplete="username"]:visible', 'input[name*="user" i]:visible', 'input[name*="email" i]:visible',
+    'input[name*="login" i]:visible', 'input[id*="user" i]:visible', 'input[id*="email" i]:visible', 'input[type="text"]:visible',
+  ].join(", ")).first();
+  const hasUser = (await user.count()) > 0;
+  if (hasUser) await user.fill(username);
+  if ((await pw.count()) === 0) {
+    if (!hasUser) throw new Error("No sign-in fields were found on this page.");
+    await user.press("Enter");
+    await pw.waitFor({ state: "visible", timeout: 10_000 }).catch(() => {});
+  }
+  if ((await pw.count()) === 0) return "username-only";
+  await pw.fill(password);
+  await pw.press("Enter");
+  return "submitted";
 }

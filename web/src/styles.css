@@ -323,3 +323,7 @@ label.field, .form > label.field { display: flex; flex-direction: column; gap: 4
 .composer { border-radius: 22px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
 .composer .round.live { background: var(--danger); color: #fff; animation: pulse 1.200s infinite; }
 @media (max-width: 760px) { .suggestions, .catalog { grid-template-columns: 1fr; } }
+.code-big { font-size: 18px; letter-spacing: 0.12em; font-weight: 600; }
+.msg.user .tag.via { color: inherit; opacity: 0.6; }
+.settings-body section.card { gap: 10px; }
+label.check.small { font-size: 12.500px; margin: 0; }

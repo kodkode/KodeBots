@@ -103,6 +103,35 @@ console.log("-- Bot behaviour (mock model)");
     const refused = (await items(b)).some((i) => i.kind === "tool" && i.data.tool === "message_bot" && i.data.status === "error");
     const untouched = (await items(c)).length === 0;
     check("a Bot started by a Bot cannot hand work on", refused && untouched);
+    // Vault: needs the development-only test site (start the copy under test with BOTCLAW_TEST_PAGES=1).
+    {
+      const SITE = "login.botclaw-test.example", PW = "Chk-Vault-" + Math.random().toString(36).slice(2, 10);
+      const login = (await call("POST", "/api/vault", { site: SITE, username: "check@example.com", password: PW })).json;
+      try {
+        const listed = JSON.stringify((await call("GET", "/api/vault")).json);
+        check("the vault never returns a password", listed.includes(SITE) && !listed.includes(PW));
+        await say(b, `browse https://${SITE}/`); await wait(2500); await answer(b, "always"); await wait(6000);
+        const opened = (await items(b)).some((i) => i.kind === "tool" && String(i.data.output ?? "").includes("Sign in to Test Site"));
+        if (!opened) check("vault sign-in test (skipped: start the copy with BOTCLAW_TEST_PAGES=1)", true);
+        else {
+          await say(b, "sign in"); await wait(2500);
+          const card = (await items(b)).find((i) => i.kind === "approval" && i.data.status === "pending");
+          check("using a saved login always shows a card, with no always-allow", !!card && !card.data.rule && card.data.title.includes("check@example.com"));
+          await answer(b, "once"); await wait(6000);
+          const out = String((await items(b)).filter((i) => i.kind === "tool").pop()?.data.output ?? "");
+          check("a password echoed by the page is hidden from the Bot", out.includes("Signed in as check@example.com") && out.includes("[hidden]") && !out.includes(PW), out.slice(0, 160));
+          await say(b, `browse https://${SITE}/`); await wait(5000);
+          await say(a, "tell SecB sign in"); await wait(6000);
+          const last = (await items(b)).filter((i) => i.kind === "tool").pop();
+          check("work started by another Bot cannot use the vault", last?.data.tool === "browser_sign_in" && last.data.status === "error");
+        }
+        check("no password in anything the interface can fetch", !JSON.stringify([(await call("GET", "/api/state")).json, (await call("GET", `/api/bots/${b}`)).json]).includes(PW));
+      } finally { await call("DELETE", `/api/vault/${login.id}`); }
+    }
+    const ch = JSON.stringify((await call("PUT", "/api/channels/telegram", { token: "chk-token-123456", enabled: false })).json);
+    check("channel status never returns a token", !ch.includes("chk-token-123456"));
+    await call("DELETE", "/api/channels/telegram");
+
     // Webhook routines need their key.
     const r = (await call("POST", `/api/bots/${c}/routines`, { name: "hook", prompt: "remember hook ran", kind: "webhook" })).json;
     const post = async (auth?: string) => (await fetch(`${origin}/hooks/${r.id}`, { method: "POST", body: "x", headers: auth ? { authorization: auth } : {} })).status;

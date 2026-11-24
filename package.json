@@ -12,6 +12,9 @@
     "@anthropic-ai/sdk": "latest",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@vitejs/plugin-react": "latest",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.0",
+    "nodemailer": "^10.6.1",
     "openai": "latest",
     "playwright-core": "^1.65.1",
     "react": "^19",
@@ -21,7 +24,9 @@
     "zod": "^4"
   },
   "devDependencies": {
+    "@types/mailparser": "^3.9.0",
     "@types/node": "latest",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "typescript": "latest"

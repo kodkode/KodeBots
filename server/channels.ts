@@ -1,0 +1,271 @@
+import { randomInt } from "node:crypto";
+import { ImapFlow } from "imapflow";
+import nodemailer from "nodemailer";
+import { simpleParser } from "mailparser";
+import { all, get, getKey, setKey } from "./db.ts";
+import { bus, submit } from "./agent.ts";
+import type { BotRow } from "./tool-types.ts";
+import { authenticated } from "./mail-auth.ts";
+
+// Channels let the user talk to their Bots from somewhere other than this app. An inbound message carries
+// the user's authority, so the whole design is about who may send one:
+//  - chat apps (Telegram, Slack) are paired with a one-time code shown in this app; only that one chat counts;
+//  - email is accepted only from an allow-listed address that the mailbox provider itself authenticated.
+// Approvals never happen over a channel: the Bot says it is waiting, and the card is answered in the app.
+// Bots reply only to the paired chat or address.
+
+type Telegram = { token: string; chatId?: number; botId?: string; enabled: boolean };
+type Slack = { appToken: string; botToken: string; userId?: string; channel?: string; botId?: string; enabled: boolean };
+type Email = {
+  imapHost: string; imapPort: number; smtpHost: string; smtpPort: number; user: string; password: string;
+  allowFrom: string; authServer?: string; botId?: string; enabled: boolean;
+};
+type Config = { telegram?: Telegram; slack?: Slack; email?: Email };
+export type Kind = keyof Config;
+
+const read = (): Config => { try { return JSON.parse(getKey("channels") ?? "{}"); } catch { return {}; } };
+const write = (c: Config) => setKey("channels", Object.keys(c).length ? JSON.stringify(c) : "");
+const state: Record<Kind, { running: boolean; error: string; pairCode?: string; pairUntil?: number }> = {
+  telegram: { running: false, error: "" }, slack: { running: false, error: "" }, email: { running: false, error: "" },
+};
+
+/** What the interface may know: never tokens or passwords. */
+export function channelStatus() {
+  const c = read();
+  return {
+    telegram: { configured: !!c.telegram, enabled: !!c.telegram?.enabled, paired: !!c.telegram?.chatId, botId: c.telegram?.botId ?? "", ...pub("telegram") },
+    slack: { configured: !!c.slack, enabled: !!c.slack?.enabled, paired: !!c.slack?.userId, botId: c.slack?.botId ?? "", ...pub("slack") },
+    email: {
+      configured: !!c.email, enabled: !!c.email?.enabled, paired: !!c.email?.allowFrom, botId: c.email?.botId ?? "",
+      imapHost: c.email?.imapHost ?? "", imapPort: c.email?.imapPort ?? 993, smtpHost: c.email?.smtpHost ?? "", smtpPort: c.email?.smtpPort ?? 465,
+      user: c.email?.user ?? "", allowFrom: c.email?.allowFrom ?? "", authServer: c.email?.authServer ?? "", ...pub("email"),
+    },
+  };
+}
+const pub = (k: Kind) => ({ running: state[k].running, error: state[k].error, pairCode: state[k].pairUntil && state[k].pairUntil! > Date.now() ? state[k].pairCode : undefined });
+
+export function configure(kind: Kind, input: Record<string, unknown>) {
+  const c = read();
+  // Secrets left blank keep their saved value, so the form never needs them sent back.
+  const prev = (c[kind] ?? {}) as Record<string, unknown>;
+  const next = { ...prev, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== "" && v !== undefined)) } as Record<string, unknown>;
+  // A new token or mailbox is a different identity: forget who was paired with the old one.
+  if (kind === "telegram" && input.token && input.token !== prev.token) delete next.chatId;
+  if (kind === "slack" && ((input.appToken && input.appToken !== prev.appToken) || (input.botToken && input.botToken !== prev.botToken))) { delete next.userId; delete next.channel; }
+  (c as any)[kind] = next;
+  write(c);
+  restart(kind);
+}
+export function removeChannel(kind: Kind) {
+  const c = read();
+  delete c[kind];
+  write(c);
+  restart(kind);
+}
+/** A six-digit code, valid for ten minutes. Sending it from the chat app pairs that one chat. */
+export function startPairing(kind: "telegram" | "slack"): string {
+  const code = String(randomInt(100000, 1000000));
+  state[kind].pairCode = code;
+  state[kind].pairUntil = Date.now() + 10 * 60_000;
+  return code;
+}
+function tryPair(kind: "telegram" | "slack", text: string): boolean {
+  const s = state[kind];
+  if (!s.pairCode || !s.pairUntil || s.pairUntil < Date.now()) return false;
+  if (text.trim() !== s.pairCode) return false;
+  s.pairCode = undefined; s.pairUntil = undefined;
+  return true;
+}
+
+// --- Handing a message to a Bot ------------------------------------------------------------
+
+const waiting = new Map<string, (text: string) => Promise<unknown>>(); // botId -> how to reach the user while it works
+bus.on("event", (e: any) => {
+  if (e.type === "item" && (e.item.kind === "approval" || e.item.kind === "secure_form") && e.item.data.status === "pending") {
+    void waiting.get(e.botId)?.(`I need your OK in the BotClaw app to continue (${e.item.data.title ?? "sign in to " + e.item.data.site}).`).catch(() => {});
+  }
+});
+
+function pickBot(text: string, fallbackId?: string): { bot: BotRow | undefined; text: string } {
+  const bots = all<BotRow>("SELECT * FROM bots ORDER BY is_primary DESC, created");
+  // "@Name ..." at the start sends the message to that Bot; otherwise the channel's Bot, else the primary one.
+  const m = /^@([\w-]+)[\s,:]+([^]*)$/.exec(text.trim());
+  if (m) {
+    const named = bots.find((b) => b.name.trim().replace(/\s+/g, "-").toLowerCase() === m[1].toLowerCase());
+    if (named) return { bot: named, text: m[2] };
+  }
+  return { bot: bots.find((b) => b.id === fallbackId) ?? bots[0], text: text.trim() };
+}
+
+const recent: number[] = [];
+async function deliver(via: string, raw: string, fallbackBot: string | undefined, reply: (text: string) => Promise<unknown>) {
+  const now = Date.now();
+  while (recent.length && recent[0] < now - 3600_000) recent.shift();
+  if (recent.length >= 60) { await reply("Too many messages in the last hour. Try again later, or use the app."); return; }
+  recent.push(now);
+  const { bot, text } = pickBot(raw, fallbackBot);
+  if (!bot) { await reply("There are no Bots yet. Create one in the BotClaw app first."); return; }
+  if (!text) return;
+  waiting.set(bot.id, reply);
+  try {
+    const res = await submit(bot.id, { text, origin: "chat", via });
+    const out = res.status === "done" ? res.text || "Done." : res.status === "stopped" ? "Stopped." : `That did not finish: ${res.text || res.status}`;
+    await reply(`${bot.name.trim()}: ${out}`);
+  } finally {
+    if (waiting.get(bot.id) === reply) waiting.delete(bot.id);
+  }
+}
+
+// --- Telegram: long polling, so nothing on this Mac is exposed to the internet ---------------
+
+const TG = process.env.BOTCLAW_TELEGRAM_API ?? "https://api.telegram.org";
+let tgRun = 0;
+async function telegramLoop(run: number) {
+  const s = state.telegram;
+  let offset = 0;
+  const call = async (token: string, method: string, body: unknown, timeout = 40_000) => {
+    const res = await fetch(`${TG}/bot${token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
+    const data = await res.json() as any;
+    if (!data.ok) throw new Error(data.description ?? `Telegram error ${res.status}`);
+    return data.result;
+  };
+  const send = (token: string, chatId: number) => async (text: string) => {
+    for (let i = 0; i < text.length; i += 3900) await call(token, "sendMessage", { chat_id: chatId, text: text.slice(i, i + 3900) });
+  };
+  s.running = true; s.error = "";
+  while (run === tgRun) {
+    const cfg = read().telegram;
+    if (!cfg?.enabled || !cfg.token) break;
+    try {
+      const updates = await call(cfg.token, "getUpdates", { offset, timeout: 25, allowed_updates: ["message"] });
+      s.error = "";
+      for (const u of updates) {
+        offset = u.update_id + 1;
+        const msg = u.message;
+        if (!msg?.text || msg.chat?.type !== "private") continue; // one-to-one chats only
+        const reply = send(cfg.token, msg.chat.id);
+        if (!cfg.chatId) {
+          if (tryPair("telegram", msg.text)) { const c = read(); c.telegram!.chatId = msg.chat.id; write(c); cfg.chatId = msg.chat.id; await reply("Paired with BotClaw. Send a message to talk to your Bots; start with @Name to pick one."); }
+          else await reply("This bot is not paired yet. Open BotClaw → Settings → Channels, start pairing, and send me the six-digit code.");
+          continue;
+        }
+        if (msg.chat.id !== cfg.chatId) continue; // anyone else is ignored without a reply
+        void deliver("Telegram", msg.text, cfg.botId, reply).catch((e) => console.error("telegram:", e.message));
+      }
+    } catch (e: any) {
+      if (run !== tgRun) break;
+      s.error = /Unauthorized|401/.test(e.message) ? "Telegram rejected the bot token." : e.name === "TimeoutError" ? "" : e.message;
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+  if (run === tgRun) s.running = false;
+}
+
+// --- Slack: Socket Mode, an outbound connection, so no public address is needed --------------
+
+let slackRun = 0;
+async function slackLoop(run: number) {
+  const s = state.slack;
+  const api = async (token: string, method: string, body?: unknown) => {
+    const res = await fetch(`https://slack.com/api/${method}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30_000) });
+    const data = await res.json() as any;
+    if (!data.ok) throw new Error(`Slack: ${data.error}`);
+    return data;
+  };
+  s.running = true; s.error = "";
+  while (run === slackRun) {
+    const cfg = read().slack;
+    if (!cfg?.enabled || !cfg.appToken || !cfg.botToken) break;
+    try {
+      const { url } = await api(cfg.appToken, "apps.connections.open");
+      await new Promise<void>((resolve) => {
+        const ws = new WebSocket(url);
+        const stop = setInterval(() => { if (run !== slackRun) ws.close(); }, 2000);
+        ws.onclose = () => { clearInterval(stop); resolve(); };
+        ws.onerror = () => ws.close();
+        ws.onmessage = (ev) => {
+          const m = JSON.parse(String(ev.data));
+          if (m.envelope_id) ws.send(JSON.stringify({ envelope_id: m.envelope_id }));
+          if (m.type === "disconnect") { ws.close(); return; }
+          const e = m.payload?.event;
+          // Direct messages from a person only: no channels, no other bots, no edits.
+          if (m.type !== "events_api" || e?.type !== "message" || e.channel_type !== "im" || e.bot_id || e.subtype || !e.text) return;
+          const cur = read().slack!;
+          const reply = (text: string) => api(cur.botToken, "chat.postMessage", { channel: e.channel, text: text.slice(0, 39_000) });
+          if (!cur.userId) {
+            if (tryPair("slack", e.text)) { const c = read(); c.slack!.userId = e.user; c.slack!.channel = e.channel; write(c); void reply("Paired with BotClaw. Message me to talk to your Bots; start with @Name to pick one."); }
+            else void reply("This app is not paired yet. Open BotClaw → Settings → Channels, start pairing, and send me the six-digit code.");
+            return;
+          }
+          if (e.user !== cur.userId) return;
+          void deliver("Slack", e.text, cur.botId, reply).catch((err) => console.error("slack:", err.message));
+        };
+      });
+      s.error = "";
+    } catch (e: any) {
+      if (run !== slackRun) break;
+      s.error = /invalid_auth|not_authed/.test(e.message) ? "Slack rejected a token." : e.message;
+      await new Promise((r) => setTimeout(r, 8000));
+    }
+  }
+  if (run === slackRun) s.running = false;
+}
+
+// --- Email: a dedicated mailbox the app reads and answers from -------------------------------
+
+const addr = (s: string) => s.trim().toLowerCase();
+
+let mailRun = 0;
+async function emailLoop(run: number) {
+  const s = state.email;
+  s.running = true; s.error = "";
+  while (run === mailRun) {
+    const cfg = read().email;
+    if (!cfg?.enabled || !cfg.imapHost || !cfg.user || !cfg.password || !cfg.allowFrom) break;
+    const allowed = cfg.allowFrom.split(",").map(addr).filter(Boolean);
+    const client = new ImapFlow({ host: cfg.imapHost, port: cfg.imapPort, secure: cfg.imapPort === 993, auth: { user: cfg.user, pass: cfg.password }, logger: false });
+    try {
+      await client.connect();
+      const lock = await client.getMailboxLock("INBOX");
+      try {
+        const unseen = (await client.search({ seen: false })) || [];
+        for (const seq of unseen.slice(0, 20)) {
+          const msg = await client.fetchOne(String(seq), { source: true });
+          await client.messageFlagsAdd(String(seq), ["\\Seen"]);
+          if (!msg || !msg.source) continue;
+          const mail = await simpleParser(msg.source);
+          const from = addr(mail.from?.value?.[0]?.address ?? "");
+          const auto = String(mail.headers.get("auto-submitted") ?? "no").toLowerCase() !== "no" || /bulk|list|junk/i.test(String(mail.headers.get("precedence") ?? ""));
+          if (!from || auto || !allowed.includes(from) || from === addr(cfg.user)) continue;
+          if (!authenticated(mail.headers as Map<string, unknown>, from, cfg.imapHost.toLowerCase(), cfg.authServer)) continue; // spoofed or unverifiable: ignored silently
+          const body = (mail.text ?? "").split(/\n(?:On .+ wrote:|-{2,} ?Original Message ?-{2,}|>)/)[0].trim().slice(0, 20_000);
+          const text = [mail.subject && !/^re:/i.test(mail.subject) ? mail.subject : "", body].filter(Boolean).join("\n\n");
+          const reply = async (out: string) => {
+            const smtp = nodemailer.createTransport({ host: cfg.smtpHost, port: cfg.smtpPort, secure: cfg.smtpPort === 465, auth: { user: cfg.user, pass: cfg.password } });
+            await smtp.sendMail({
+              from: cfg.user, to: from, subject: /^re:/i.test(mail.subject ?? "") ? mail.subject : `Re: ${mail.subject ?? "your message"}`,
+              text: out, inReplyTo: mail.messageId, references: mail.messageId, headers: { "Auto-Submitted": "auto-replied" },
+            });
+          };
+          void deliver("Email", text, cfg.botId, reply).catch((e) => console.error("email:", e.message));
+        }
+      } finally { lock.release(); }
+      await client.logout();
+      s.error = "";
+    } catch (e: any) {
+      if (run !== mailRun) break;
+      s.error = /auth|credentials|login/i.test(e.message) ? "The mail server rejected the login." : e.message;
+      try { client.close(); } catch {}
+    }
+    await new Promise((r) => setTimeout(r, 60_000));
+  }
+  if (run === mailRun) s.running = false;
+}
+
+function restart(kind: Kind) {
+  state[kind].running = false; state[kind].error = "";
+  if (kind === "telegram") void telegramLoop(++tgRun);
+  if (kind === "slack") void slackLoop(++slackRun);
+  if (kind === "email") void emailLoop(++mailRun);
+}
+export function startChannels() { for (const k of ["telegram", "slack", "email"] as const) restart(k); }

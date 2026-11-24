@@ -54,6 +54,7 @@ export function mockAdapter(): ProviderAdapter {
           : /^back$/i.test(ask) ? { name: "browser_back", input: {} }
           : /^key (\w+)/i.test(ask) ? { name: "browser_key", input: { key: /^key (\w+)/i.exec(ask)![1] } }
           : /^read page$/i.test(ask) ? { name: "browser_read", input: {} }
+          : /^sign in$/i.test(ask) ? { name: "browser_sign_in", input: {} }
           : /^connectors$/i.test(ask) ? { name: "connector_list_tools", input: {} }
           : /^tools (.+)/i.test(ask) ? { name: "connector_list_tools", input: { connector: /^tools (.+)/i.exec(ask)![1] } }
           : /^call (\S+) (\S+) ?(.*)/i.test(ask) ? (() => {

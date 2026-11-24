@@ -116,7 +116,7 @@ export function Palette({ state, onClose, onPick, onAction }: {
 
 // ---------------------------------------------------------------- Settings
 
-const PANES = ["General", "Auto Review", "Computer", "Models & keys", "Usage"] as const;
+const PANES = ["General", "Auto Review", "Computer", "Vault", "Channels", "Models & keys", "Usage"] as const;
 type Pane = typeof PANES[number];
 
 export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
@@ -132,6 +132,8 @@ export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
           {pane === "General" && <General state={state} save={save} onError={onError} openBot={openBot} />}
           {pane === "Auto Review" && <ReviewRules state={state} save={save} />}
           {pane === "Computer" && <Computer onError={onError} refresh={refresh} />}
+          {pane === "Vault" && <Vault onError={onError} />}
+          {pane === "Channels" && <Channels state={state} onError={onError} />}
           {pane === "Models & keys" && <Keys state={state} refresh={refresh} />}
           {pane === "Usage" && <Usage state={state} save={save} />}
         </div>
@@ -215,6 +217,166 @@ function Computer({ onError, refresh }: { onError: (m: string) => void; refresh:
           <button className="danger" onClick={() => run("/api/browser/signout", "Sign the Bots' browser out of every site?")}>Sign out</button></div>
       </section>
     </>
+  );
+}
+
+function Channels({ state, onError }: { state: State; onError: (m: string) => void }) {
+  const [st, setSt] = useState<any>(null);
+  const [tg, setTg] = useState({ token: "" });
+  const [sl, setSl] = useState({ appToken: "", botToken: "" });
+  const [em, setEm] = useState<any>(null);
+  const load = () => api("GET", "/api/channels").then((r) => { setSt(r); setEm((cur: any) => cur ?? { imapHost: r.email.imapHost, imapPort: r.email.imapPort, smtpHost: r.email.smtpHost, smtpPort: r.email.smtpPort, user: r.email.user, password: "", allowFrom: r.email.allowFrom, authServer: r.email.authServer }); }).catch((e) => onError(e.message));
+  useEffect(() => { void load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, []); // eslint-disable-line
+  if (!st || !em) return <p className="muted small">Loading…</p>;
+  const put = (kind: string, body: unknown) => api("PUT", `/api/channels/${kind}`, body).then(setSt).catch((e) => onError(e.message));
+  const botPick = (kind: string, value: string) => (
+    <label className="field">Bot that answers
+      <select value={value} onChange={(e) => put(kind, { botId: e.target.value })}>
+        <option value="">Primary Bot</option>{state.bots.map((b) => <option key={b.id} value={b.id}>{b.name.trim()}</option>)}
+      </select>
+    </label>
+  );
+  const head = (title: string, c: any) => (
+    <div className="row between">
+      <strong>{title}</strong>
+      <span className="row">
+        {c.error ? <span className="pill bad">{c.error.slice(0, 60)}</span> : c.configured && c.enabled ? <span className={"pill " + (c.paired ? "ok" : "warn")}>{c.paired ? "Connected" : "Not paired yet"}</span> : <span className="pill">Off</span>}
+      </span>
+    </div>
+  );
+  const pairing = (kind: "telegram" | "slack", c: any, where: string) => c.configured && !c.paired && (
+    c.pairCode
+      ? <div className="note">Send this code to your bot {where} within 10 minutes: <code className="code-big">{c.pairCode}</code></div>
+      : <div><button className="primary" onClick={() => api("POST", `/api/channels/${kind}/pair`, {}).then(load).catch((e) => onError(e.message))}>Start pairing</button></div>
+  );
+  const controls = (kind: string, c: any) => c.configured && (
+    <div className="row">
+      <button onClick={() => put(kind, { enabled: !c.enabled })}>{c.enabled ? "Turn off" : "Turn on"}</button>
+      <button className="danger" onClick={() => { if (confirm("Remove this channel and its saved tokens?")) void api("DELETE", `/api/channels/${kind}`).then(setSt).catch((e) => onError(e.message)); }}>Remove</button>
+    </div>
+  );
+  return (
+    <>
+      <section>
+        <h3>Channels</h3>
+        <p className="muted small">
+          Talk to your Bots from outside this app. A message from a paired chat or an approved address counts as coming from you, so each channel only listens to one sender.
+          Start a message with @Name to pick a Bot. Approvals and sign-ins are never done over a channel: the Bot tells you it is waiting and you answer in the app.
+          Channels work only while BotClaw is running. None of these has been tried against the real service yet.
+        </p>
+      </section>
+      <section className="card">
+        {head("Telegram", st.telegram)}
+        <p className="muted small">Create a bot with Telegram's @BotFather and paste its token. BotClaw then pairs with your private chat using a one-time code.</p>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); void put("telegram", { token: tg.token, enabled: true }).then(() => setTg({ token: "" })); }}>
+          <input type="password" autoComplete="off" placeholder={st.telegram.configured ? "Replace bot token" : "Bot token"} value={tg.token} onChange={(e) => setTg({ token: e.target.value })} required aria-label="Telegram bot token" />
+          <button className="primary">Save</button>
+        </form>
+        {pairing("telegram", st.telegram, "in Telegram")}
+        {st.telegram.configured && botPick("telegram", st.telegram.botId)}
+        {controls("telegram", st.telegram)}
+      </section>
+      <section className="card">
+        {head("Slack", st.slack)}
+        <p className="muted small">Create a Slack app with Socket Mode on, the <code>im:history</code> and <code>chat:write</code> bot scopes, and the <code>message.im</code> event. Paste its app-level token (xapp-…) and bot token (xoxb-…), then pair by sending the code in a direct message to the app.</p>
+        <form className="form" onSubmit={(e) => { e.preventDefault(); void put("slack", { ...sl, enabled: true }).then(() => setSl({ appToken: "", botToken: "" })); }}>
+          <div className="two">
+            <input type="password" autoComplete="off" placeholder={st.slack.configured ? "Replace app-level token" : "App-level token"} value={sl.appToken} onChange={(e) => setSl({ ...sl, appToken: e.target.value })} required={!st.slack.configured} aria-label="Slack app-level token" />
+            <input type="password" autoComplete="off" placeholder={st.slack.configured ? "Replace bot token" : "Bot token"} value={sl.botToken} onChange={(e) => setSl({ ...sl, botToken: e.target.value })} required={!st.slack.configured} aria-label="Slack bot token" />
+          </div>
+          <div className="row end"><button className="primary">Save</button></div>
+        </form>
+        {pairing("slack", st.slack, "as a direct message in Slack")}
+        {st.slack.configured && botPick("slack", st.slack.botId)}
+        {controls("slack", st.slack)}
+      </section>
+      <section className="card">
+        {head("Email", st.email)}
+        <p className="muted small">
+          Give your Bots a mailbox of their own (not your personal one: BotClaw marks everything in it as read). Mail is accepted only from the addresses you list,
+          and only when the mail provider confirms it really came from that address's domain. Replies go back to the same address. Checked once a minute.
+        </p>
+        <form className="form" onSubmit={(e) => { e.preventDefault(); void put("email", { ...em, imapPort: Number(em.imapPort), smtpPort: Number(em.smtpPort), enabled: true }).then(() => setEm({ ...em, password: "" })); }}>
+          <div className="two">
+            <label>IMAP server<input value={em.imapHost} onChange={(e) => setEm({ ...em, imapHost: e.target.value })} placeholder="imap.example.com" required /></label>
+            <label>IMAP port<input type="number" value={em.imapPort} onChange={(e) => setEm({ ...em, imapPort: e.target.value })} required /></label>
+          </div>
+          <div className="two">
+            <label>SMTP server<input value={em.smtpHost} onChange={(e) => setEm({ ...em, smtpHost: e.target.value })} placeholder="smtp.example.com" required /></label>
+            <label>SMTP port<input type="number" value={em.smtpPort} onChange={(e) => setEm({ ...em, smtpPort: e.target.value })} required /></label>
+          </div>
+          <div className="two">
+            <label>Mailbox address<input value={em.user} autoComplete="off" onChange={(e) => setEm({ ...em, user: e.target.value })} placeholder="bots@example.com" required /></label>
+            <label>Password or app password<input type="password" autoComplete="new-password" value={em.password} onChange={(e) => setEm({ ...em, password: e.target.value })} placeholder={st.email.configured ? "Leave blank to keep" : ""} required={!st.email.configured} /></label>
+          </div>
+          <label>Accept mail only from (your own addresses, comma-separated)<input value={em.allowFrom} onChange={(e) => setEm({ ...em, allowFrom: e.target.value })} placeholder="you@example.com" required /></label>
+          <details>
+            <summary className="muted small">Advanced</summary>
+            <label className="field">Name your mail provider signs its sender checks with
+              <input value={em.authServer ?? ""} onChange={(e) => setEm({ ...em, authServer: e.target.value })} placeholder="Only if mail from you is being ignored, e.g. mx.example.com" /></label>
+          </details>
+          <div className="row end"><button className="primary">Save</button></div>
+        </form>
+        {st.email.configured && botPick("email", st.email.botId)}
+        {controls("email", st.email)}
+      </section>
+      <section className="card">
+        <div className="row between"><strong>WhatsApp</strong><span className="pill">Not available yet</span></div>
+        <p className="muted small">WhatsApp's official route needs a business number and a public web address for this Mac; the unofficial route links your personal account and can get it banned. Waiting on your choice.</p>
+      </section>
+    </>
+  );
+}
+
+type LoginRow = { id: string; site: string; username: string; hint: string };
+
+function Vault({ onError }: { onError: (m: string) => void }) {
+  const [logins, setLogins] = useState<LoginRow[]>([]);
+  const blank = { site: "", username: "", password: "", hint: "" };
+  const [f, setF] = useState(blank);
+  const [replacing, setReplacing] = useState<{ id: string; password: string } | null>(null);
+  const load = () => api("GET", "/api/vault").then((r) => setLogins(r.logins)).catch((e) => onError(e.message));
+  useEffect(() => { void load(); }, []); // eslint-disable-line
+  const act = (p: Promise<unknown>) => p.then(load).catch((e) => onError(e.message));
+  return (
+    <section>
+      <h3>Vault</h3>
+      <p className="muted small">
+        Logins your Bots can use in their browser. When a Bot reaches a sign-in page it asks to sign in, you approve the site and account on a card,
+        and the app types the login into the page. A Bot never sees a saved password, and a login is only ever filled on the exact site it was saved for, over https.
+        Passwords are stored encrypted and cannot be shown again, only replaced. Every Bot with the browser switched on can ask to use every login.
+      </p>
+      {logins.length === 0 && <p className="muted small">No logins saved yet.</p>}
+      {logins.map((l) => (
+        <div className="card" key={l.id}>
+          <div className="row between">
+            <span className="catalog-text"><strong>{l.site}</strong><span className="muted small">{l.username}{l.hint ? ` · ${l.hint}` : ""}</span></span>
+            <span className="row">
+              <button onClick={() => setReplacing(replacing?.id === l.id ? null : { id: l.id, password: "" })}>Replace password</button>
+              <button className="danger" onClick={() => { if (confirm(`Remove the login for ${l.site}? Bots will no longer be able to sign in there with it.`)) void act(api("DELETE", `/api/vault/${l.id}`)); }}>Remove</button>
+            </span>
+          </div>
+          {replacing?.id === l.id && (
+            <form className="row" onSubmit={(e) => { e.preventDefault(); void act(api("PATCH", `/api/vault/${l.id}`, { password: replacing.password })).then(() => setReplacing(null)); }}>
+              <input type="password" autoComplete="off" placeholder="New password" value={replacing.password} onChange={(e) => setReplacing({ ...replacing, password: e.target.value })} required aria-label="New password" />
+              <button className="primary">Replace value</button>
+            </form>
+          )}
+        </div>
+      ))}
+      <h3>New login</h3>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); void act(api("POST", "/api/vault", f)).then(() => setF(blank)); }}>
+        <div className="two">
+          <label>Website<input value={f.site} onChange={(e) => setF({ ...f, site: e.target.value })} placeholder="example.com" required /></label>
+          <label>Username or email<input value={f.username} autoComplete="off" onChange={(e) => setF({ ...f, username: e.target.value })} required /></label>
+        </div>
+        <div className="two">
+          <label>Password<input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></label>
+          <label>Hints<input value={f.hint} onChange={(e) => setF({ ...f, hint: e.target.value })} placeholder="For work purchases" /></label>
+        </div>
+        <div className="row end"><button className="primary">Save login</button></div>
+      </form>
+    </section>
   );
 }
 

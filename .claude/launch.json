@@ -14,7 +14,7 @@
       "runtimeExecutable": "sh",
       "runtimeArgs": [
         "-c",
-        "BOTCLAW_DEV=1 BOTCLAW_DATA=/private/tmp/claude-501/-Users-michael-BotClaw/d73f4a50-d39c-4de4-9d48-4171eb1c41b7/scratchpad/devdata PORT=8790 node server/index.ts"
+        "BOTCLAW_DEV=1 BOTCLAW_TEST_PAGES=1 BOTCLAW_TELEGRAM_API=http://127.0.0.1:8796 BOTCLAW_DATA=/private/tmp/claude-501/-Users-michael-BotClaw/d73f4a50-d39c-4de4-9d48-4171eb1c41b7/scratchpad/devdata PORT=8790 node server/index.ts"
       ],
       "port": 8790
     }

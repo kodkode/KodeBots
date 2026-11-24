@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { Page } from "playwright-core";
 import { hasRule } from "./db.ts";
-import { capture, isSecretField, pageFor, resolvePublic, snapshot, takePopup } from "./browser.ts";
+import { capture, fillLogin, isSecretField, pageFor, resolvePublic, snapshot, takePopup } from "./browser.ts";
+import { loginsFor, rememberTransient, saveLogin, siteOf } from "./vault.ts";
 import { DENIED, EXPIRED, tool, type Ctx } from "./tool-types.ts";
 
 // The browser is network access: a Bot could carry workspace data out in an address or a form.
@@ -136,6 +137,44 @@ export const BROWSER_TOOLS = [
       await loc.fill(i.text);
       if (i.submit) await loc.press("Enter");
       return settle(ctx, page);
+    },
+  }),
+  tool({
+    name: "browser_sign_in",
+    description:
+      "Sign in on the page your browser is on. The app fills the user's saved login for this exact site, or asks " +
+      "the user for it in a Secure Form, and submits it. You are never shown the username's password, and you do " +
+      "not choose which login is used: the app picks it from the page's real address. The user approves each use. " +
+      "Use this instead of typing credentials. It cannot do single sign-on, passkeys, CAPTCHAs or texted codes: " +
+      "for those ask the user to use Take control. " + PAGE_RESULT,
+    input: z.object({}),
+    summarize: () => "",
+    run: async (_i, ctx) => {
+      if (ctx.origin === "bot") throw new Error("Signing in is not available to work started by another Bot's message. Tell that Bot the user must ask you directly.");
+      const { page, host } = await current(ctx);
+      if (new URL(page.url()).protocol !== "https:") throw new Error("This page is not encrypted (http), so a login will not be typed into it.");
+      const site = siteOf(host);
+      const saved = loginsFor(page.url());
+      let username: string, password: string;
+      if (saved.length) {
+        // Every use of a saved login shows a card with the site and the account. No "always allow", no Auto Review.
+        const decision = await ctx.approve({ title: `sign in to ${site} as ${saved[0].username}`, summary: `Fill the saved login into ${page.url()}`, review: false });
+        if (decision === "deny") throw new Error(DENIED);
+        if (decision === "expired") throw new Error(EXPIRED);
+        ({ username, password } = saved[0]);
+      } else {
+        const answer = await ctx.secureForm({ site, fields: ["username", "password"] });
+        if (!answer?.username || !answer.password) throw new Error("The user did not provide a login for this site. Ask them how they want to proceed.");
+        ({ username, password } = answer as { username: string; password: string });
+        rememberTransient(password);
+        if (answer.save) saveLogin({ site, username, password });
+      }
+      // The user may have answered minutes later: make sure the browser is still on the site they approved.
+      if (siteOf(new URL(page.url()).hostname) !== site) throw new Error("The page moved to a different site while waiting. Nothing was filled.");
+      const result = await fillLogin(page, username, password);
+      return settle(ctx, page, result === "submitted"
+        ? "\n\n[The app filled and submitted the login. You were not shown the values.]"
+        : "\n\n[The app filled the username, but no password field appeared. The site may use another sign-in method.]");
     },
   }),
   tool({

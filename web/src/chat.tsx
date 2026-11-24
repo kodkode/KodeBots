@@ -7,7 +7,7 @@ const TOOL_LABEL: Record<string, string> = {
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
   remember: "Saved to memory", save_skill: "Saved a skill", list_skills: "Listed skills", read_skill: "Loaded a skill",
   create_routine: "Created a routine", browser_open: "Opened a page", browser_read: "Read the page", browser_click: "Clicked",
-  browser_type: "Typed", browser_key: "Pressed a key", browser_back: "Went back", connector_list_tools: "Checked a connector",
+  browser_type: "Typed", browser_sign_in: "Signed in", browser_key: "Pressed a key", browser_back: "Went back", connector_list_tools: "Checked a connector",
   connector_call: "Used a connector", message_bot: "Messaged a Bot", page_save: "Wrote a Page", page_read: "Read a Page",
 };
 const DECIDED: Record<string, string> = { once: "Allowed", always: "Always allowed", deny: "Denied", expired: "Expired", stopped: "Stopped", auto: "Auto-approved" };
@@ -27,6 +27,7 @@ function ItemView({ item, bot, onError, openPages }: { item: Item; bot: Bot; onE
           {d.origin === "routine" && <div className="tag">Routine · {d.routineName}</div>}
           {d.origin === "webhook" && <div className="tag">Webhook · {d.routineName}</div>}
           {d.origin === "bot" && <div className="tag">From {d.from}</div>}
+          {d.via && <div className="tag via">via {d.via}</div>}
           {withMentions(d.text)}
           {d.files?.length > 0 && <div className="filecards">{d.files.map((f: string) => <span className="filecard" key={f}><span className="filecard-icon"><Icon name="file" size={15} /></span>{f.replace(/^uploads\/[a-z0-9]+-/, "")}</span>)}</div>}
         </div>
@@ -79,6 +80,8 @@ function ItemView({ item, bot, onError, openPages }: { item: Item; bot: Bot; onE
         </div>
       );
     }
+    case "secure_form":
+      return <SecureForm item={item} onError={onError} />;
     case "divider":
       return <div className="divider">{d.text}</div>;
     case "error":
@@ -86,6 +89,31 @@ function ItemView({ item, bot, onError, openPages }: { item: Item; bot: Bot; onE
     default:
       return null;
   }
+}
+
+// Asks for a login without the Bot seeing it: what is typed here goes to the app and straight into the page.
+function SecureForm({ item, onError }: { item: Item; onError: (m: string) => void }) {
+  const d = item.data;
+  const [v, setV] = useState({ username: "", password: "", save: true });
+  const [busy, setBusy] = useState(false);
+  if (d.status !== "pending") {
+    return <div className={"decided " + (d.status === "filled" ? "auto" : "deny")}><span>{d.status === "filled" ? "Filled into the page" : "Sign-in form closed"}</span> · {d.site}{d.status === "filled" ? <span className="muted"> · secret values were never shown to your Bot</span> : null}</div>;
+  }
+  const answer = (body: Record<string, unknown>) => { setBusy(true); api("POST", `/api/secure-forms/${item.id}`, body).catch((e) => onError(e.message)).finally(() => setBusy(false)); };
+  return (
+    <form className="card approval" onSubmit={(e) => { e.preventDefault(); answer(v); }}>
+      <div className="card-label">Secure Form{d.origin !== "chat" ? " · started without you, expires in 30 minutes" : ""}</div>
+      <div className="card-title">Sign in to {d.site}</div>
+      <div className="card-reason">Never shown to your Bot. Filled directly to {d.site}.</div>
+      <input placeholder="Username or email" autoComplete="off" value={v.username} onChange={(e) => setV({ ...v, username: e.target.value })} required aria-label="Username or email" />
+      <input type="password" placeholder="Password" autoComplete="off" value={v.password} onChange={(e) => setV({ ...v, password: e.target.value })} required aria-label="Password" />
+      <label className="check small"><input type="checkbox" checked={v.save} onChange={(e) => setV({ ...v, save: e.target.checked })} /><span>Securely save to the Bots' vault</span></label>
+      <div className="row">
+        <button className="primary" disabled={busy}>Fill</button>
+        <button type="button" disabled={busy} onClick={() => answer({ cancel: true })}>Cancel</button>
+      </div>
+    </form>
+  );
 }
 
 type Attachment = { path: string; name: string; image: boolean };
@@ -178,7 +206,7 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
     recog.current = r; r.start(); setListening(true);
   };
 
-  const waiting = detail.items.some((i) => i.kind === "approval" && i.data.status === "pending");
+  const waiting = detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending");
   const hasText = !!draft.trim() || files.length > 0;
   let lastTs = 0;
 
