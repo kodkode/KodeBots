@@ -1,0 +1,50 @@
+export type Bot = {
+  id: string; name: string; color: string; job: string; provider_id: string; model: string; effort: string;
+  network: number; browser: number; pinned: number; hidden: number; section: string; shape: string; avatar: number;
+  is_primary: number; notifications: number; auto_review: number;
+  running: boolean; queued: number; attention: boolean; unread: boolean; preview: string; lastTs: number;
+};
+export type Provider = { id: string; name: string; kind: string; base_url: string | null; hasKey: boolean };
+export type Skill = { id: string; name: string; description: string; body: string };
+export type Item = { id: string; bot_id: string; ts: number; kind: string; data: any };
+export type Routine = {
+  id: string; name: string; prompt: string; kind: "schedule" | "webhook"; schedule: any; scheduleText: string;
+  enabled: number; next_run: number | null; last_run: number | null; hookUrl?: string;
+  runs: { ts: number; status: string; summary: string }[];
+};
+export type Connector = {
+  id: string; name: string; description: string; kind: "remote" | "command"; url: string | null; command: string | null; args: string[];
+  status: { state: "idle" | "connected" | "needs-sign-in" | "error"; authUrl?: string; error?: string };
+};
+export type Template = { name: string; job: string; routine?: { name: string; prompt: string; schedule: any } };
+export type Settings = {
+  about_you: string; theme: "dark" | "light" | "system"; accent: "bot" | "neutral"; daily_cap: number;
+  review_rules: { mode: "allow" | "ask"; text: string }[];
+};
+export type State = {
+  bots: Bot[]; providers: Provider[]; skills: Skill[]; connectors: Connector[]; templates: Template[];
+  settings: Settings; claudeModels: string[];
+};
+export type Detail = {
+  bot: Bot; items: Item[]; memory: { id: string; text: string }[];
+  rules: { id: string; kind: string; pattern: string }[]; routines: Routine[];
+  browser: { open: boolean; url: string; headed: boolean; hasShot: boolean };
+  connectorIds: string[]; pages: { id: string; title: string; updated: number }[];
+};
+
+export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+export async function upload(url: string, file: Blob, method = "POST"): Promise<any> {
+  const res = await fetch(url, { method, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+  return data;
+}

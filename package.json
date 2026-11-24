@@ -1,0 +1,29 @@
+{
+  "name": "botclaw",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "vite build web --config web/vite.config.ts --logLevel warn && node server/index.ts",
+    "dev": "BOTCLAW_DEV=1 node server/index.ts",
+    "typecheck": "tsc --noEmit",
+    "check:security": "node scripts/security-check.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "latest",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@vitejs/plugin-react": "latest",
+    "openai": "latest",
+    "playwright-core": "^1.65.1",
+    "react": "^19",
+    "react-dom": "^19",
+    "react-markdown": "^10.1.0",
+    "vite": "latest",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "latest"
+  }
+}

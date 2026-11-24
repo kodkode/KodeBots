@@ -1,0 +1,87 @@
+import type { ProviderAdapter, ToolResult, TurnRequest, TurnResult } from "./types.ts";
+
+// A scripted stand-in for a real model, so the loop, approvals and UI can be exercised with no API key.
+// It lists the workspace, writes a note with the shell, then reports. "remember ..." saves a memory.
+type Entry = { role: "user" | "assistant" | "tool"; text?: string; calls?: any[]; results?: ToolResult[] };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export function mockAdapter(): ProviderAdapter {
+  return {
+    userMessage: (text, images): Entry => ({ role: "user", text: images?.length ? `${text}\n[${images.length} image(s) attached]` : text }),
+    // Stand-in reviewer: plain read-only commands pass, everything else goes to the user.
+    async complete(req) {
+      const action = /ACTION:\n([^]*?)\n\nUSER/.exec(req.prompt)?.[1] ?? req.prompt;
+      const askRule = /ASK FIRST RULES:\n([^]*?)\n\n/.exec(req.prompt)?.[1] ?? "";
+      const safe = /run a command[^]*?\n(ls|cat|pwd|date|echo [\w ]+$|head|wc)\b/m.test(action) && !/[;&|>]/.test(action.split("\n").slice(1).join("\n"));
+      const blocked = askRule.split("\n").some((r) => r.trim() && action.toLowerCase().includes(r.replace(/^- /, "").trim().toLowerCase()));
+      return { text: JSON.stringify(safe && !blocked
+        ? { decision: "allow", reason: "Read-only command inside the workspace.", warning: null }
+        : { decision: "ask", reason: blocked ? "Matches one of your Ask first rules." : "This changes something, so it needs your OK.", warning: /rm |delete/.test(action) ? "irreversible" : null }) };
+    },
+    toolResults: (results): Entry[] => [{ role: "tool", results }],
+
+    async turn(req: TurnRequest): Promise<TurnResult> {
+      const history = req.history as Entry[];
+      const last = history[history.length - 1];
+      const say = async (s: string) => {
+        for (const word of s.split(/(?<= )/)) {
+          if (req.signal.aborted) throw new Error("aborted");
+          req.onText(word);
+          await sleep(25);
+        }
+        return s;
+      };
+
+      if (last.role === "user") {
+        // Commands are read from the last line, so labels the app puts in front of a message do not hide them.
+        const ask = (last.text ?? "").trim().split("\n").filter((l) => !l.startsWith("[")).pop() ?? "";
+        const m = /^tell /i.test(ask) ? null : /remember (.+)/i.exec(ask);
+        if (m) {
+          const text = await say("I'll save that to memory. ");
+          const calls = [{ id: "m1-" + history.length, name: "remember", input: { note: m[1] } }];
+          return { raw: [{ role: "assistant", text, calls }], text, toolCalls: calls, stop: "tool_use" };
+        }
+        // Browser commands for testing: "browse <url>", "click <n>", "type <n> <text>".
+        const browse = /^browse (\S+)/i.exec(ask), click = /^click (\d+)/i.exec(ask), type = /^type (\d+) (.+)/i.exec(ask);
+        const handoff = /^tell (\S+) (.+)/i.exec(ask), page = /^page (\S+) (.+)/i.exec(ask);
+        const one = handoff ? { name: "message_bot", input: { bot: handoff[1], message: handoff[2] } }
+          : page ? { name: "page_save", input: { title: page[1], content: "# " + page[1] + "\n\n" + page[2] } }
+          : /^run (.+)/i.test(ask) ? { name: "shell", input: { command: /^run (.+)/i.exec(ask)![1] } }
+          : browse ? { name: "browser_open", input: { url: browse[1] } }
+          : click ? { name: "browser_click", input: { ref: Number(click[1]) } }
+          : type ? { name: "browser_type", input: { ref: Number(type[1]), text: type[2], submit: true } }
+          : /^back$/i.test(ask) ? { name: "browser_back", input: {} }
+          : /^key (\w+)/i.test(ask) ? { name: "browser_key", input: { key: /^key (\w+)/i.exec(ask)![1] } }
+          : /^read page$/i.test(ask) ? { name: "browser_read", input: {} }
+          : /^connectors$/i.test(ask) ? { name: "connector_list_tools", input: {} }
+          : /^tools (.+)/i.test(ask) ? { name: "connector_list_tools", input: { connector: /^tools (.+)/i.exec(ask)![1] } }
+          : /^call (\S+) (\S+) ?(.*)/i.test(ask) ? (() => {
+              const m = /^call (\S+) (\S+) ?(.*)/i.exec(ask)!;
+              return { name: "connector_call", input: { connector: m[1], tool: m[2], arguments: m[3] ? JSON.parse(m[3]) : {} } };
+            })() : null;
+        if (one) {
+          const text = await say("On it. ");
+          const calls = [{ id: "b-" + history.length, ...one }];
+          return { raw: [{ role: "assistant", text, calls }], text, toolCalls: calls, stop: "tool_use" };
+        }
+        req.onThinking("Mock model: look at the workspace, then write a note with the shell.");
+        const text = await say("I'm the mock model. I'll look at the workspace and write a note. ");
+        const calls = [
+          { id: "c1-" + history.length, name: "list_dir", input: { path: "." } },
+          { id: "c2-" + history.length, name: "shell", input: { command: `echo "note written $(date)" >> mock-note.txt && cat mock-note.txt` } },
+        ];
+        return { raw: [{ role: "assistant", text, calls }], text, toolCalls: calls, stop: "tool_use" };
+      }
+
+      const results = last.results ?? [];
+      const failed = results.filter((r) => r.isError).length;
+      const text = await say(
+        failed
+          ? `Done, but ${failed} of ${results.length} steps did not run. Nothing else was changed.`
+          : `Done. ${results.length} step${results.length === 1 ? "" : "s"} ran without errors.`,
+      );
+      return { raw: [{ role: "assistant", text }], text, toolCalls: [], stop: "end", usage: { input: 120, output: 30, cached: 0 } };
+    },
+  };
+}

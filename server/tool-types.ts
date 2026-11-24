@@ -1,0 +1,36 @@
+import type { z } from "zod";
+
+export type BotRow = {
+  id: string; name: string; color: string; job: string; provider_id: string; model: string;
+  effort: string; network: number; browser: number; created: number;
+  pinned: number; hidden: number; section: string; shape: string; avatar: number; is_primary: number;
+  notifications: number; auto_review: number; read_at: number;
+};
+
+// What a tool asks permission for. `rule`, when present, is what "Always allow" would save.
+// `review: false` keeps the request away from Auto Review: the user always sees the card.
+export type ApprovalRequest = { title: string; summary: string; rule?: { kind: string; pattern: string }; review?: boolean };
+export type Decision = "once" | "always" | "deny" | "expired";
+
+export type Ctx = {
+  bot: BotRow;
+  signal: AbortSignal;
+  approve: (req: ApprovalRequest) => Promise<Decision>;
+  grants: Set<string>; // "Allow once" answers that last for the current run
+  origin: "chat" | "routine" | "webhook" | "bot"; // who started this run
+  convId: string;
+};
+
+export type Tool<S extends z.ZodType> = {
+  name: string;
+  description: string;
+  input: S;
+  // Return a request to show an approval card before the tool runs; null or absent runs it directly.
+  gate?: (input: z.infer<S>) => ApprovalRequest | null;
+  summarize: (input: z.infer<S>) => string;
+  run: (input: z.infer<S>, ctx: Ctx) => Promise<string>;
+};
+export const tool = <S extends z.ZodType>(t: Tool<S>) => t;
+
+export const DENIED = "The user denied this action. Do not retry it or work around it.";
+export const EXPIRED = "Approval expired: the user did not respond within 30 minutes. This step was not run.";

@@ -1,0 +1,242 @@
+import http from "node:http";
+import net from "node:net";
+import dns from "node:dns/promises";
+import fs from "node:fs";
+import path from "node:path";
+import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { DATA_DIR } from "./db.ts";
+
+// The Bots' browser is the installed Google Chrome on its own profile (not the user's), kept outside
+// the workspace so shell commands cannot read its cookies. It runs outside the shell sandbox, so the
+// protection is rebuilt here: every byte Chrome sends goes through the filtering proxy below.
+
+const PROFILE = path.join(DATA_DIR, "browser-profile");
+// Chrome forgets session-only cookies whenever it closes, and many sites keep a sign-in in one. They are
+// saved here (owner-only, outside the workspace) on every close and put back on the next launch, so a
+// sign-in survives "Hand back" and app restarts.
+const COOKIES = path.join(DATA_DIR, "browser-cookies.json");
+
+async function saveCookies(c: BrowserContext) {
+  try {
+    fs.writeFileSync(COOKIES, JSON.stringify(await c.cookies()), { mode: 0o600 });
+    fs.chmodSync(COOKIES, 0o600);
+  } catch {}
+}
+async function restoreCookies(c: BrowserContext) {
+  try { await c.addCookies(JSON.parse(fs.readFileSync(COOKIES, "utf8"))); } catch {}
+}
+async function closeContext() {
+  const c = ctx;
+  if (!c) return;
+  closingOnPurpose = true;
+  await saveCookies(c);
+  await c.close().catch(() => {});
+  closingOnPurpose = false;
+  ctx = null; pages.clear();
+}
+let closingOnPurpose = false;
+
+// --- Filtering proxy -----------------------------------------------------------------------
+// Chrome is launched with this as its only route out. The proxy resolves each hostname itself, refuses
+// anything on this Mac or the local network, and connects to the address it checked, so redirects,
+// WebSockets, service workers and DNS tricks all meet the same rule. Without it a Bot could open this
+// app's own page and approve its own requests.
+
+const blocked = new net.BlockList();
+for (const [addr, bits] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
+  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3],
+] as const) blocked.addSubnet(addr, bits, "ipv4");
+for (const [addr, bits] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["64:ff9b::", 96]] as const) {
+  blocked.addSubnet(addr, bits, "ipv6");
+}
+function ipBlocked(ip: string): boolean {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return blocked.check(mapped[1], "ipv4");
+  return blocked.check(ip, net.isIPv6(ip) ? "ipv6" : "ipv4");
+}
+
+/** Resolve a hostname to one public address, or throw. The caller connects to exactly this address. */
+export async function resolvePublic(hostname: string): Promise<{ address: string; family: number }> {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    throw new Error("local addresses are blocked");
+  }
+  const addrs = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await dns.lookup(host, { all: true });
+  if (!addrs.length || addrs.some((a) => ipBlocked(a.address))) throw new Error("local addresses are blocked");
+  return addrs[0];
+}
+
+let proxyPort = 0;
+async function startProxy(): Promise<number> {
+  if (proxyPort) return proxyPort;
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "");
+      if (url.protocol !== "http:") throw new Error("unsupported");
+      const target = await resolvePublic(url.hostname);
+      const headers = { ...req.headers };
+      delete headers["proxy-connection"];
+      const upstream = http.request({
+        host: target.address, family: target.family, port: url.port || 80, method: req.method,
+        path: url.pathname + url.search, headers,
+      }, (up) => { res.writeHead(up.statusCode ?? 502, up.headers); up.pipe(res); });
+      upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+      req.pipe(upstream);
+    } catch {
+      res.writeHead(403, { "content-type": "text/plain" }).end("Blocked by BotClaw: this address is not reachable from a Bot's browser.");
+    }
+  });
+  server.on("connect", async (req, socket) => {
+    socket.on("error", () => {});
+    try {
+      const m = /^(.+):(\d+)$/.exec(req.url ?? "");
+      if (!m) throw new Error("bad target");
+      const target = await resolvePublic(m[1]);
+      const up = net.connect({ host: target.address, family: target.family, port: Number(m[2]) }, () => {
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        up.pipe(socket); socket.pipe(up);
+      });
+      up.on("error", () => socket.destroy());
+      socket.on("close", () => up.destroy());
+    } catch {
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  proxyPort = (server.address() as net.AddressInfo).port;
+  return proxyPort;
+}
+
+// --- Chrome --------------------------------------------------------------------------------
+
+let ctx: BrowserContext | null = null;
+let launching: Promise<BrowserContext> | null = null;
+let headed = false;
+const pages = new Map<string, Page>();
+const shots = new Map<string, Buffer>();
+const popups = new Map<string, string>();
+
+async function context(): Promise<BrowserContext> {
+  if (ctx) return ctx;
+  launching ??= (async () => {
+    const port = await startProxy();
+    const c = await chromium.launchPersistentContext(PROFILE, {
+      channel: "chrome",
+      headless: !headed,
+      // "<-loopback>" removes Chrome's default of skipping the proxy for localhost.
+      proxy: { server: `http://127.0.0.1:${port}`, bypass: "<-loopback>" },
+      serviceWorkers: "block",
+      acceptDownloads: false,
+      viewport: headed ? null : { width: 1200, height: 800 },
+      args: ["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+    });
+    c.setDefaultTimeout(15_000);
+    c.setDefaultNavigationTimeout(30_000);
+    // If the user closes the visible window themselves, go back to the hidden browser next time.
+    c.on("close", () => { ctx = null; pages.clear(); if (!closingOnPurpose) headed = false; });
+    await restoreCookies(c);
+    ctx = c;
+    return c;
+  })().finally(() => { launching = null; });
+  return launching;
+}
+
+export async function pageFor(botId: string): Promise<Page> {
+  const existing = pages.get(botId);
+  if (existing && !existing.isClosed()) return existing;
+  const c = await context();
+  // The first Bot takes the blank tab Chrome opens with; later Bots get their own.
+  const spare = c.pages().find((p) => ![...pages.values()].includes(p) && p.url() === "about:blank");
+  const page = spare ?? await c.newPage();
+  // A click that opens a new tab would put content outside the approved page. Close it and report the address.
+  page.on("popup", (popup) => { popups.set(botId, popup.url()); void popup.close().catch(() => {}); });
+  page.on("dialog", (d) => void d.dismiss().catch(() => {}));
+  pages.set(botId, page);
+  return page;
+}
+export function takePopup(botId: string): string | undefined {
+  const url = popups.get(botId);
+  popups.delete(botId);
+  return url;
+}
+
+export async function capture(botId: string): Promise<void> {
+  const page = pages.get(botId);
+  if (!page || page.isClosed()) return;
+  try { shots.set(botId, await page.screenshot({ type: "jpeg", quality: 55, timeout: 5000 })); } catch {}
+}
+export const screenshot = (botId: string) => shots.get(botId);
+export function browserStatus(botId: string) {
+  const page = pages.get(botId);
+  const open = !!page && !page.isClosed();
+  return { open, url: open ? page!.url() : "", headed, hasShot: shots.has(botId) };
+}
+
+/** Switch between the hidden browser and a visible window the user can sign in with. Same profile, same tabs. */
+export async function setHeaded(want: boolean): Promise<void> {
+  if (want === headed && ctx) return;
+  const urls = [...pages.entries()].filter(([, p]) => !p.isClosed()).map(([id, p]) => [id, p.url()] as const);
+  await closeContext();
+  headed = want;
+  for (const [id, url] of urls) {
+    const page = await pageFor(id);
+    if (/^https?:/.test(url)) await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => {});
+    await capture(id);
+  }
+  if (want && !urls.length) await context();
+}
+
+export async function closePage(botId: string) {
+  shots.delete(botId);
+  const page = pages.get(botId);
+  pages.delete(botId);
+  if (page && !page.isClosed()) await page.close().catch(() => {});
+}
+export async function shutdownBrowser() { await closeContext(); }
+
+// --- What the model sees -------------------------------------------------------------------
+// A text view of the page: its visible text plus a numbered list of things that can be clicked or typed
+// into. Password and payment fields are listed so the model knows they exist, but never their contents.
+
+const SNAPSHOT = `(() => {
+  document.querySelectorAll("[data-bc]").forEach((e) => e.removeAttribute("data-bc"));
+  const sel = "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=menuitem],[role=option],[contenteditable=true]";
+  const secret = (el) => /^(INPUT|TEXTAREA)$/.test(el.tagName) && (el.type === "password" || /^cc-|one-time-code|current-password|new-password/.test(el.autocomplete || "")
+    || /card.?num|cvv|cvc|security.?code|passw/i.test((el.name || "") + " " + (el.id || "")));
+  const out = [];
+  let n = 0;
+  for (const el of document.querySelectorAll(sel)) {
+    const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+    if (r.width < 2 || r.height < 2 || st.visibility === "hidden" || st.display === "none" || el.disabled || el.type === "hidden") continue;
+    if (++n > 200) break;
+    el.setAttribute("data-bc", String(n));
+    const tag = el.tagName.toLowerCase();
+    const kind = tag === "a" ? "link" : tag === "input" ? (el.type || "text") + " field" : tag === "textarea" ? "text area" : tag === "select" ? "dropdown" : el.getAttribute("role") || tag;
+    const label = (el.getAttribute("aria-label") || el.innerText || el.placeholder || el.name || el.title || el.alt || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+    let extra = "";
+    if (secret(el)) extra = " (sign-in or payment field: only the user can fill this)";
+    else if (tag === "input" || tag === "textarea") { if (el.type === "checkbox" || el.type === "radio") extra = el.checked ? " (checked)" : ""; else if (el.value) extra = ' = "' + String(el.value).slice(0, 60) + '"'; }
+    else if (tag === "select") extra = ' = "' + (el.selectedOptions[0]?.text || "").slice(0, 60) + '"';
+    out.push("[" + n + "] " + kind + ": " + (label || "(no label)") + extra);
+  }
+  const text = (document.body?.innerText || "").replace(/\\n{3,}/g, "\\n\\n");
+  return { title: document.title, text: text.slice(0, 12000), cut: text.length > 12000, elements: out, more: n > 200 };
+})()`;
+
+export async function snapshot(page: Page): Promise<string> {
+  const s = await page.evaluate(SNAPSHOT) as { title: string; text: string; cut: boolean; elements: string[]; more: boolean };
+  return [
+    `Page: ${s.title}`, `Address: ${page.url()}`, "",
+    "--- Text on the page ---", s.text + (s.cut ? "\n[text cut at 12,000 characters]" : ""), "",
+    "--- Things you can click or type into (use the number as ref) ---",
+    s.elements.join("\n") || "(none found)", s.more ? "[only the first 200 are listed]" : "",
+  ].join("\n");
+}
+
+/** True when the element is a sign-in or payment field. The Bot must never type into these. */
+export async function isSecretField(page: Page, ref: number): Promise<boolean> {
+  return page.locator(`[data-bc="${ref}"]`).first().evaluate((el: any) =>
+    /^(INPUT|TEXTAREA)$/.test(el.tagName) && (el.type === "password" || /^cc-|one-time-code|current-password|new-password/.test(el.autocomplete || "")
+    || /card.?num|cvv|cvc|security.?code|passw/i.test((el.name || "") + " " + (el.id || ""))));
+}

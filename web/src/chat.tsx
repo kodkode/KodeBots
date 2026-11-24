@@ -1,0 +1,265 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
+import { Avatar, Icon, Md, timeLabel } from "./ui.tsx";
+import type { PanelTab } from "./panels.tsx";
+
+const TOOL_LABEL: Record<string, string> = {
+  shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
+  remember: "Saved to memory", save_skill: "Saved a skill", list_skills: "Listed skills", read_skill: "Loaded a skill",
+  create_routine: "Created a routine", browser_open: "Opened a page", browser_read: "Read the page", browser_click: "Clicked",
+  browser_type: "Typed", browser_key: "Pressed a key", browser_back: "Went back", connector_list_tools: "Checked a connector",
+  connector_call: "Used a connector", message_bot: "Messaged a Bot", page_save: "Wrote a Page", page_read: "Read a Page",
+};
+const DECIDED: Record<string, string> = { once: "Allowed", always: "Always allowed", deny: "Denied", expired: "Expired", stopped: "Stopped", auto: "Auto-approved" };
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// Tint @mentions in plain message text.
+function withMentions(text: string) {
+  return text.split(/(@[\w-]+)/g).map((part, i) => (/^@[\w-]+$/.test(part) ? <span key={i} className="mention">{part}</span> : part));
+}
+
+function ItemView({ item, bot, onError, openPages }: { item: Item; bot: Bot; onError: (m: string) => void; openPages: () => void }) {
+  const d = item.data;
+  switch (item.kind) {
+    case "user":
+      return (
+        <div className={"msg user" + (d.origin !== "chat" ? " auto" : "")}>
+          {d.origin === "routine" && <div className="tag">Routine · {d.routineName}</div>}
+          {d.origin === "webhook" && <div className="tag">Webhook · {d.routineName}</div>}
+          {d.origin === "bot" && <div className="tag">From {d.from}</div>}
+          {withMentions(d.text)}
+          {d.files?.length > 0 && <div className="chips">{d.files.map((f: string) => <span className="chip" key={f}><Icon name="file" size={12} />{f.replace(/^uploads\/[a-z0-9]+-/, "")}</span>)}</div>}
+        </div>
+      );
+    case "assistant":
+      return <div className="msg bot"><Md>{d.text}</Md></div>;
+    case "handoff":
+      return (
+        <div className="msg bot handoff">
+          <div className="tag">{d.to ? `Sent to ${d.to}` : `Answer from ${d.from}`}</div>
+          {d.text}
+        </div>
+      );
+    case "thinking":
+      return <details className="trace"><summary>Thought</summary><div className="trace-body">{d.text}</div></details>;
+    case "tool":
+      return (
+        <details className={"trace " + d.status}>
+          <summary>
+            <span>{d.status === "running" ? "Working" : d.status === "error" ? "Did not finish" : TOOL_LABEL[d.tool] ?? d.tool}</span>
+            {d.summary && <code>{d.summary}</code>}
+            {d.tool === "page_save" && d.status === "done" && <button className="link" onClick={(e) => { e.preventDefault(); openPages(); }}>Open</button>}
+          </summary>
+          {d.output && <pre>{d.output}</pre>}
+        </details>
+      );
+    case "approval": {
+      if (d.status !== "pending") {
+        return (
+          <div className={"decided " + d.status}>
+            <span>{DECIDED[d.status] ?? d.status}</span> · {d.title}
+            {d.status === "auto" && d.reason ? <span className="muted"> · {d.reason}</span> : null}
+            <code>{String(d.summary).split("\n")[0].slice(0, 120)}</code>
+          </div>
+        );
+      }
+      const decide = (decision: string) => api("POST", `/api/approvals/${item.id}`, { decision }).catch((e) => onError(e.message));
+      return (
+        <div className="card approval">
+          <div className="card-label">Needs your OK{d.origin !== "chat" ? " · started without you, expires in 30 minutes" : ""}</div>
+          <div className="card-title">{cap(d.title)}</div>
+          <pre className="card-detail">{d.summary}</pre>
+          {d.reason && <div className="card-reason">{d.reason}</div>}
+          {d.warning && <div className="card-warning">{d.warning}</div>}
+          <div className="row">
+            <button className="primary" onClick={() => decide("once")}>Allow once</button>
+            {d.rule && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : "on this site"}</button>}
+            <button onClick={() => decide("deny")}>Deny</button>
+          </div>
+        </div>
+      );
+    }
+    case "divider":
+      return <div className="divider">{d.text}</div>;
+    case "error":
+      return <div className="msg bot error-msg">{d.text}</div>;
+    default:
+      return null;
+  }
+}
+
+type Attachment = { path: string; name: string; image: boolean };
+type Suggestion = { kind: string; name: string; insert: string; hint: string };
+
+export function Chat({ bot, detail, state, stream, panel, setPanel, onError, refresh }: {
+  bot: Bot; detail: Detail; state: State; stream: { text: string; thinking: string; activity: string };
+  panel: PanelTab | null; setPanel: (p: PanelTab | null) => void; onError: (m: string) => void; refresh: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(() => sessionStorage.getItem(`draft.${bot.id}`) ?? "");
+  const [files, setFiles] = useState<Attachment[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [mention, setMention] = useState<{ query: string; index: number } | null>(null);
+  const [listening, setListening] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const stick = useRef(true);
+  const recog = useRef<any>(null);
+
+  useEffect(() => { sessionStorage.setItem(`draft.${bot.id}`, draft); }, [draft, bot.id]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [detail.items, stream]);
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 200) + "px";
+  }, [draft]);
+  useEffect(() => () => recog.current?.stop(), []);
+
+  const suggestions = useMemo<Suggestion[]>(() => {
+    if (!mention) return [];
+    const q = mention.query.toLowerCase();
+    const all: Suggestion[] = [
+      ...state.bots.filter((b) => b.id !== bot.id).map((b) => ({ kind: "Bot", name: b.name.trim(), insert: "@" + b.name.trim().replace(/\s+/g, "-"), hint: "hand work to this Bot" })),
+      ...state.skills.map((s) => ({ kind: "Skill", name: s.name, insert: "@" + s.name, hint: s.description })),
+      ...state.connectors.filter((c) => detail.connectorIds.includes(c.id)).map((c) => ({ kind: "App", name: c.name, insert: "@" + c.name, hint: c.description || "connector" })),
+      ...detail.routines.map((r) => ({ kind: "Routine", name: r.name, insert: "@" + r.name.replace(/\s+/g, "-"), hint: r.scheduleText })),
+    ];
+    return all.filter((s) => s.name.toLowerCase().includes(q)).slice(0, 8);
+  }, [mention, state, detail, bot.id]);
+
+  const onDraft = (value: string, caret: number) => {
+    setDraft(value);
+    const m = /(^|\s)@([\w-]*)$/.exec(value.slice(0, caret));
+    setMention(m ? { query: m[2], index: 0 } : null);
+  };
+  const pick = (s: Suggestion) => {
+    const el = input.current!;
+    const before = draft.slice(0, el.selectionStart).replace(/@([\w-]*)$/, s.insert + " ");
+    setDraft(before + draft.slice(el.selectionStart));
+    setMention(null);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(before.length, before.length); });
+  };
+
+  const addFiles = async (list: File[]) => {
+    for (const f of list.slice(0, 10 - files.length)) {
+      setUploading((n) => n + 1);
+      try {
+        const r = await upload(`/api/bots/${bot.id}/upload?name=${encodeURIComponent(f.name || "pasted.png")}`, f);
+        setFiles((cur) => [...cur, { path: r.path, name: r.name, image: r.image }]);
+      } catch (e: any) { onError(e.message); }
+      setUploading((n) => n - 1);
+    }
+  };
+
+  const send = async () => {
+    const text = draft.trim();
+    if ((!text && !files.length) || uploading) return;
+    if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
+    const sent = files;
+    setDraft(""); setFiles([]); setMention(null);
+    stick.current = true;
+    try { await api("POST", `/api/bots/${bot.id}/messages`, { text, files: sent.map((f) => f.path) }); await refresh(); }
+    catch (e: any) { setDraft(text); setFiles(sent); onError(e.message); }
+  };
+
+  // Dictation where the browser offers it: speech becomes editable text in the box, nothing is sent by itself.
+  const Speech = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
+  const dictate = () => {
+    if (listening) { recog.current?.stop(); return; }
+    const r = new Speech();
+    r.continuous = true; r.interimResults = false; r.lang = navigator.language;
+    r.onresult = (e: any) => { const said = [...e.results].slice(e.resultIndex).map((x: any) => x[0].transcript).join(" "); setDraft((d) => (d ? d + " " : "") + said.trim()); };
+    r.onend = () => setListening(false);
+    r.onerror = (e: any) => { setListening(false); if (e.error !== "aborted" && e.error !== "no-speech") onError(e.error === "not-allowed" ? "Microphone access was not allowed." : "Voice input stopped: " + e.error); };
+    recog.current = r; r.start(); setListening(true);
+  };
+
+  const waiting = detail.items.some((i) => i.kind === "approval" && i.data.status === "pending");
+  const hasText = !!draft.trim() || files.length > 0;
+  let lastTs = 0;
+
+  return (
+    <main className="chat"
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+      onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]); } }}>
+      <header>
+        <span className="spacer" />
+        <button className="title" onClick={() => setPanel(panel === "details" ? null : "details")} title="Bot details">
+          <Avatar bot={bot} size={22} /><span>{bot.name.trim()}</span>
+        </button>
+        <span className="spacer right">
+          <button className="pill" disabled={bot.running} onClick={() => api("POST", `/api/bots/${bot.id}/reset`, {}).then(refresh).catch((e) => onError(e.message))} title="Start a fresh conversation; memory carries over">New chat</button>
+          <button className={"pill" + (panel === "pages" ? " on" : "")} onClick={() => setPanel(panel === "pages" ? null : "pages")}>Pages{detail.pages.length ? ` ${detail.pages.length}` : ""}</button>
+          <button className={"round" + (panel === "computer" ? " on" : "")} onClick={() => setPanel(panel === "computer" ? null : "computer")} aria-label="Computer" title="Computer"><Icon name="monitor" /></button>
+        </span>
+      </header>
+
+      <div className="transcript" ref={scroller}
+        onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+        <div className="column">
+          {detail.items.length === 0 && (
+            <div className="first">
+              <Avatar bot={bot} size={64} />
+              <h2>{bot.name.trim()}</h2>
+              <p className="muted">Give {bot.name.trim()} one job in your first message: what you want back, where to look, and when to check with you. Ask it to remember how you like the work done.</p>
+            </div>
+          )}
+          {detail.items.map((item) => {
+            const stamp = item.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + item.id}>{timeLabel(item.ts)}</div> : null;
+            lastTs = item.ts;
+            return [stamp, <ItemView key={item.id} item={item} bot={bot} onError={onError} openPages={() => setPanel("pages")} />];
+          })}
+          {stream.text && <div className="msg bot"><Md>{stream.text}</Md></div>}
+          {bot.running && !stream.text && !waiting && (
+            <div className="activity"><span className="pulse" /><span>{stream.activity || "Working"}</span>{stream.thinking && <span className="activity-detail">{stream.thinking.slice(-120)}</span>}</div>
+          )}
+          {bot.queued > 0 && <div className="divider">{bot.queued} message{bot.queued === 1 ? "" : "s"} waiting for {bot.name.trim()} to finish</div>}
+        </div>
+      </div>
+
+      <footer>
+        <div className="composer-wrap">
+          {mention && suggestions.length > 0 && (
+            <div className="suggest" role="listbox">
+              {suggestions.map((s, i) => (
+                <button key={s.kind + s.name} role="option" aria-selected={i === mention.index} className={i === mention.index ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); pick(s); }}>
+                  <span className="suggest-kind">{s.kind}</span><span>{s.name}</span><span className="muted suggest-hint">{s.hint}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {(files.length > 0 || uploading > 0) && (
+            <div className="chips attach">
+              {files.map((f) => <span className="chip" key={f.path}><Icon name="file" size={12} />{f.name}<button className="chip-x" onClick={() => setFiles(files.filter((x) => x !== f))} aria-label={`Remove ${f.name}`}><Icon name="x" size={11} /></button></span>)}
+              {uploading > 0 && <span className="chip muted">Uploading…</span>}
+            </div>
+          )}
+          <div className="composer">
+            <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
+            <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
+            <textarea ref={input} value={draft} rows={1} placeholder={`Message ${bot.name.trim()}`}
+              onChange={(e) => onDraft(e.target.value, e.target.selectionStart)}
+              onPaste={(e) => { const imgs = [...e.clipboardData.files]; if (imgs.length) { e.preventDefault(); void addFiles(imgs); } }}
+              onKeyDown={(e) => {
+                if (mention && suggestions.length) {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMention({ ...mention, index: (mention.index + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length }); return; }
+                  if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[mention.index]); return; }
+                  if (e.key === "Escape") { setMention(null); return; }
+                }
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+              }} />
+            {bot.running && !hasText
+              ? <button className="round solid" onClick={() => api("POST", `/api/bots/${bot.id}/stop`, {}).catch((e) => onError(e.message))} aria-label="Stop" title="Stop"><Icon name="stop" /></button>
+              : hasText || !Speech
+                ? <button className="round solid" disabled={!hasText || uploading > 0} onClick={send} aria-label="Send" title={bot.running ? "Send (waits until the Bot is free)" : "Send"}><Icon name="send" /></button>
+                : <button className={"round solid" + (listening ? " live" : "")} onClick={dictate} aria-label={listening ? "Stop voice input" : "Start voice input"} title="Voice input"><Icon name="mic" /></button>}
+          </div>
+        </div>
+      </footer>
+    </main>
+  );
+}

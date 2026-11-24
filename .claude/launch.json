@@ -1,0 +1,22 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "botclaw",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "port": 8787
+    },
+    {
+      "name": "botclaw-dev",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "BOTCLAW_DEV=1 BOTCLAW_DATA=/private/tmp/claude-501/-Users-michael-BotClaw/d73f4a50-d39c-4de4-9d48-4171eb1c41b7/scratchpad/devdata PORT=8790 node server/index.ts"
+      ],
+      "port": 8790
+    }
+  ]
+}

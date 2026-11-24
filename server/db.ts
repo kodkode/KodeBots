@@ -1,0 +1,212 @@
+import { DatabaseSync } from "node:sqlite";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT = path.resolve(here, "..");
+// BOTCLAW_DATA points a second copy of the app (for development and tests) at its own data folder.
+export const DATA_DIR = process.env.BOTCLAW_DATA ? path.resolve(process.env.BOTCLAW_DATA) : path.join(ROOT, "data");
+// The one folder Bots can write to. Everything else in DATA_DIR (database, keys) stays outside it.
+export const WORKSPACE = path.join(DATA_DIR, "workspace");
+fs.mkdirSync(WORKSPACE, { recursive: true });
+
+export const db = new DatabaseSync(path.join(DATA_DIR, "botclaw.db"));
+db.exec(`
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS providers (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, base_url TEXT
+);
+CREATE TABLE IF NOT EXISTS bots (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, job TEXT NOT NULL DEFAULT '',
+  provider_id TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL DEFAULT 'medium',
+  network INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, provider_id TEXT NOT NULL, model TEXT NOT NULL,
+  system TEXT NOT NULL, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS history (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, conv_id TEXT NOT NULL, raw TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS items (
+  id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, conv_id TEXT, ts INTEGER NOT NULL,
+  kind TEXT NOT NULL, data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS items_bot ON items (bot_id, ts);
+CREATE TABLE IF NOT EXISTS memory (
+  id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS skills (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT NOT NULL, body TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS routines (
+  id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, name TEXT NOT NULL, prompt TEXT NOT NULL,
+  schedule TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, last_run INTEGER, next_run INTEGER
+);
+CREATE TABLE IF NOT EXISTS usage (
+  bot_id TEXT NOT NULL, day TEXT NOT NULL, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
+  cached INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (bot_id, day)
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS connectors (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL, url TEXT, command TEXT, args TEXT NOT NULL DEFAULT '[]', created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_connectors (
+  bot_id TEXT NOT NULL, connector_id TEXT NOT NULL, PRIMARY KEY (bot_id, connector_id)
+);
+CREATE TABLE IF NOT EXISTS rules (
+  id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, pattern TEXT NOT NULL
+);
+`);
+
+// Added after the first version; older databases get the column here.
+try { db.exec("ALTER TABLE conversations ADD COLUMN tools_hash TEXT NOT NULL DEFAULT ''"); } catch {}
+
+for (const ddl of [
+  "ALTER TABLE bots ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE bots ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE bots ADD COLUMN section TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE bots ADD COLUMN shape TEXT NOT NULL DEFAULT 'squircle'",
+  "ALTER TABLE bots ADD COLUMN avatar INTEGER NOT NULL DEFAULT 0", // bumps on each upload; 0 = none
+  "ALTER TABLE bots ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE bots ADD COLUMN notifications INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE bots ADD COLUMN auto_review INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE bots ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE routines ADD COLUMN kind TEXT NOT NULL DEFAULT 'schedule'", // 'schedule' or 'webhook'
+  "ALTER TABLE routines ADD COLUMN hook_key TEXT",
+]) { try { db.exec(ddl); } catch {} }
+db.exec(`
+CREATE TABLE IF NOT EXISTS routine_runs (
+  id TEXT PRIMARY KEY, routine_id TEXT NOT NULL, ts INTEGER NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pages (
+  id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inbox (
+  id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL
+);
+`);
+try { db.exec("ALTER TABLE rules ADD COLUMN kind TEXT NOT NULL DEFAULT 'command'"); } catch {}
+try { db.exec("ALTER TABLE bots ADD COLUMN browser INTEGER NOT NULL DEFAULT 0"); } catch {}
+
+const seed: [string, string, string, string | null][] = [
+  ["anthropic", "Claude (Anthropic)", "anthropic", null],
+  ["openai", "OpenAI", "openai-compat", "https://api.openai.com/v1"],
+  ["xai", "xAI Grok", "openai-compat", "https://api.x.ai/v1"],
+  ["openrouter", "OpenRouter", "openai-compat", "https://openrouter.ai/api/v1"],
+  ["ollama", "Ollama (local)", "openai-compat", "http://localhost:11434/v1"],
+  ["mock", "Mock (no key, for testing)", "mock", null],
+];
+for (const row of seed) {
+  db.prepare("INSERT OR IGNORE INTO providers (id, name, kind, base_url) VALUES (?, ?, ?, ?)").run(...row);
+}
+// Approval cards cannot survive a restart: nothing is waiting on them any more.
+for (const row of db.prepare("SELECT id, data FROM items WHERE kind = 'approval'").all() as any[]) {
+  const data = JSON.parse(row.data);
+  if (data.status === "pending") {
+    data.status = "expired";
+    db.prepare("UPDATE items SET data = ? WHERE id = ?").run(JSON.stringify(data), row.id);
+  }
+}
+
+export const uid = () => randomUUID();
+export const all = <T = any>(sql: string, ...args: any[]) => db.prepare(sql).all(...args) as T[];
+export const get = <T = any>(sql: string, ...args: any[]) => db.prepare(sql).get(...args) as T | undefined;
+export const run = (sql: string, ...args: any[]) => db.prepare(sql).run(...args);
+
+// Saved secrets (API keys, connector tokens) are encrypted on disk with AES-256-GCM. The encryption key
+// is a random value kept in the macOS Keychain, so the file alone is useless if copied, backed up or synced.
+// Secrets are never sent to the browser or to a model, and the Bots' sandbox can reach neither the file
+// nor the Keychain.
+const SECRETS = path.join(DATA_DIR, "secrets.enc");
+const LEGACY_SECRETS = path.join(DATA_DIR, "secrets.json"); // plain text, from before encryption was added
+const KEYCHAIN = ["-s", "BotClaw", "-a", "secrets-key"];
+
+let master: Buffer | undefined;
+function masterKey(): Buffer {
+  if (master) return master;
+  const found = spawnSync("/usr/bin/security", ["find-generic-password", ...KEYCHAIN, "-w"], { encoding: "utf8" });
+  if (found.status === 0 && found.stdout.trim()) return (master = Buffer.from(found.stdout.trim(), "base64"));
+  if (found.status !== 44) { // 44 = no such item; anything else means the Keychain is locked or refused
+    throw new Error("Could not read BotClaw's encryption key from the macOS Keychain. Unlock the Keychain and try again.");
+  }
+  if (fs.existsSync(SECRETS)) {
+    throw new Error("BotClaw's encryption key is missing from the macOS Keychain, so saved keys cannot be read. Delete data/secrets.enc and enter your keys again.");
+  }
+  const key = randomBytes(32);
+  // Passed on standard input, not as an argument, so it never shows in the process list.
+  const added = spawnSync("/usr/bin/security", ["-i"], {
+    input: `add-generic-password -U ${KEYCHAIN.join(" ")} -j "Encrypts BotClaw saved keys" -w ${key.toString("base64")}\n`, encoding: "utf8",
+  });
+  if (added.status !== 0) throw new Error("Could not store BotClaw's encryption key in the macOS Keychain.");
+  return (master = key);
+}
+
+function writeSecrets(s: Record<string, string>) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", masterKey(), iv);
+  const data = Buffer.concat([cipher.update(JSON.stringify(s), "utf8"), cipher.final()]);
+  const out = JSON.stringify({ v: 1, iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: data.toString("base64") });
+  fs.writeFileSync(SECRETS + ".tmp", out, { mode: 0o600 });
+  fs.renameSync(SECRETS + ".tmp", SECRETS);
+}
+function readSecrets(): Record<string, string> {
+  if (!fs.existsSync(SECRETS)) return {};
+  const f = JSON.parse(fs.readFileSync(SECRETS, "utf8"));
+  const decipher = createDecipheriv("aes-256-gcm", masterKey(), Buffer.from(f.iv, "base64"));
+  decipher.setAuthTag(Buffer.from(f.tag, "base64"));
+  return JSON.parse(Buffer.concat([decipher.update(Buffer.from(f.data, "base64")), decipher.final()]).toString("utf8"));
+}
+
+// One-time move of keys saved before encryption existed: encrypt them, then overwrite and remove the old file.
+if (fs.existsSync(LEGACY_SECRETS)) {
+  const old = JSON.parse(fs.readFileSync(LEGACY_SECRETS, "utf8")) as Record<string, string>;
+  writeSecrets({ ...old, ...readSecrets() });
+  fs.writeFileSync(LEGACY_SECRETS, "0".repeat(fs.statSync(LEGACY_SECRETS).size));
+  fs.unlinkSync(LEGACY_SECRETS);
+}
+
+export function getKey(providerId: string): string | undefined {
+  return readSecrets()[providerId] || undefined;
+}
+export function setKey(providerId: string, key: string) {
+  const s = readSecrets();
+  if (key) s[providerId] = key; else delete s[providerId];
+  writeSecrets(s);
+}
+
+export function hasRule(botId: string, kind: string, pattern: string): boolean {
+  return !!get("SELECT 1 FROM rules WHERE bot_id = ? AND kind = ? AND pattern = ?", botId, kind, pattern);
+}
+
+// --- App settings and usage ----------------------------------------------------------------
+const DEFAULTS: Record<string, string> = {
+  // Tokens (input + output, all Bots) per day after which unattended work pauses. Chat is never blocked.
+  daily_cap: "2000000",
+  about_you: "",       // facts about the user shared by every Bot
+  review_rules: "[]",  // Auto Review custom rules: [{ mode: "allow" | "ask", text }]
+  theme: "dark",       // "dark" | "light" | "system"
+  accent: "bot",       // "bot" | "neutral"
+};
+export function getSetting(key: string): string {
+  return get<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)?.value ?? DEFAULTS[key] ?? "";
+}
+export function setSetting(key: string, value: string) {
+  run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
+}
+export const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+export function addUsage(botId: string, u: { input: number; output: number; cached: number }) {
+  run("INSERT INTO usage (bot_id, day, input, output, cached, calls) VALUES (?, ?, ?, ?, ?, 1) " +
+    "ON CONFLICT(bot_id, day) DO UPDATE SET input = input + excluded.input, output = output + excluded.output, cached = cached + excluded.cached, calls = calls + 1",
+    botId, today(), u.input, u.output, u.cached);
+}
+export function tokensToday(): number {
+  return get<{ t: number }>("SELECT COALESCE(SUM(input + output), 0) AS t FROM usage WHERE day = ?", today())!.t;
+}

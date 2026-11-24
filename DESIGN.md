@@ -1,0 +1,43 @@
+# BotClaw design reference
+
+Taken from the app window shown on xAI's public Grok Bot page (x.ai/bot, viewed 2026-11-24) and its docs.
+The real app was not seen. Match layout, structure and feel; keep BotClaw's own name, logo and avatar art
+(their blob-with-eyes characters are xAI's artwork: use our own shapes).
+
+## Look
+
+- Dark neutral theme by default: window ~#1c1c1c, sidebar slightly darker (~#161616), raised surfaces ~#262626,
+  hairline borders ~#2e2e2e, text ~#ececec, muted ~#8a8a8a. No coloured chrome; colour comes from Bot avatars.
+  Light theme and "follow system" are settings.
+- Rounded everything: bubbles ~16px, cards ~14px, buttons are full pills. Primary button = white pill with dark
+  text; secondary = outlined pill; quiet = dark grey pill.
+- Clean grotesque sans, ~14px body, medium weight for names.
+
+## Layout
+
+- **Sidebar (left, ~270px):** top row has two round icon buttons on the right: search and "+" (new Bot).
+  Then pinned Bots as a grid of tiles (3 per row): large avatar with the name under it, selected tile gets a
+  rounded-square highlight. Then the other Bots as rows: small avatar, name, one-line muted preview of the
+  latest message. Named sections, "Hidden Bots" at the bottom. Primary Bot marked with a star. Account/settings
+  row pinned to the bottom-left. "Connect apps" entry in the sidebar.
+- **Chat (centre):** header with the Bot's avatar and name centred (click opens details); "Share" pill at right.
+  Centred muted timestamp separators ("Friday 7:48 AM"). Bot messages are dark-grey bubbles on the left; the
+  user's are light bubbles with dark text on the right. @mentions are tinted. Activity line while working:
+  small round icon plus a muted word ("Exploring", "Thinking").
+- **Cards in chat:** small muted label on top ("Needs your OK"), bold title, muted one-line detail, then pill
+  buttons (primary first: "Send it" / "Review first"; "Send email" / "Discard").
+- **Composer:** one rounded bar: round "+" button on the left (attach), placeholder "Message <Bot>", round
+  light button on the right (voice when empty, send when there is text).
+- **Computer panel:** title "Computer", one line saying what the Bot is doing, a "You're in control" amber pill
+  when the user has taken over, then the live view.
+- **Bot details:** opened from the name: name, picture, routines, share, notifications.
+- **Settings dialog panes:** General (appearance: theme, accent "Bot color"/"Black"; Bot: timezone,
+  auto-review + custom rules; Import memory), Computer, Vault, Usage, Updates.
+
+## Behaviour notes from the docs
+
+- Enter sends, Shift+Enter newline. Messages sent while the Bot works are queued.
+- @ mentions: Bots, routines, apps; skills by name.
+- Attention states in the sidebar: needs attention, unread, working.
+- Shortcuts: Cmd+K palette, Cmd+N new Bot, Cmd+1..9 Bots, Cmd+, settings, Cmd+B compact sidebar.
+- Approvals from unattended work expire after ~30 minutes.

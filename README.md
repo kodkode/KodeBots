@@ -1,0 +1,122 @@
+# BotClaw
+
+Personal AI teammates ("Bots") that run on this Mac. Each Bot has a name, a job, a model you choose,
+its own memory, and a sandboxed workspace folder to do work in.
+
+## Run
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+Then open http://localhost:8787. Needs Node 24+ (uses built-in SQLite and runs TypeScript directly) and macOS
+(the sandbox uses `sandbox-exec`).
+
+## Models
+
+Open **Models & keys** to paste an API key. Each Bot picks its own provider and model.
+
+- **Claude**: the official Anthropic SDK (`server/providers/anthropic.ts`).
+- **OpenAI, xAI Grok, OpenRouter, Ollama, anything OpenAI-compatible**: one adapter
+  (`server/providers/openai-compat.ts`). Add more under "Add another provider" with a base URL.
+- **Mock**: a scripted stand-in that needs no key, for trying the app out.
+
+To add a provider with its own API shape, implement `ProviderAdapter` in `server/providers/types.ts`.
+
+## How it works
+
+- `server/agent.ts`: the agent loop. Calls the model, runs the tools it asks for, shows approval cards.
+- `server/tools.ts`: what a Bot can do: shell, files, memory, skills, routines.
+- `server/sandbox.ts`: shell commands run under a macOS sandbox profile. They can read and write only
+  `data/workspace`. Your home folder, this app's code, its database and saved keys are not readable.
+  Network is off per Bot unless you turn it on.
+- `server/browser.ts`, `server/browser-tools.ts`: the Bots' web browser. It drives the installed Google Chrome
+  on its own profile (`data/browser-profile`, not your Chrome profile), hidden unless you click "Take control".
+  All of its traffic goes through a filtering proxy inside the app that refuses this Mac and the local
+  network. The browser is off per Bot by default; each website is approved by hostname, separately for
+  reading and for clicking or typing. Bots cannot type into password, one-time-code or payment fields.
+- `server/connectors.ts`, `server/connector-tools.ts`: connectors to apps and services through MCP servers,
+  either a remote URL (fixed token header, or OAuth sign-in) or a command run on this Mac. Only you add
+  connectors, under "Connectors"; tick them per Bot under Details. Every call shows an approval card with the
+  connector, the tool and the full arguments. Secrets are stored encrypted in `data/secrets.enc` and removed from
+  anything shown to a model. A command connector runs with your own access, outside the Bots' sandbox.
+- `server/scheduler.ts`: routines (every N minutes, daily at a time, or when a local webhook is called with
+  the routine's key). Unattended runs stop at the daily usage cap. Their approval cards wait 30 minutes,
+  then expire. Saved "always allow" answers and Auto Review (if switched on for that Bot) do apply to
+  routines and webhooks; they never apply to work started by another Bot's message.
+- `server/team-tools.ts`: Bot-to-Bot messages (one hop only: a Bot woken by a Bot cannot hand work on) and Pages.
+- Auto Review (off by default, per Bot): a model checks each action before it runs and lets low-risk ones
+  through; everything else, and any failed or unclear check, still shows a card. Rules are under Settings.
+- `server/index.ts`: local web server. Listens on 127.0.0.1 only and rejects requests from other sites.
+- `data/`: database, saved keys and the workspace. Not for version control. Saved keys and connector
+  tokens are in `secrets.enc`, encrypted with a key held in the macOS Keychain (item "BotClaw"). Deleting
+  that Keychain item makes the file unreadable; you would then delete it and enter your keys again.
+
+## Not built yet
+
+Messaging channels, meeting bots, voice,
+team sharing, and context compaction for very long conversations.
+
+## Browser limits
+
+- Bots see pages as text (visible text plus a numbered list of controls), not as images. Content inside
+  iframes, canvas-only pages and drag-and-drop are out of reach. Sites that block automated browsers may refuse it.
+- Once you sign in to a site through "Take control" and allow clicking and typing there, a Bot acts as you on
+  that site. It is told to ask in chat before sending, buying, deleting or changing settings, but that is an
+  instruction to the model, not an enforced block. Use "Allow once" rather than "Always allow" on sites that matter.
+- Approval to read a site controls what comes back to the Bot, not every request: a link or redirect from an
+  approved site reaches the next site before its card appears.
+- Sign-ins are kept in `data/browser-profile` and `data/browser-cookies.json`. Delete both to sign out everywhere.
+- "Take control" needs Google Chrome installed, and is only available while no Bot is working.
+
+## Connecting Gmail, Google Calendar and Slack
+
+None is connected out of the box. As of November 2026 each has a hosted MCP server, and all three use
+OAuth sign-in without self-registration, so you need your own OAuth client first:
+
+| Service | Server URL | You need |
+|---|---|---|
+| Gmail | `https://gmailmcp.googleapis.com/mcp/v1` | An OAuth client ID and secret from a Google Cloud project |
+| Google Calendar | `https://calendarmcp.googleapis.com/mcp/v1` | The same Google OAuth client |
+| Slack | `https://mcp.slack.com/mcp` | A Slack app's client ID and secret |
+
+Set the client's redirect address to `http://localhost:8787/oauth/callback`. In BotClaw, add a Remote
+connector with the URL, open "Sign-in (OAuth) options" and paste the client ID and secret, then click
+"Connect and list tools" and follow the sign-in link. This path has not been run against the real services yet.
+
+## Other limits
+
+- With shell network on, a Bot's commands can reach the internet and other devices on your local network,
+  but not this Mac itself.
+- Connector results pass on text only; images and files a tool returns are left out.
+
+## Development
+
+- Your own copy runs with `npm start` on port 8787: it builds the interface and serves that fixed build.
+- A separate development copy: `BOTCLAW_DEV=1 BOTCLAW_DATA=/some/scratch/dir PORT=8790 node server/index.ts`.
+  It has its own data folder, so testing never touches real Bots or keys.
+- `scripts/security-check.ts` re-tests the sandbox, the web server guards and the browser address filter
+  against a running development copy. Run it after changing anything in `server/`.
+- `DESIGN.md` is the visual reference the interface follows.
+
+## Status (kept current)
+
+Built: Bots, chat with step trace, sandboxed shell and files, approvals, memory, skills, routines (schedule
+and webhook, with run history), browser, connectors (MCP, OAuth), encrypted keys, usage tracking with a daily
+cap on unattended work, message queueing, attachments (images are shown to the model), @ mentions, Bot-to-Bot
+messages, primary Bot, "About you", memory import, Pages, Auto Review with custom rules, templates, sidebar
+(pinned tiles, sections, hidden Bots, avatars, right-click menu), search palette, settings panes, light and
+dark themes, desktop notifications, voice input where the browser supports it.
+
+Interface limits: Bot-written images are shown as links, never loaded. Keyboard shortcuts are limited to what
+a browser tab allows (Cmd+K search, Cmd+B compact sidebar, Cmd+I focus the message box).
+
+Not built: password vault and secure forms, messaging channels (Telegram, Slack bot), group chats, voice
+calls, meeting bots, teach-by-demonstration, team sharing, mobile app, start at login, context compaction
+for very long conversations.
+
+Parked for a decision: git, password vault, messaging channels, start at login, Auto Review default.
