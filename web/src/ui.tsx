@@ -47,6 +47,7 @@ const ICONS: Record<string, ReactNode> = {
   dots: <><circle cx="5" cy="12" r="1.4" fill="currentColor" /><circle cx="12" cy="12" r="1.4" fill="currentColor" /><circle cx="19" cy="12" r="1.4" fill="currentColor" /></>,
   chevron: <path d="m9 6 6 6-6 6" />,
   back: <path d="m15 6-6 6 6 6" />,
+  wave: <path d="M5 10v4M9 6.500v11M13 9v6M17 4.500v15M21 10v4" />,
   clock: <><circle cx="12" cy="12" r="8.500" /><path d="M12 7.500V12l3 2" /></>,
   share: <><path d="M12 15V4M8 7.500 12 4l4 3.500" /><path d="M6 12v6.500a1.500 1.500 0 0 0 1.500 1.500h9a1.500 1.500 0 0 0 1.500-1.500V12" /></>,
   key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 8-8M16 7l2.500 2.500" /></>,

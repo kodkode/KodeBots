@@ -340,3 +340,8 @@ label.check.small { font-size: 12.500px; margin: 0; }
 .pick-row:hover { background: var(--hover); }
 .section.first-section { margin-top: 0; }
 .section-name.gap { margin-top: 10px; }
+
+/* Voice chat */
+.voicebar { display: flex; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 9px 12px; margin-bottom: 8px; }
+.voice-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.bob.still { animation: none; }

@@ -116,6 +116,84 @@ function SecureForm({ item, onError }: { item: Item; onError: (m: string) => voi
   );
 }
 
+// Voice chat: a spoken back-and-forth with one Bot. The browser turns speech into text and reads replies
+// aloud. What is said is sent as an ordinary message, so everything stays in the transcript. Speech never
+// answers an approval card: the Bot says it is waiting and the card is answered on screen.
+const plain = (md: string) => md.replace(/```[^]*?```/g, " (code omitted) ").replace(/[*_`#>|]/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
+
+function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail; onClose: () => void; onError: (m: string) => void }) {
+  const [phase, setPhase] = useState<"listening" | "thinking" | "speaking" | "waiting-ok">("listening");
+  const [muted, setMuted] = useState(false);
+  const [heard, setHeard] = useState("");
+  const [started] = useState(() => Date.now());
+  const recog = useRef<any>(null);
+  const sentAt = useRef(0);
+  const alive = useRef(true);
+  const phaseRef = useRef(phase); phaseRef.current = phase;
+  const mutedRef = useRef(muted); mutedRef.current = muted;
+  const Speech = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
+
+  const say = (text: string, then: () => void) => {
+    if (!("speechSynthesis" in window)) { then(); return; }
+    const u = new SpeechSynthesisUtterance(text.slice(0, 1500));
+    u.lang = navigator.language;
+    u.onend = u.onerror = () => { if (alive.current) then(); };
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  };
+  const send = (text: string) => {
+    if (!text.trim()) return;
+    setHeard(text.trim());
+    sentAt.current = Date.now();
+    setPhase("thinking");
+    api("POST", `/api/bots/${bot.id}/messages`, { text: text.trim() }).catch((e) => { onError(e.message); setPhase("listening"); });
+  };
+  const listen = () => {
+    if (!alive.current || !Speech || mutedRef.current) return;
+    try { recog.current?.abort(); } catch {}
+    const r = new Speech();
+    r.continuous = false; r.interimResults = false; r.lang = navigator.language;
+    r.onresult = (e: any) => { if (phaseRef.current === "listening") send([...e.results].map((x: any) => x[0].transcript).join(" ")); };
+    // "?voicetest" keeps the voice bar open without a microphone, so the loop can be checked with botclawVoiceSay().
+    const testing = location.search.includes("voicetest");
+    r.onerror = (e: any) => { if (!testing && (e.error === "not-allowed" || e.error === "service-not-allowed")) { onError("Microphone access was not allowed, so voice chat cannot hear you."); onClose(); } };
+    r.onend = () => { if (alive.current && phaseRef.current === "listening" && !mutedRef.current && !testing) setTimeout(listen, 250); };
+    recog.current = r;
+    try { r.start(); } catch {}
+  };
+
+  useEffect(() => {
+    alive.current = true;
+    listen();
+    // For checking voice chat without a microphone: window.botclawVoiceSay("...") acts as if it was heard.
+    (window as any).botclawVoiceSay = (t: string) => { if (phaseRef.current === "listening") send(t); };
+    return () => { alive.current = false; try { recog.current?.abort(); } catch {} ; if ("speechSynthesis" in window) speechSynthesis.cancel(); delete (window as any).botclawVoiceSay; };
+  }, []); // eslint-disable-line
+  useEffect(() => { if (phase === "listening") listen(); else { try { recog.current?.abort(); } catch {} } }, [phase, muted]); // eslint-disable-line
+
+  // When the Bot finishes, read its answer aloud, then listen again. If it is waiting for an OK, say so once.
+  const pendingCard = detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending");
+  useEffect(() => {
+    if (phase === "thinking" && pendingCard) { setPhase("waiting-ok"); say("I need your OK on screen to continue.", () => {}); return; }
+    if (phase === "waiting-ok" && !pendingCard) { setPhase("thinking"); return; }
+    if (phase !== "thinking" || bot.running) return;
+    const reply = [...detail.items].reverse().find((i) => i.ts >= sentAt.current && (i.kind === "assistant" || i.kind === "error"));
+    if (!reply) return;
+    setPhase("speaking");
+    say(plain(reply.data.text), () => setPhase("listening"));
+  }, [phase, bot.running, detail.items, pendingCard]); // eslint-disable-line
+
+  const label = muted && phase === "listening" ? "Muted" : phase === "listening" ? "Listening" : phase === "thinking" ? `${bot.name.trim()} is working` : phase === "speaking" ? "Speaking" : "Waiting for your OK on screen";
+  return (
+    <div className="voicebar" role="status">
+      <span className={"bob" + (phase === "listening" && !muted ? "" : " still")}><Avatar bot={bot} size={30} /></span>
+      <span className="voice-text"><strong>Voice chat · {label}</strong><span className="muted small clamp1">{heard ? `You: ${heard}` : "Say something. Your browser turns speech into text and may send the audio to its maker to do so."}</span></span>
+      <button onClick={() => setMuted((m) => !m)}>{muted ? "Unmute" : "Mute"}</button>
+      <button className="danger" onClick={() => { void started; onClose(); }}>Hang up</button>
+    </div>
+  );
+}
+
 type Attachment = { path: string; name: string; image: boolean };
 type Suggestion = { kind: string; name: string; insert: string; hint: string };
 
@@ -128,6 +206,7 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
   const [uploading, setUploading] = useState(0);
   const [mention, setMention] = useState<{ query: string; index: number } | null>(null);
   const [listening, setListening] = useState(false);
+  const [voice, setVoice] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -266,6 +345,7 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
               {uploading > 0 && <span className="chip muted">Uploading…</span>}
             </div>
           )}
+          {voice && <VoiceChat bot={bot} detail={detail} onClose={() => setVoice(false)} onError={onError} />}
           <div className="composer">
             <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
             <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
@@ -283,7 +363,9 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
             {Speech && <button className={"round" + (listening ? " live" : "")} onClick={dictate} aria-label={listening ? "Stop voice input" : "Start voice input"} title="Voice input"><Icon name="mic" /></button>}
             {bot.running && !hasText
               ? <button className="round solid" onClick={() => api("POST", `/api/bots/${bot.id}/stop`, {}).catch((e) => onError(e.message))} aria-label="Stop" title="Stop"><Icon name="stop" /></button>
-              : <button className="round solid" disabled={!hasText || uploading > 0} onClick={send} aria-label="Send" title={bot.running ? "Send (waits until the Bot is free)" : "Send"}><Icon name="send" /></button>}
+              : hasText || !Speech || voice
+                ? <button className="round solid" disabled={!hasText || uploading > 0} onClick={send} aria-label="Send" title={bot.running ? "Send (waits until the Bot is free)" : "Send"}><Icon name="send" /></button>
+                : <button className="round solid" onClick={() => { recog.current?.stop(); setVoice(true); }} aria-label="Start voice chat" title="Start voice chat"><Icon name="wave" /></button>}
           </div>
         </div>
       </footer>
