@@ -78,15 +78,16 @@ const routineInput = z.object({
   name: z.string().min(1).max(80), prompt: z.string().min(1).max(20000),
   kind: z.enum(["schedule", "webhook"]).default("schedule"), schedule: scheduleSchema.optional(),
 });
-const SETTING_KEYS = ["about_you", "review_rules", "theme", "accent", "daily_cap"] as const;
+const SETTING_KEYS = ["about_you", "review_rules", "theme", "accent", "daily_cap", "rollover_tokens"] as const;
 const settingsInput = z.object({
   about_you: z.string().max(4000), theme: z.enum(["dark", "light", "system"]), accent: z.enum(["bot", "neutral"]),
   daily_cap: z.number().int().min(0).max(1_000_000_000),
+  rollover_tokens: z.number().int().min(0).max(900_000),
   review_rules: z.array(z.object({ mode: z.enum(["allow", "ask"]), text: z.string().min(1).max(1000) })).max(40),
 }).partial();
 const settingsOut = () => ({
   about_you: getSetting("about_you"), theme: getSetting("theme"), accent: getSetting("accent"),
-  daily_cap: Number(getSetting("daily_cap")), review_rules: JSON.parse(getSetting("review_rules") || "[]"),
+  daily_cap: Number(getSetting("daily_cap")), rollover_tokens: Number(getSetting("rollover_tokens")), review_rules: JSON.parse(getSetting("review_rules") || "[]"),
 });
 
 const AVATARS = path.join(DATA_DIR, "avatars");

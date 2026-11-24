@@ -68,7 +68,7 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
 ## Not built yet
 
 Messaging channels, meeting bots, voice,
-team sharing, and context compaction for very long conversations.
+and team sharing. (This early list is superseded by Status below.)
 
 ## Browser limits
 
@@ -128,12 +128,14 @@ dark themes, desktop notifications, voice input where the browser supports it.
 Interface limits: Bot-written images are shown as links, never loaded. Keyboard shortcuts are limited to what
 a browser tab allows (Cmd+K search, Cmd+B compact sidebar, Cmd+I focus the message box).
 
-Not built: WhatsApp (needs a decision), payment cards in the vault, group chats, voice
-calls, meeting bots, teach-by-demonstration, team sharing, mobile app, start at login, context compaction
-for very long conversations.
+Not built: WhatsApp (skipped for now), payment cards in the vault, group chats, voice
+calls, meeting bots, teach-by-demonstration, team sharing, mobile app.
 
-Parked for a decision: WhatsApp route (official business number plus public address, or unofficial linked
-device).
+WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
+unofficial one risks a ban).
+
+Long conversations: past a set size (Settings → Usage, default 150,000 tokens) the Bot writes handover notes
+and continues in a fresh conversation. The old conversation is never edited.
 
 ## Running it for real
 

@@ -328,6 +328,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
     }
     push([adapter.userMessage(said, job.images)]);
 
+    let size = 0; // tokens in the latest request: how big this conversation has become
     for (let step = 0; ; step++) {
       if (step >= MAX_STEPS) {
         addItem(botId, conv.id, "error", { text: `Stopped after ${MAX_STEPS} steps. Send a message to continue.` });
@@ -342,7 +343,11 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
         onThinking: (d) => { thinking += d; emit(botId, { type: "delta", kind: "thinking", text: d }); },
       });
       emit(botId, { type: "delta", kind: "clear" });
-      if (res.usage) addUsage(botId, res.usage);
+      if (res.usage) {
+        addUsage(botId, res.usage);
+        size = res.usage.input + res.usage.cached + res.usage.output;
+        run("UPDATE conversations SET tokens = ? WHERE id = ?", size, conv.id);
+      }
       if (thinking) addItem(botId, conv.id, "thinking", { text: thinking });
       if (res.text) { addItem(botId, conv.id, "assistant", { text: res.text }); result.text = res.text; }
       if (res.note) addItem(botId, conv.id, "divider", { text: res.note });
@@ -373,6 +378,30 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
         result = { status: "skipped", text: "Daily usage cap reached partway through." };
         break;
       }
+    }
+
+    // Long conversations: every message re-sends the whole history, so cost per message keeps climbing.
+    // Past the limit, the Bot writes handover notes and the next message starts a fresh conversation from
+    // them. Nothing in the old conversation is edited; it simply stops being continued.
+    const limit = Number(getSetting("rollover_tokens"));
+    if (limit > 0 && size > limit && result.status === "done" && !abort.signal.aborted) {
+      try {
+        emit(botId, { type: "activity", text: "Tidying up" });
+        const ask = adapter.userMessage(
+          "[From the app, not the user] This conversation has grown long, so the next message will start a fresh one. " +
+          "Write handover notes for yourself: what the user has asked for and decided, how they like the work done, what is " +
+          "finished, what is still open or waiting on them, and where results live (files, Pages). Be specific and brief. " +
+          "Reply with the notes only, and do not call any tools.");
+        const res = await adapter.turn({
+          model: bot.model, effort: bot.effort, system: conv.system, tools: TOOL_SPECS, history: [...history(), ask],
+          signal: abort.signal, onText: () => {}, onThinking: () => {},
+        });
+        if (res.usage) addUsage(botId, res.usage);
+        if (res.stop === "end" && res.text.trim() && !res.toolCalls.length) {
+          newConversation(bot, "This conversation got long, so a fresh one started from the Bot's own summary. Memory and Pages carry over.");
+          run("INSERT INTO inbox (id, bot_id, text, ts) VALUES (?, ?, ?, ?)", uid(), botId, `Your own handover notes from the earlier conversation with the user:\n${res.text.trim()}`, Date.now());
+        }
+      } catch { /* a failed summary just means the conversation carries on as it is */ }
     }
   } catch (err) {
     emit(botId, { type: "delta", kind: "clear" });

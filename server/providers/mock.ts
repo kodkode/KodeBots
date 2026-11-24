@@ -34,6 +34,10 @@ export function mockAdapter(): ProviderAdapter {
       };
 
       if (last.role === "user") {
+        if ((last.text ?? "").includes("handover notes")) {
+          const text = await say("Handover: the user likes short reports. Nothing is open.");
+          return { raw: [{ role: "assistant", text }], text, toolCalls: [], stop: "end", usage: { input: 50, output: 10, cached: 0 } };
+        }
         // Commands are read from the last line, so labels the app puts in front of a message do not hide them.
         const ask = (last.text ?? "").trim().split("\n").filter((l) => !l.startsWith("[")).pop() ?? "";
         const m = /^tell /i.test(ask) ? null : /remember (.+)/i.exec(ask);

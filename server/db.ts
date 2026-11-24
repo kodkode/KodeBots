@@ -77,6 +77,7 @@ for (const ddl of [
   "ALTER TABLE bots ADD COLUMN auto_review INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE bots ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE bots ADD COLUMN label TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE conversations ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0", // size of the last request, in tokens
   "ALTER TABLE routines ADD COLUMN kind TEXT NOT NULL DEFAULT 'schedule'", // 'schedule' or 'webhook'
   "ALTER TABLE routines ADD COLUMN hook_key TEXT",
 ]) { try { db.exec(ddl); } catch {} }
@@ -191,6 +192,9 @@ const DEFAULTS: Record<string, string> = {
   // Tokens (input + output, all Bots) per day after which unattended work pauses. Chat is never blocked.
   daily_cap: "2000000",
   about_you: "",       // facts about the user shared by every Bot
+  // When a conversation's requests grow past this many tokens, the Bot writes itself handover notes and
+  // a fresh conversation starts from them. Keeps cost per message from growing without limit. 0 = never.
+  rollover_tokens: "150000",
   review_rules: "[]",  // Auto Review custom rules: [{ mode: "allow" | "ask", text }]
   theme: "dark",       // "dark" | "light" | "system"
   accent: "bot",       // "bot" | "neutral"

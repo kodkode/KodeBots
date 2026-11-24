@@ -18,7 +18,7 @@ export type Connector = {
 };
 export type Template = { name: string; job: string; routine?: { name: string; prompt: string; schedule: any } };
 export type Settings = {
-  about_you: string; theme: "dark" | "light" | "system"; accent: "bot" | "neutral"; daily_cap: number;
+  about_you: string; theme: "dark" | "light" | "system"; accent: "bot" | "neutral"; daily_cap: number; rollover_tokens: number;
   review_rules: { mode: "allow" | "ask"; text: string }[];
 };
 export type State = {

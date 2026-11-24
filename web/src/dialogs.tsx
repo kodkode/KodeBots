@@ -321,8 +321,8 @@ function Channels({ state, onError }: { state: State; onError: (m: string) => vo
         {controls("email", st.email)}
       </section>
       <section className="card">
-        <div className="row between"><strong>WhatsApp</strong><span className="pill">Not available yet</span></div>
-        <p className="muted small">WhatsApp's official route needs a business number and a public web address for this Mac; the unofficial route links your personal account and can get it banned. Waiting on your choice.</p>
+        <div className="row between"><strong>WhatsApp</strong><span className="pill">Not built</span></div>
+        <p className="muted small">Skipped for now. WhatsApp's official route needs a business number and a public web address for this Mac; the unofficial route links your personal account and can get it banned.</p>
       </section>
     </>
   );
@@ -415,6 +415,7 @@ const n = (x: number) => (x >= 1_000_000 ? (x / 1_000_000).toFixed(1) + "M" : x 
 function Usage({ state, save }: { state: State; save: (p: Partial<Settings>) => Promise<void> }) {
   const [data, setData] = useState<any>(null);
   const [cap, setCap] = useState(String(state.settings.daily_cap));
+  const [roll, setRoll] = useState(String(state.settings.rollover_tokens));
   useEffect(() => { void api("GET", "/api/usage").then(setData); }, [state.settings.daily_cap]);
   const byBot = useMemo(() => {
     const m = new Map<string, { name: string; tokens: number; calls: number }>();
@@ -435,6 +436,11 @@ function Usage({ state, save }: { state: State; save: (p: Partial<Settings>) => 
         <span>Daily cap for unattended work<br /><span className="muted small">Routines, webhooks and Bot-to-Bot work stop for the day at this many tokens. Messages you send yourself are never blocked.</span></span>
         <span className="row"><input type="number" min={0} step={100000} value={cap} onChange={(e) => setCap(e.target.value)} aria-label="Daily token cap" style={{ width: 130, flex: "none" }} />
           <button disabled={Number(cap) === state.settings.daily_cap} onClick={() => save({ daily_cap: Number(cap) })}>Save</button></span>
+      </div>
+      <div className="setting">
+        <span>Start a fresh conversation after<br /><span className="muted small">Every message re-sends the conversation so far. Past this size the Bot writes itself a summary and continues in a new conversation, so cost per message stops growing. 0 turns this off.</span></span>
+        <span className="row"><input type="number" min={0} step={10000} value={roll} onChange={(e) => setRoll(e.target.value)} aria-label="Rollover size in tokens" style={{ width: 130, flex: "none" }} />
+          <button disabled={Number(roll) === state.settings.rollover_tokens} onClick={() => save({ rollover_tokens: Number(roll) })}>Save</button></span>
       </div>
       <h3>Last 7 days by Bot</h3>
       {byBot.length === 0 && <p className="muted small">No usage yet.</p>}
