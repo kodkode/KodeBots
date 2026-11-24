@@ -3,11 +3,8 @@
   "configurations": [
     {
       "name": "botclaw",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "start"
-      ],
-      "port": 8787
+      "port": 8787,
+      "url": "http://localhost:8787"
     },
     {
       "name": "botclaw-dev",
