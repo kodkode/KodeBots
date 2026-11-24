@@ -1,0 +1,142 @@
+import Foundation
+import CryptoKit
+import Security
+
+enum ClientError: LocalizedError {
+    case message(String)
+    var errorDescription: String? { if case .message(let m) = self { return m }; return nil }
+}
+
+/// Checks that the server on the other end is the Mac this phone was paired with.
+/// The Mac's certificate is one it made itself, so the usual chain of trust says nothing about it.
+/// What identifies it is the SHA-256 fingerprint of that certificate, learned at pairing. Anything else is refused.
+final class Pinner: NSObject, URLSessionDelegate {
+    private let expected: String?      // nil while pairing by hand: look at the certificate, trust nothing yet
+    private(set) var seen: String?
+
+    init(expected: String?) { self.expected = expected?.lowercased() }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let der = SecCertificateCopyData(leaf) as Data
+        let fingerprint = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+        seen = fingerprint
+        if let expected, expected == fingerprint {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+    }
+}
+
+/// Talks to the Mac's phone door. Every request carries this phone's token.
+final class Client {
+    let connection: Connection
+    private let token: String?
+    private let session: URLSession
+
+    init(connection: Connection, token: String?) {
+        self.connection = connection
+        self.token = token
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 60 * 60 * 24
+        config.waitsForConnectivity = false
+        session = URLSession(configuration: config, delegate: Pinner(expected: connection.fingerprint), delegateQueue: nil)
+    }
+
+    /// The fingerprint of whatever answers at this address, without trusting it. Used when pairing by hand,
+    /// so the user can compare it with what the Mac shows.
+    static func fingerprint(host: String, port: Int) async throws -> String {
+        let pinner = Pinner(expected: nil)
+        let session = URLSession(configuration: .ephemeral, delegate: pinner, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        guard let url = URL(string: "https://\(host):\(port)/m/state") else { throw ClientError.message("That address is not valid.") }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        _ = try? await session.data(for: request)   // always refused: we only want to see the certificate
+        guard let seen = pinner.seen else {
+            throw ClientError.message("Nothing answered at \(host), port \(port). Check that phone access is switched on in BotClaw on the Mac, and that this phone is on the same Wi-Fi.")
+        }
+        return seen
+    }
+
+    private func request(_ method: String, _ path: String, body: [String: Any]? = nil) throws -> URLRequest {
+        guard let url = URL(string: "https://\(connection.host):\(connection.port)\(path)") else { throw ClientError.message("That address is not valid.") }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        return request
+    }
+
+    func send<T: Decodable>(_ method: String, _ path: String, body: [String: Any]? = nil, as type: T.Type = EmptyResponse.self) async throws -> T {
+        let data: Data, response: URLResponse
+        do { (data, response) = try await session.data(for: try request(method, path, body: body)) }
+        catch let error as ClientError { throw error }
+        catch {
+            if (error as? URLError)?.code == .cancelled {
+                throw ClientError.message("The Mac's identity did not match the one this phone was paired with. Pair again from Settings on the Mac.")
+            }
+            throw ClientError.message("Could not reach your Mac. Check that it is awake, BotClaw is running, and this phone is on the same Wi-Fi.")
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            let message = (try? JSONDecoder().decode(ErrorResponse.self, from: data))?.error
+            if status == 401 { throw ClientError.message(message ?? "This phone is no longer paired.") }
+            throw ClientError.message(message ?? "The Mac answered with an error (\(status)).")
+        }
+        if T.self == EmptyResponse.self { return EmptyResponse() as! T }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// The Mac's live stream of changes. Ends when the connection drops; the caller reconnects.
+    func events() -> AsyncThrowingStream<LiveEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let (bytes, response) = try await session.bytes(for: try request("GET", "/m/events"))
+                    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ClientError.message("not connected") }
+                    for try await line in bytes.lines where line.hasPrefix("data: ") {
+                        if let event = try? JSONDecoder().decode(LiveEvent.self, from: Data(line.dropFirst(6).utf8)) { continuation.yield(event) }
+                    }
+                    continuation.finish()
+                } catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    func invalidate() { session.invalidateAndCancel() }
+}
+
+struct EmptyResponse: Decodable { init() {} }
+
+/// The pairing token lives in the Keychain, on this device only.
+enum TokenStore {
+    private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.botclaw.ios", kSecAttrAccount as String: "pairing-token"]
+    static func load() -> String? {
+        var q = query; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    static func save(_ token: String) {
+        SecItemDelete(query as CFDictionary)
+        var q = query
+        q[kSecValueData as String] = Data(token.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(q as CFDictionary, nil)
+    }
+    static func clear() { SecItemDelete(query as CFDictionary) }
+}

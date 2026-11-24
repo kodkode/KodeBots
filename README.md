@@ -140,13 +140,26 @@ Interface limits: Bot-written images are shown as links, never loaded. Keyboard 
 a browser tab allows (Cmd+K search, Cmd+B compact sidebar, Cmd+I focus the message box).
 
 Not built: WhatsApp (skipped for now), payment cards in the vault, voice
-meeting bots, team sharing.
+meeting bots (needs a speech-to-text service and an account for the bot), team sharing.
 
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
 Long conversations: past a set size (Settings → Usage, default 150,000 tokens) the Bot writes handover notes
 and continues in a fresh conversation. The old conversation is never edited.
+
+## iPhone app
+
+`ios/` holds a SwiftUI app: pair with the Mac, see your Bots, chat with live updates, stop a Bot, and allow
+or deny approval cards. Generate the Xcode project with `xcodegen generate` in `ios/`, open
+`BotClaw.xcodeproj`, choose your Team under Signing, and run it on your iPhone. On the Mac: Settings, Phone,
+switch phone access on, Pair a phone.
+
+Tested: the project builds for the simulator, and its connection code (pairing, certificate pinning, live
+stream, cards) passes against a development copy when run natively on the Mac. Not tested: the screens
+themselves, QR scanning, the local-network permission prompt, and a real iPhone. No push notifications: the
+app shows changes while it is open. It works on the same Wi-Fi as the Mac; away from home it needs a VPN
+into your network.
 
 ## Running it for real
 

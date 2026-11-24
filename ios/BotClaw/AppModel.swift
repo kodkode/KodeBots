@@ -1,0 +1,133 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var connection: Connection?
+    @Published var bots: [Bot] = []
+    @Published var items: [String: [ChatItem]] = [:]
+    @Published var streaming: [String: String] = [:]
+    @Published var activity: [String: String] = [:]
+    @Published var online = false
+    @Published var error: String?
+
+    private var client: Client?
+    private var eventTask: Task<Void, Never>?
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: "connection"),
+           let saved = try? JSONDecoder().decode(Connection.self, from: data), let token = TokenStore.load() {
+            connect(saved, token: token)
+        }
+    }
+
+    var isPaired: Bool { connection != nil }
+
+    private func connect(_ connection: Connection, token: String) {
+        self.connection = connection
+        client = Client(connection: connection, token: token)
+        listen()
+        Task { await refresh() }
+    }
+
+    /// Pair with the Mac: the code is used once, and the Mac answers with this phone's own token.
+    func pair(host: String, port: Int, fingerprint: String, code: String) async throws {
+        let connection = Connection(host: host, port: port, fingerprint: fingerprint.lowercased())
+        let probe = Client(connection: connection, token: nil)
+        defer { probe.invalidate() }
+        let answer = try await probe.send("POST", "/m/pair", body: ["code": code, "name": UIDevice.current.name], as: PairResponse.self)
+        TokenStore.save(answer.token)
+        UserDefaults.standard.set(try JSONEncoder().encode(connection), forKey: "connection")
+        connect(connection, token: answer.token)
+    }
+
+    func unpair() {
+        eventTask?.cancel()
+        client?.invalidate()
+        client = nil
+        TokenStore.clear()
+        UserDefaults.standard.removeObject(forKey: "connection")
+        connection = nil
+        bots = []; items = [:]; streaming = [:]; online = false
+    }
+
+    func refresh() async {
+        guard let client else { return }
+        do {
+            bots = try await client.send("GET", "/m/state", as: StateResponse.self).bots
+            online = true
+        } catch { report(error) }
+    }
+
+    func open(_ botId: String) async {
+        guard let client else { return }
+        do {
+            let answer = try await client.send("GET", "/m/bots/\(botId)", as: BotResponse.self)
+            items[botId] = answer.items
+            if let i = bots.firstIndex(where: { $0.id == botId }) { bots[i] = answer.bot }
+        } catch { report(error) }
+    }
+
+    func send(_ text: String, to botId: String) async {
+        guard let client else { return }
+        do { _ = try await client.send("POST", "/m/bots/\(botId)/messages", body: ["text": text]) } catch { report(error) }
+    }
+
+    func stop(_ botId: String) async {
+        guard let client else { return }
+        do { _ = try await client.send("POST", "/m/bots/\(botId)/stop", body: [:]) } catch { report(error) }
+    }
+
+    func decide(_ itemId: String, allow: Bool) async {
+        guard let client else { return }
+        do { _ = try await client.send("POST", "/m/approvals/\(itemId)", body: ["decision": allow ? "once" : "deny"]) } catch { report(error) }
+    }
+
+    private func report(_ error: Error) {
+        online = false
+        let message = error.localizedDescription
+        if message.contains("no longer paired") || message.contains("not paired") { unpair() }
+        self.error = message
+    }
+
+    /// Follow the Mac's live stream; if it drops, try again every few seconds.
+    private func listen() {
+        eventTask?.cancel()
+        eventTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let client = self?.client else { return }
+                do {
+                    for try await event in client.events() { self?.apply(event) }
+                } catch {}
+                if Task.isCancelled { return }
+                self?.online = false
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                await self?.refresh()
+            }
+        }
+    }
+
+    private func apply(_ event: LiveEvent) {
+        online = true
+        guard let botId = event.botId else { return }
+        switch event.type {
+        case "item":
+            guard let item = event.item else { return }
+            var list = items[botId] ?? []
+            if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
+            if items[botId] != nil { items[botId] = list }
+            if item.kind == "assistant" { streaming[botId] = nil }
+            if ["assistant", "user", "approval", "error"].contains(item.kind) { Task { await refresh() } }
+        case "delta":
+            if event.kind == "clear" { streaming[botId] = nil }
+            else if event.kind == "text", let text = event.text { streaming[botId, default: ""] += text }
+        case "activity":
+            activity[botId] = event.text
+        case "status":
+            if event.running == false { streaming[botId] = nil; activity[botId] = nil }
+            Task { await refresh() }
+        default: break
+        }
+    }
+}

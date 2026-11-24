@@ -25,9 +25,19 @@ export const MOBILE_PORT = Number(process.env.PORT ?? 8787) + 10;
 
 function ensureCert(): { cert: Buffer; key: Buffer; fingerprint: string } {
   if (!fs.existsSync(CERT) || !fs.existsSync(KEY)) {
-    execFileSync("/usr/bin/openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3650",
-      "-subj", "/CN=BotClaw on this Mac", "-keyout", KEY, "-out", CERT], { stdio: "ignore" });
-    fs.chmodSync(KEY, 0o600);
+    // A P-256 key written as a named curve, and a version 3 certificate marked for server use: the form
+    // Apple's networking accepts. (Keys written with explicit curve parameters are refused by iOS.)
+    const conf = path.join(DATA_DIR, "phone-cert.cnf");
+    fs.writeFileSync(conf, [
+      "[req]", "distinguished_name=dn", "x509_extensions=v3", "prompt=no",
+      "[dn]", "CN=BotClaw on this Mac",
+      "[v3]", "basicConstraints=critical,CA:FALSE", "keyUsage=critical,digitalSignature", "extendedKeyUsage=serverAuth", "subjectAltName=DNS:botclaw.local",
+    ].join("\n"));
+    try {
+      execFileSync("/usr/bin/openssl", ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", KEY], { stdio: "ignore" });
+      fs.chmodSync(KEY, 0o600);
+      execFileSync("/usr/bin/openssl", ["req", "-x509", "-new", "-key", KEY, "-sha256", "-days", "3650", "-config", conf, "-out", CERT], { stdio: "ignore" });
+    } finally { fs.rmSync(conf, { force: true }); }
   }
   const cert = fs.readFileSync(CERT);
   return { cert, key: fs.readFileSync(KEY), fingerprint: createHash("sha256").update(new X509Certificate(cert).raw).digest("hex") };
