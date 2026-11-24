@@ -78,6 +78,10 @@ for (const ddl of [
   "ALTER TABLE bots ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE bots ADD COLUMN label TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE conversations ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0", // size of the last request, in tokens
+  // Group chats: '' means the Bot's own one-to-one chat. Each Bot keeps a separate conversation per group.
+  "ALTER TABLE conversations ADD COLUMN group_id TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE items ADD COLUMN group_id TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE inbox ADD COLUMN group_id TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE routines ADD COLUMN kind TEXT NOT NULL DEFAULT 'schedule'", // 'schedule' or 'webhook'
   "ALTER TABLE routines ADD COLUMN hook_key TEXT",
 ]) { try { db.exec(ddl); } catch {} }
@@ -93,7 +97,15 @@ CREATE TABLE IF NOT EXISTS pages (
 CREATE TABLE IF NOT EXISTS inbox (
   id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS groups (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL, read_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS group_members (
+  group_id TEXT NOT NULL, bot_id TEXT NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (group_id, bot_id)
+);
 `);
+for (const ddl of ["ALTER TABLE inbox ADD COLUMN group_id TEXT NOT NULL DEFAULT ''"]) { try { db.exec(ddl); } catch {} }
+db.exec("CREATE INDEX IF NOT EXISTS items_group ON items (group_id, ts)");
 try { db.exec("ALTER TABLE rules ADD COLUMN kind TEXT NOT NULL DEFAULT 'command'"); } catch {}
 try { db.exec("ALTER TABLE bots ADD COLUMN browser INTEGER NOT NULL DEFAULT 0"); } catch {}
 

@@ -5,3 +5,5 @@ web/dist
 .release
 .release-next
 .release.old
+ios/build
+ios/*.xcodeproj

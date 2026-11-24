@@ -18,7 +18,7 @@ function withMentions(text: string) {
   return text.split(/(@[\w-]+)/g).map((part, i) => (/^@[\w-]+$/.test(part) ? <span key={i} className="mention">{part}</span> : part));
 }
 
-function ItemView({ item, bot, onError, openPages }: { item: Item; bot: Bot; onError: (m: string) => void; openPages: () => void }) {
+export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: Bot; onError: (m: string) => void; openPages: () => void }) {
   const d = item.data;
   switch (item.kind) {
     case "user":

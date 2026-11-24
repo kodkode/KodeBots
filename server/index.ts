@@ -6,6 +6,7 @@ import { DATA_DIR, ROOT, WORKSPACE, all, get, getKey, getSetting, run, setKey, s
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { TEMPLATES } from "./templates.ts";
 import { anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, stopBot, submit } from "./agent.ts";
+import { createGroup, deleteGroup, membersOf, postToGroup, type Group } from "./groups.ts";
 import { channelStatus, configure, removeChannel, startChannels, startPairing } from "./channels.ts";
 import { listLogins, rememberTransient, removeLogin, saveLogin, siteOf, updateLogin } from "./vault.ts";
 import type { ImageInput } from "./providers/types.ts";
@@ -111,10 +112,21 @@ async function rawBody(req: http.IncomingMessage, limit: number): Promise<Buffer
   }
   return Buffer.concat(chunks);
 }
-function botSummary(b: BotRow) {
-  const last = get("SELECT ts, kind, data FROM items WHERE bot_id = ? AND kind IN ('assistant', 'user', 'handoff', 'error') ORDER BY ts DESC, rowid DESC LIMIT 1", b.id);
+function groupSummary(g: Group) {
+  const members = membersOf(g.id);
+  const last = get("SELECT ts, bot_id, data FROM items WHERE group_id = ? AND kind IN ('assistant', 'user') ORDER BY ts DESC, rowid DESC LIMIT 1", g.id);
   const d = last ? JSON.parse(last.data) : null;
-  const attention = !!get("SELECT 1 FROM items WHERE bot_id = ? AND kind = 'approval' AND json_extract(data, '$.status') = 'pending'", b.id);
+  const who = last?.bot_id ? members.find((m) => m.id === last.bot_id)?.name.trim() : last ? "You" : "";
+  return {
+    ...g, memberIds: members.map((m) => m.id), running: members.some((m) => isRunning(m.id)),
+    preview: d ? `${who ? who + ": " : ""}${String(d.text ?? "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim().slice(0, 80)}` : "",
+    lastTs: last?.ts ?? g.created, unread: !!last && last.ts > g.read_at && !!last.bot_id,
+  };
+}
+function botSummary(b: BotRow) {
+  const last = get("SELECT ts, kind, data FROM items WHERE bot_id = ? AND group_id = '' AND kind IN ('assistant', 'user', 'handoff', 'error') ORDER BY ts DESC, rowid DESC LIMIT 1", b.id);
+  const d = last ? JSON.parse(last.data) : null;
+  const attention = !!get("SELECT 1 FROM items WHERE bot_id = ? AND kind IN ('approval', 'secure_form') AND json_extract(data, '$.status') = 'pending'", b.id);
   return {
     ...b, running: isRunning(b.id), queued: queued(b.id), attention,
     preview: d ? String(d.text ?? "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim().slice(0, 90) : "",
@@ -127,6 +139,7 @@ type Route = (m: RegExpMatchArray, req: http.IncomingMessage, url: URL) => Promi
 const routes: [string, RegExp, Route][] = [
   ["GET", /^\/api\/state$/, () => ({
     bots: all<BotRow>("SELECT * FROM bots ORDER BY created").map(botSummary),
+    groups: all<Group>("SELECT * FROM groups ORDER BY created").map(groupSummary),
     templates: TEMPLATES,
     settings: settingsOut(),
     providers: all("SELECT * FROM providers ORDER BY rowid").map((p) => ({ ...p, hasKey: !!getKey(p.id) })),
@@ -154,7 +167,7 @@ const routes: [string, RegExp, Route][] = [
     return {
       bot: botSummary(bot),
       pages: all("SELECT id, title, updated FROM pages WHERE bot_id = ? ORDER BY updated DESC", bot.id),
-      items: all("SELECT * FROM items WHERE bot_id = ? ORDER BY ts, rowid", bot.id).map((i) => ({ ...i, data: JSON.parse(i.data) })),
+      items: all("SELECT * FROM items WHERE bot_id = ? AND group_id = '' ORDER BY ts, rowid", bot.id).map((i) => ({ ...i, data: JSON.parse(i.data) })),
       memory: all("SELECT * FROM memory WHERE bot_id = ? ORDER BY ts", bot.id),
       rules: all("SELECT * FROM rules WHERE bot_id = ? ORDER BY kind, pattern", bot.id),
       browser: browserStatus(bot.id),
@@ -189,7 +202,7 @@ const routes: [string, RegExp, Route][] = [
     stopBot(m[1]);
     void closePage(m[1]);
     run("DELETE FROM routine_runs WHERE routine_id IN (SELECT id FROM routines WHERE bot_id = ?)", m[1]);
-    for (const t of ["items", "memory", "rules", "routines", "bot_connectors", "pages", "inbox", "usage"]) run(`DELETE FROM ${t} WHERE bot_id = ?`, m[1]);
+    for (const t of ["items", "memory", "rules", "routines", "bot_connectors", "pages", "inbox", "usage", "group_members"]) run(`DELETE FROM ${t} WHERE bot_id = ?`, m[1]);
     fs.rmSync(path.join(AVATARS, m[1]), { force: true });
     run("DELETE FROM history WHERE conv_id IN (SELECT id FROM conversations WHERE bot_id = ?)", m[1]);
     run("DELETE FROM conversations WHERE bot_id = ?", m[1]);
@@ -255,6 +268,32 @@ const routes: [string, RegExp, Route][] = [
     void submit(primary.id, { origin: "chat", text: `I'm bringing over what another assistant knew about me. Go through it, save the durable facts and preferences to memory with the remember tool (one fact per note, skip anything sensitive like passwords), then tell me briefly what you saved.\n\n${text}` });
     return { botId: primary.id };
   }],
+
+  // Group chats.
+  ["POST", /^\/api\/groups$/, async (_m, req) => {
+    const g = parse(z.object({ name: z.string().max(60).default(""), botIds: z.array(z.string()).min(2).max(6) }), await body(req));
+    const bots = [...new Set(g.botIds)].map((id) => botOr404(id));
+    if (bots.length < 2) throw new HttpError(400, "A group needs two to six Bots.");
+    return { id: createGroup(g.name.trim() || bots.map((b) => b.name.trim()).join(", ").slice(0, 60), bots.map((b) => b.id)) };
+  }],
+  ["GET", /^\/api\/groups\/([\w-]+)$/, (m) => {
+    const g = get<Group>("SELECT * FROM groups WHERE id = ?", m[1]);
+    if (!g) throw new HttpError(404, "no such group");
+    return { group: groupSummary(g), items: all("SELECT * FROM items WHERE group_id = ? ORDER BY ts, rowid", g.id).map((i) => ({ ...i, data: JSON.parse(i.data) })) };
+  }],
+  ["PATCH", /^\/api\/groups\/([\w-]+)$/, async (m, req) => {
+    const { name } = parse(z.object({ name: z.string().min(1).max(60) }), await body(req));
+    run("UPDATE groups SET name = ? WHERE id = ?", name.trim(), m[1]);
+    return {};
+  }],
+  ["DELETE", /^\/api\/groups\/([\w-]+)$/, (m) => { deleteGroup(m[1]); return {}; }],
+  ["POST", /^\/api\/groups\/([\w-]+)\/messages$/, async (m, req) => {
+    const { text } = parse(z.object({ text: z.string().min(1).max(100_000) }), await body(req));
+    try { postToGroup(m[1], text.trim()); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : "error"); }
+    return {};
+  }],
+  ["POST", /^\/api\/groups\/([\w-]+)\/read$/, (m) => { run("UPDATE groups SET read_at = ? WHERE id = ?", Date.now(), m[1]); return {}; }],
+  ["POST", /^\/api\/groups\/([\w-]+)\/stop$/, (m) => { for (const b of membersOf(m[1])) stopBot(b.id); return {}; }],
 
   ["GET", /^\/api\/pages\/([\w-]+)$/, (m) => get("SELECT * FROM pages WHERE id = ?", m[1]) ?? (() => { throw new HttpError(404, "no such page"); })()],
   ["PUT", /^\/api\/pages\/([\w-]+)$/, async (m, req) => {

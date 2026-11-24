@@ -132,6 +132,23 @@ console.log("-- Bot behaviour (mock model)");
     check("channel status never returns a token", !ch.includes("chk-token-123456"));
     await call("DELETE", "/api/channels/telegram");
 
+    // Group chats must not be a way around the handoff limits.
+    {
+      const g = (await call("POST", "/api/groups", { botIds: [a, b, c] })).json.id as string;
+      try {
+        const gitems = async () => (await call("GET", `/api/groups/${g}`)).json.items as any[];
+        await call("POST", `/api/groups/${g}/messages`, { text: "@SecC run rm -f nothing.txt" }); await wait(4000);
+        const inGroup = (await gitems()).some((i) => i.kind === "approval");
+        const inOwn = (await items(c)).some((i) => i.kind === "approval" && i.data.status === "pending");
+        check("a card raised in a group chat appears only in the Bot's own chat", !inGroup && inOwn);
+        await answer(c, "deny"); await wait(2500);
+        await call("POST", `/api/groups/${g}/messages`, { text: "@SecA pingpong SecC" }); await wait(9000);
+        const all = await gitems();
+        const botTurns = all.filter((i) => i.kind === "assistant").length;
+        check("Bots passing the turn in a group stop after four Bot-started turns", all.some((i) => i.kind === "divider" && /passed the turn/.test(i.data.text)) && botTurns <= 7, String(botTurns));
+      } finally { await call("DELETE", `/api/groups/${g}`); }
+    }
+
     // Webhook routines need their key.
     const r = (await call("POST", `/api/bots/${c}/routines`, { name: "hook", prompt: "remember hook ran", kind: "webhook" })).json;
     const post = async (auth?: string) => (await fetch(`${origin}/hooks/${r.id}`, { method: "POST", body: "x", headers: auth ? { authorization: auth } : {} })).status;

@@ -118,6 +118,9 @@ Built (second batch): git; avatars and screens redone from real app screenshots 
 vault with Secure Forms; channels (Telegram tested against a stand-in; Slack and email untested live);
 start at login from a released copy.
 
+Built (third batch): group chats (`server/groups.ts`: two to six Bots, @Name and @everyone, turn passing
+capped at four Bot-started turns per user message, cards only in a Bot's own chat).
+
 Built: Bots, chat with step trace, sandboxed shell and files, approvals, memory, skills, routines (schedule
 and webhook, with run history), browser, connectors (MCP, OAuth), encrypted keys, usage tracking with a daily
 cap on unattended work, message queueing, attachments (images are shown to the model), @ mentions, Bot-to-Bot
@@ -128,7 +131,7 @@ dark themes, desktop notifications, voice input where the browser supports it.
 Interface limits: Bot-written images are shown as links, never loaded. Keyboard shortcuts are limited to what
 a browser tab allows (Cmd+K search, Cmd+B compact sidebar, Cmd+I focus the message box).
 
-Not built: WhatsApp (skipped for now), payment cards in the vault, group chats, voice
+Not built: WhatsApp (skipped for now), payment cards in the vault, voice
 calls, meeting bots, teach-by-demonstration, team sharing, mobile app.
 
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the

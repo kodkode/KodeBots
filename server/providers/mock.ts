@@ -38,6 +38,27 @@ export function mockAdapter(): ProviderAdapter {
           const text = await say("Handover: the user likes short reports. Nothing is open.");
           return { raw: [{ role: "assistant", text }], text, toolCalls: [], stop: "end", usage: { input: 50, output: 10, cached: 0 } };
         }
+        if ((last.text ?? "").startsWith("[Group chat")) {
+          // Group test hooks, read from the newest line of the transcript:
+          //   "pass to Name"   -> this Bot mentions @Name
+          //   "pingpong Name"  -> mentions @Name; a Bot that is pingponged mentions the sender back
+          //   "run <command>"  -> runs a shell command (to test where the approval card appears)
+          const latest = (last.text ?? "").split("\n").pop() ?? "";
+          const speaker = /^([^:]+):/.exec(latest)?.[1] ?? "User";
+          const runCmd = /\brun (.+)$/i.exec(latest);
+          if (runCmd) {
+            const text = await say("On it. ");
+            const calls = [{ id: "g-" + history.length, name: "shell", input: { command: runCmd[1] } }];
+            return { raw: [{ role: "assistant", text, calls }], text, toolCalls: calls, stop: "tool_use" };
+          }
+          const pass = /pass to ([\w-]+)/i.exec(latest);
+          const pong = /pingpong (@?[\w-]+)/i.exec(latest);
+          const text = await say(
+            pass ? `Over to you @${pass[1]}: please help`
+              : pong ? `pingpong @${speaker === "User" ? pong[1].replace("@", "") : speaker.replace(/\s+/g, "-")}`
+                : "Noted in the group.");
+          return { raw: [{ role: "assistant", text }], text, toolCalls: [], stop: "end", usage: { input: 80, output: 10, cached: 0 } };
+        }
         // Commands are read from the last line, so labels the app puts in front of a message do not hide them.
         const ask = (last.text ?? "").trim().split("\n").filter((l) => !l.startsWith("[")).pop() ?? "";
         const m = /^tell /i.test(ask) ? null : /remember (.+)/i.exec(ask);

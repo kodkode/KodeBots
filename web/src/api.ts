@@ -6,7 +6,7 @@ export type Bot = {
 };
 export type Provider = { id: string; name: string; kind: string; base_url: string | null; hasKey: boolean };
 export type Skill = { id: string; name: string; description: string; body: string };
-export type Item = { id: string; bot_id: string; ts: number; kind: string; data: any };
+export type Item = { id: string; bot_id: string; ts: number; kind: string; data: any; group_id: string };
 export type Routine = {
   id: string; name: string; prompt: string; kind: "schedule" | "webhook"; schedule: any; scheduleText: string;
   enabled: number; next_run: number | null; last_run: number | null; hookUrl?: string;
@@ -21,7 +21,9 @@ export type Settings = {
   about_you: string; theme: "dark" | "light" | "system"; accent: "bot" | "neutral"; daily_cap: number; rollover_tokens: number;
   review_rules: { mode: "allow" | "ask"; text: string }[];
 };
+export type GroupChat = { id: string; name: string; memberIds: string[]; running: boolean; preview: string; lastTs: number; unread: boolean };
 export type State = {
+  groups: GroupChat[];
   bots: Bot[]; providers: Provider[]; skills: Skill[]; connectors: Connector[]; templates: Template[];
   settings: Settings; claudeModels: string[];
 };

@@ -1,0 +1,25 @@
+name: BotClaw
+options:
+  bundleIdPrefix: app.botclaw
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  BotClaw:
+    type: application
+    platform: iOS
+    sources: [BotClaw]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.ios
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: BotClaw
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: BotClaw connects to the BotClaw app on your Mac over your local network.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Used when you dictate a message to a Bot.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Used to turn what you say into a message for a Bot.
+        INFOPLIST_KEY_NSCameraUsageDescription: Used to scan the pairing code shown on your Mac.
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
