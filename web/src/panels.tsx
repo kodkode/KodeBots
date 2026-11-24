@@ -324,7 +324,7 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
       <section>
         <Toggle checked={!!bot.is_primary} onChange={(on) => { if (on) quiet(call("POST", `/api/bots/${bot.id}/primary`, {})); }} label="Primary Bot" hint="Your main point of contact. It offers to take things on and passes work to other Bots. One Bot at a time." />
         <Toggle checked={!!bot.notifications} onChange={(notifications) => { if (notifications && typeof Notification !== "undefined") void Notification.requestPermission(); patch({ notifications }); }} label="Notifications" hint="Tell me when this Bot finishes or needs my OK while I'm in another window." />
-        <Toggle checked={!!bot.auto_review} onChange={(auto_review) => patch({ auto_review })} label="Auto Review" hint="A model checks each action first: low-risk ones run without a card, the rest still ask. Your rules are under Settings → Auto Review. Off: every action asks." />
+        <Toggle checked={!!bot.auto_review} onChange={(auto_review) => patch({ auto_review })} label="Auto Review" hint="A model checks each action first: low-risk ones run without a card, the rest still ask. Your rules are under Settings → Auto Review. On by default for new Bots. Off: every action asks." />
       </section>
 
       <section>

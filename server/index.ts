@@ -142,8 +142,9 @@ const routes: [string, RegExp, Route][] = [
     const count = all("SELECT id FROM bots").length;
     const color = b.color ?? COLORS[count % COLORS.length];
     const shapes = SHAPE_NAMES;
-    run("INSERT INTO bots (id, name, color, job, provider_id, model, effort, network, browser, shape, is_primary, created, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      id, b.name, color, b.job, b.provider_id, b.model, b.effort, b.network ? 1 : 0, b.browser ? 1 : 0,
+    // Auto Review is on for new Bots unless the request says otherwise.
+    run("INSERT INTO bots (id, name, color, job, provider_id, model, effort, network, browser, auto_review, shape, is_primary, created, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      id, b.name, color, b.job, b.provider_id, b.model, b.effort, b.network ? 1 : 0, b.browser ? 1 : 0, raw.auto_review === false ? 0 : 1,
       raw.shape ? b.shape : shapes[count % shapes.length], count === 0 ? 1 : 0, Date.now(), Date.now()); // the first Bot starts as the primary one
     return { id };
   }],
@@ -242,8 +243,8 @@ const routes: [string, RegExp, Route][] = [
     const b = botOr404(m[1]);
     const id = uid();
     // A copy takes the setup, not the history, memory or permissions.
-    run("INSERT INTO bots (id, name, color, job, provider_id, model, effort, network, browser, shape, section, created, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)",
-      id, `${b.name.trim()} copy`.slice(0, 60), b.color, b.job, b.provider_id, b.model, b.effort, b.shape, b.section, Date.now(), Date.now());
+    run("INSERT INTO bots (id, name, color, job, provider_id, model, effort, network, browser, auto_review, shape, section, created, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)",
+      id, `${b.name.trim()} copy`.slice(0, 60), b.color, b.job, b.provider_id, b.model, b.effort, b.auto_review, b.shape, b.section, Date.now(), Date.now());
     return { id };
   }],
   ["POST", /^\/api\/import-memory$/, async (_m, req) => {

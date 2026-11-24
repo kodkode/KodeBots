@@ -58,7 +58,7 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   from listed addresses that the mail provider authenticated. Approvals are never answered over a channel.
   Nothing is exposed to the internet: all three connect outward.
 - `server/team-tools.ts`: Bot-to-Bot messages (one hop only: a Bot woken by a Bot cannot hand work on) and Pages.
-- Auto Review (off by default, per Bot): a model checks each action before it runs and lets low-risk ones
+- Auto Review (on for new Bots, switchable per Bot): a model checks each action before it runs and lets low-risk ones
   through; everything else, and any failed or unclear check, still shows a card. Rules are under Settings.
 - `server/index.ts`: local web server. Listens on 127.0.0.1 only and rejects requests from other sites.
 - `data/`: database, saved keys and the workspace. Not for version control. Saved keys and connector
@@ -133,7 +133,7 @@ calls, meeting bots, teach-by-demonstration, team sharing, mobile app, start at 
 for very long conversations.
 
 Parked for a decision: WhatsApp route (official business number plus public address, or unofficial linked
-device), Auto Review default (currently off).
+device).
 
 ## Running it for real
 

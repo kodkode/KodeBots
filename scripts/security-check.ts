@@ -77,7 +77,7 @@ console.log("-- Bot behaviour (mock model)");
     return { status: res.status, json: await res.json().catch(() => ({})) as any };
   };
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const mk = async (name: string, extra = {}) => (await call("POST", "/api/bots", { name, provider_id: "mock", model: "mock", ...extra })).json.id as string;
+  const mk = async (name: string, extra = {}) => (await call("POST", "/api/bots", { name, provider_id: "mock", model: "mock", auto_review: false, ...extra })).json.id as string;
   const a = await mk("SecA"), b = await mk("SecB", { browser: true }), c = await mk("SecC");
   const items = async (id: string) => (await call("GET", `/api/bots/${id}`)).json.items as any[];
   const say = (id: string, text: string) => call("POST", `/api/bots/${id}/messages`, { text });
