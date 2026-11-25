@@ -1,19 +1,21 @@
 /* Visual reference: DESIGN.md. Dark neutral chrome; colour comes from Bot avatars. */
 :root, [data-theme="dark"] {
-  --bg: #1c1c1c; --side: #151515; --surface: #262626; --raised: #2e2e2e; --hover: #232323; --line: #313131;
+  /* From the reference's dark windows: the conversation sits on the darkest surface, the sidebar a step
+     lighter, and your own messages are a lighter grey, not white. */
+  --bg: #141414; --side: #1d1d1d; --surface: #242424; --raised: #303030; --hover: #272727; --line: #2c2c2c;
   --text: #ececec; --muted: #8b8b8b; --faint: #5e5e5e;
-  --solid: #f2f2f2; --on-solid: #161616;           /* primary pill, user bubble */
-  --bubble: #2a2a2a; --bubble-user: #ececec; --on-bubble-user: #1a1a1a;
+  --solid: #f2f2f2; --on-solid: #161616;           /* primary pill */
+  --bubble: #262626; --bubble-user: #3c3c3c; --on-bubble-user: #f4f4f4;
   --warn: #e6b65c; --warn-bg: #2f281a; --ok: #6cc59a; --danger: #f07f76;
   --mention: #7fb0ff; --shadow: 0 12px 40px rgb(0 0 0 / 0.5);
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --bg: #ffffff; --side: #f4f4f3; --surface: #f3f3f2; --raised: #e9e9e7; --hover: #ecece9; --line: #e2e2df;
-  --text: #1c1c1c; --muted: #6f6f6c; --faint: #a3a3a0;
-  --solid: #1c1c1c; --on-solid: #ffffff;
-  --bubble: #f0f0ee; --bubble-user: #1c1c1c; --on-bubble-user: #f5f5f5;
+  --bg: #ffffff; --side: #f5f5f5; --surface: #f3f3f3; --raised: #e9e9e9; --hover: #ececec; --line: #e6e6e6;
+  --text: #111111; --muted: #777777; --faint: #a8a8a8;
+  --solid: #0f0f0f; --on-solid: #ffffff;
+  --bubble: #f2f2f2; --bubble-user: #0f0f0f; --on-bubble-user: #ffffff;
   --warn: #9a6a00; --warn-bg: #fbf2dc; --ok: #1f7a52; --danger: #c0352b;
   --mention: #2563c9; --shadow: 0 12px 40px rgb(0 0 0 / 0.16);
   color-scheme: light;
@@ -356,3 +358,46 @@ label.check.small { font-size: 12.500px; margin: 0; }
 .qr svg { width: 100%; height: auto; display: block; }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 8px; align-items: baseline; font-size: 13px; }
 @media (max-width: 760px) { .pairing { grid-template-columns: 1fr; } }
+
+/* ---- Third design pass (2026-11-25), from the owner's Mac screenshots in design/reference ---- */
+/* Sidebar: no product name; a search field, then "+". */
+.side-top { padding: 2px 2px 8px 4px; gap: 8px; }
+.side-search { flex: 1; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 9px; background: var(--surface); border-color: transparent; color: var(--muted); font-weight: 400; justify-content: flex-start; }
+.side-search:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.compact .side-search { flex: none; width: 30px; padding: 0; justify-content: center; border-radius: 50%; }
+.compact .side-search span { display: none; }
+@media (max-width: 760px) { .side-search { flex: none; width: 30px; padding: 0; justify-content: center; border-radius: 50%; } .side-search span { display: none; } }
+.bot-row.active, .tile.active { background: var(--hover); }
+/* Chat: the Bot's face and name sit at the left of the bar, as in the reference; the tools stay at the right. */
+.chat header { padding: 10px 16px 8px; }
+.chat header > .spacer:first-child { display: none; }
+.chat header .title { padding: 5px 8px 5px 4px; font-size: 15px; font-weight: 600; background: transparent; }
+.chat header .title:hover { background: var(--hover); }
+.chat header .spacer.right { flex: 1; }
+.msg { border-radius: 19px; padding: 9px 14px; }
+.msg.bot { border-bottom-left-radius: 19px; }
+.msg.user { border-bottom-right-radius: 19px; }
+/* A black Bot would vanish on the dark theme, so there it is drawn white with dark eyes. */
+:root:not([data-theme="light"]) .avatar.inky .face-fill { fill: #f2f2f2; }
+:root:not([data-theme="light"]) .avatar.inky .eyes { fill: #111111; }
+/* Create New Bot: a large face, the name in a centred field, shapes in two rows of four, colours in two rows. */
+.identity { gap: 16px; padding: 6px 0 4px; }
+.identity-name { text-align: center; font-size: 15px; font-weight: 550; padding: 10px 12px; border-radius: 12px; max-width: 330px; }
+.shape-row.shapes { max-width: 200px; gap: 8px 10px; }
+.shape-row.swatches { max-width: 200px; gap: 12px 11px; padding-bottom: 2px; }
+.shape { width: 40px; height: 40px; border-radius: 12px; border: 1.5px solid transparent; }
+.shape.active { background: transparent; border-color: var(--faint); }
+.swatch { width: 21px; height: 21px; }
+.swatch.active { outline-color: var(--faint); }
+.swatch[data-c="#111111"] { box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.3); }
+.identity-name:focus { outline: none; border-color: var(--faint); }
+.fold { border-top: 1px solid var(--line); padding-top: 4px; }
+.fold > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 2px; list-style: none; user-select: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after { content: " ›"; display: inline-block; transition: transform 0.15s; margin-left: 4px; }
+.fold[open] > summary::after { transform: rotate(90deg); }
+.fold > .form { padding-top: 6px; }
+.modal { border-radius: 22px; }
+/* Message field: one rounded box whose "+" and microphone are quiet circles, the voice button solid. */
+.composer { border-color: transparent; background: var(--surface); border-radius: 24px; }
+.composer:focus-within { border-color: var(--line); }

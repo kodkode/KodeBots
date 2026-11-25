@@ -223,8 +223,7 @@ export function App() {
     <div className={"app" + (panel && bot ? " with-panel" : "") + (compact ? " compact" : "")} style={{ ["--bot" as any]: bot?.color ?? "#8a8f98" }} data-accent={state.settings.accent}>
       <aside className="sidebar">
         <div className="side-top">
-          <span className="brand">KodeBots</span>
-          <button className="round" onClick={() => setModal("palette")} aria-label="Search" title="Search (⌘K)"><Icon name="search" /></button>
+          <button className="side-search" onClick={() => setModal("palette")} aria-label="Search" title="Search (⌘K)"><Icon name="search" size={14} /><span>Search</span></button>
           <button className="round" aria-label="New Bot or group chat" title="New"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 6, items: [{ label: "New Bot", onClick: () => setModal("new") }, { label: "New group chat", onClick: () => setModal("new-group") }] }); }}><Icon name="plus" /></button>
         </div>

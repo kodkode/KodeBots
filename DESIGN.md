@@ -128,3 +128,23 @@ Rules the phone app now follows (`ios/BotClaw/Design`):
 - **For the Mac pass:** black joins the colour picker there too; the reference's eyes sit higher and to the
   right and move (they are animated), which neither app does yet; the Mac's dark theme, section labels and
   floating message field follow the two dark screenshots.
+
+## Mac design, third pass (2026-11-25): from the owner's Mac screenshots
+
+Seen (in `design/reference/`): the Create New Bot dialog in the light theme, the older first-run New Bot
+page, and two dark windows (a sidebar with sections and group chats beside a chat and the computer panel; a
+plain Bot list beside a chat). Not seen: settings, the plugin browser, routines, Pages, or any of those in
+the dark theme, which keep their earlier look in the new colours.
+
+- **Dark theme:** the conversation is the darkest surface (`#141414`), the sidebar a step lighter
+  (`#1d1d1d`). Bot bubbles `#262626`; your own are a lighter grey (`#3c3c3c`) with white text, not white.
+- **Light theme:** white conversation, `#f5f5f5` sidebar, light grey Bot bubbles, black bubbles for you.
+- **Sidebar:** no product name. A search field ("Search", opens the palette), then "+". The selected row
+  and tile are a soft lighter block.
+- **Chat bar:** the Bot's face and name at the left, tools at the right (New chat, Pages, the computer).
+- **Create New Bot:** a dialog titled so: a large face, "Name your Bot" in a centred field, the eight shapes
+  in two rows of four with a thin ring round the chosen one, eleven colours in rows of six and five with
+  black first, then "More options" (job, model, access, suggestions), Cancel and Create at the bottom right.
+- **A black Bot** is drawn white with dark eyes on the dark theme, as on the phone.
+- **Left as it was:** the accent setting still tints the message field's voice button with the Bot's colour
+  when set to "Bot"; the reference's is plain. The reference has thirteen shapes; KodeBots keeps its own eight.

@@ -14,18 +14,21 @@ export const SHAPES: Record<string, { d: string; eye: [number, number] }> = {
   cloud: { d: "M27 86a21 21 0 0 1-9-40 25 25 0 0 1 45-17 21 21 0 0 1 24 22 18 18 0 0 1-9 35Z", eye: [54, 57] },
   drop: { d: "M50 4c6 0 10 5 16 14 12 17 24 30 24 46a40 40 0 0 1-80 0c0-16 12-29 24-46C40 9 44 4 50 4Z", eye: [53, 62] },
 };
-export const COLORS = ["#8a6a3c", "#d5534a", "#e07f2e", "#e3a637", "#6fc16d", "#6cb3a4", "#5f8df0", "#8b5cf6", "#de5598", "#777777"];
+// Black first, as in the reference's picker.
+export const COLORS = ["#111111", "#8a6a3c", "#d5534a", "#e07f2e", "#e3a637", "#6fc16d", "#6cb3a4", "#5f8df0", "#8b5cf6", "#de5598", "#777777"];
+/** True for a colour so dark it would vanish on the dark theme; such a Bot is drawn white with dark eyes there (see .avatar.inky). */
+const inky = (hex: string) => { const n = parseInt(hex.replace("#", ""), 16); return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 40; };
 
 export function Avatar({ bot, size = 32 }: { bot: Pick<Bot, "id" | "name" | "color" | "shape" | "avatar">; size?: number }) {
   const shape = SHAPES[bot.shape] ?? SHAPES.circle;
   const clip = `clip-${bot.id}-${size}`;
   return (
-    <svg className="avatar" width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+    <svg className={"avatar" + (/^#[0-9a-f]{6}$/i.test(bot.color) && inky(bot.color) ? " inky" : "")} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
       <defs><clipPath id={clip}><path d={shape.d} /></clipPath></defs>
-      <path d={shape.d} fill={bot.color} />
+      <path className="face-fill" d={shape.d} fill={bot.color} />
       {bot.avatar
         ? <image href={`/api/bots/${bot.id}/avatar?v=${bot.avatar}`} width="100" height="100" preserveAspectRatio="xMidYMid slice" clipPath={`url(#${clip})`} />
-        : <g transform={`translate(${shape.eye[0]} ${shape.eye[1]}) rotate(13)`} fill="#fff">
+        : <g className="eyes" transform={`translate(${shape.eye[0]} ${shape.eye[1]}) rotate(13)`} fill="#fff">
             <rect x="-12" y="-10.500" width="9" height="21" rx="4.500" /><rect x="4" y="-10.500" width="9" height="21" rx="4.500" />
           </g>}
     </svg>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
 import { Avatar, COLORS, Icon, Md, Modal, SHAPES, Toggle } from "./ui.tsx";
 
@@ -196,8 +196,12 @@ export type BotValues = { name: string; job: string; provider_id: string; model:
 
 // `initial` is an existing Bot being edited (Save stays off until something changes).
 // `start` only pre-fills a new Bot, for example from a template.
-export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel, onName }: {
+export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel, onName, name, more }: {
   state: State; initial?: BotValues; start?: BotValues; submitLabel: string; onSubmit: (v: BotValues) => Promise<void>; onCancel?: () => void; onName?: (name: string) => void;
+  /** When the name is typed elsewhere (the Create dialog's own field), it is passed in and this form shows none. */
+  name?: string;
+  /** Extra content for the "More options" part of the Create dialog. Giving it folds the form's fields away under that heading. */
+  more?: ReactNode;
 }) {
   const [v, setV] = useState<BotValues>(initial ?? start ?? { name: "", job: "", provider_id: "anthropic", model: state.claudeModels[0], effort: "medium", network: false, browser: false });
   const [err, setErr] = useState("");
@@ -214,9 +218,10 @@ export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel
     <form className="form" onSubmit={async (e) => {
       e.preventDefault();
       setBusy(true); setErr("");
-      try { await onSubmit(v); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+      try { await onSubmit(name === undefined ? v : { ...v, name: name.trim() }); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
     }}>
-      <label>Name<input value={v.name} onChange={(e) => { set({ name: e.target.value }); onName?.(e.target.value); }} placeholder="New Bot" required /></label>
+      {name === undefined && <label>Name<input value={v.name} onChange={(e) => { set({ name: e.target.value }); onName?.(e.target.value); }} placeholder="New Bot" required /></label>}
+      <Fold title="More options" on={more !== undefined} open={!v.model}>
       <label>Job
         <textarea rows={4} value={v.job} onChange={(e) => set({ job: e.target.value })} placeholder="One job: what this Bot is responsible for, where it should look, and what it must ask before doing." />
       </label>
@@ -242,13 +247,21 @@ export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel
       <Toggle checked={v.browser} onChange={(browser) => set({ browser })} label="Web browser" hint="Open public websites. You approve each site, separately for reading and for clicking or typing." />
       <Toggle checked={v.network} onChange={(network) => set({ network })} label="Network access from the shell" hint="Off: commands cannot reach the internet. On: they can download and upload." />
       {initial && (initial.provider_id !== v.provider_id || initial.model !== v.model) && <p className="note">Changing the model starts a new conversation. Memory carries over.</p>}
+      {more}
+      </Fold>
       {err && <p className="error">{err}</p>}
       <div className="row end">
         {onCancel && <button type="button" onClick={onCancel}>Cancel</button>}
-        <button className="primary" disabled={busy || !dirty}>{submitLabel}</button>
+        <button className="primary" disabled={busy || !dirty || (name !== undefined && !name.trim())}>{submitLabel}</button>
       </div>
     </form>
   );
+}
+
+/** The Create dialog keeps to a face, a name and a look; everything else sits under "More options". Elsewhere the fields are simply shown. */
+function Fold({ title, on, open, children }: { title: string; on: boolean; open?: boolean; children: ReactNode }) {
+  if (!on) return <>{children}</>;
+  return <details className="fold" open={open}><summary>{title}</summary><div className="form">{children}</div></details>;
 }
 
 const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "site-read": "Read", "site-act": "Click and type on" };
@@ -327,22 +340,25 @@ function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; ca
 }
 
 // Big preview, colour row, shape row: the same picker when creating a Bot and when editing one.
-export function AvatarPicker({ bot, onChange, onUpload }: {
+// Laid out as in the reference's "Create New Bot": the face, the name, the shapes, then the colours in two rows.
+export function AvatarPicker({ bot, onChange, onUpload, name, onName }: {
   bot: Pick<Bot, "id" | "name" | "color" | "shape" | "avatar">; onChange: (patch: { color?: string; shape?: string }) => void; onUpload?: (f: File) => void;
+  name?: string; onName?: (name: string) => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   return (
     <div className="identity">
-      <Avatar bot={bot} size={84} />
-      <div className="shape-row">
-        {COLORS.map((c) => <button type="button" key={c} className={"swatch" + (bot.color.toLowerCase() === c ? " active" : "")} style={{ background: c }} onClick={() => onChange({ color: c })} aria-label={`Colour ${c}`} />)}
-      </div>
-      <div className="shape-row">
+      <Avatar bot={bot} size={112} />
+      {onName && <input className="identity-name" value={name ?? ""} onChange={(e) => onName(e.target.value)} placeholder="Name your Bot" aria-label="Name" maxLength={60} autoFocus />}
+      <div className="shape-row shapes">
         {Object.keys(SHAPES).map((s) => (
           <button type="button" key={s} className={"shape" + (bot.shape === s && !bot.avatar ? " active" : "")} onClick={() => onChange({ shape: s })} aria-label={`Shape: ${s}`}>
-            <Avatar bot={{ ...bot, id: `pick-${s}`, shape: s, avatar: 0 }} size={26} />
+            <Avatar bot={{ ...bot, id: `pick-${s}`, shape: s, avatar: 0 }} size={30} />
           </button>
         ))}
+      </div>
+      <div className="shape-row swatches">
+        {COLORS.map((c) => <button type="button" key={c} className={"swatch" + (bot.color.toLowerCase() === c ? " active" : "")} data-c={c} style={{ background: c }} onClick={() => onChange({ color: c })} aria-label={`Colour ${c}`} />)}
         {onUpload && <>
           <button type="button" className="pill" onClick={() => picker.current?.click()}>Upload</button>
           <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onUpload(f); e.target.value = ""; }} />

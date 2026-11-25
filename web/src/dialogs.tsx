@@ -10,7 +10,7 @@ export function NewBot({ state, onClose, onCreated, makePrimary, startTemplate }
 }) {
   const [template, setTemplate] = useState<Template | null>(state.templates.find((t) => t.name === startTemplate) ?? null);
   const [addRoutine, setAddRoutine] = useState(true);
-  const [look, setLook] = useState({ color: COLORS[(state.bots.length + 6) % COLORS.length], shape: Object.keys(SHAPES)[state.bots.length % 8] });
+  const [look, setLook] = useState({ color: COLORS[(state.bots.length + 7) % COLORS.length], shape: Object.keys(SHAPES)[state.bots.length % 8] });
   const [name, setName] = useState(template?.name ?? "");
   const hasKey = state.providers.find((p) => p.id === "anthropic")?.hasKey;
   const first = state.providers.find((p) => p.hasKey) ?? state.providers.find((p) => p.kind === "mock")!;
@@ -20,28 +20,30 @@ export function NewBot({ state, onClose, onCreated, makePrimary, startTemplate }
   };
   const start = useMemo(() => (template ? { ...base, name: template.name, job: template.job } : base), [template]); // eslint-disable-line
   return (
-    <Modal title={makePrimary ? "Create your primary Bot" : "New Bot"} onClose={onClose}>
-      <AvatarPicker bot={{ id: "new", name, avatar: 0, ...look }} onChange={(p) => setLook((l) => ({ ...l, ...p }))} />
-      <BotForm state={state} key={template?.name ?? "blank"} start={start} submitLabel="Get started" onCancel={onClose} onName={setName}
+    <Modal title={makePrimary ? "Create your primary Bot" : "Create New Bot"} onClose={onClose}>
+      <AvatarPicker bot={{ id: "new", name, avatar: 0, ...look }} onChange={(p) => setLook((l) => ({ ...l, ...p }))} name={name} onName={setName} />
+      <BotForm state={state} key={template?.name ?? "blank"} start={start} submitLabel="Create" onCancel={onClose} name={name}
         onSubmit={async (v) => {
           const { id } = await api("POST", "/api/bots", { ...v, ...look });
           if (template?.routine && addRoutine) await api("POST", `/api/bots/${id}/routines`, { ...template.routine, kind: "schedule" });
           if (makePrimary) await api("POST", `/api/bots/${id}/primary`, {});
           await onCreated(id);
-        }} />
-      {template?.routine && (
-        <label className="check"><input type="checkbox" checked={addRoutine} onChange={(e) => setAddRoutine(e.target.checked)} />
-          <span>Also add the routine “{template.routine.name}”<br /><span className="muted small">You can change or remove it under Details.</span></span></label>
-      )}
-      <div className="field-label">Suggestions</div>
-      <div className="suggestions">
-        {state.templates.map((t, i) => (
-          <button key={t.name} className={"suggestion" + (template?.name === t.name ? " on" : "")} onClick={() => { setTemplate(template?.name === t.name ? null : t); setName(template?.name === t.name ? "" : t.name); }}>
-            <Avatar bot={{ id: `tpl-${i}`, name: t.name, color: COLORS[(i * 3 + 2) % COLORS.length], shape: Object.keys(SHAPES)[(i * 5 + 5) % 8], avatar: 0 }} size={38} />
-            <span><strong>{t.name}</strong><span className="muted small clamp">{t.job}</span></span>
-          </button>
-        ))}
-      </div>
+        }}
+        more={<>
+          {template?.routine && (
+            <label className="check"><input type="checkbox" checked={addRoutine} onChange={(e) => setAddRoutine(e.target.checked)} />
+              <span>Also add the routine “{template.routine.name}”<br /><span className="muted small">You can change or remove it under Details.</span></span></label>
+          )}
+          <div className="field-label">Suggestions</div>
+          <div className="suggestions">
+            {state.templates.map((t, i) => (
+              <button type="button" key={t.name} className={"suggestion" + (template?.name === t.name ? " on" : "")} onClick={() => { setTemplate(template?.name === t.name ? null : t); setName(template?.name === t.name ? "" : t.name); }}>
+                <Avatar bot={{ id: `tpl-${i}`, name: t.name, color: COLORS[(i * 3 + 3) % COLORS.length], shape: Object.keys(SHAPES)[(i * 5 + 5) % 8], avatar: 0 }} size={38} />
+                <span><strong>{t.name}</strong><span className="muted small clamp">{t.job}</span></span>
+              </button>
+            ))}
+          </div>
+        </>} />
     </Modal>
   );
 }
