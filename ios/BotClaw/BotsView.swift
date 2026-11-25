@@ -13,7 +13,9 @@ func shortTime(_ ts: Double) -> String {
 struct BotsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showSettings = false
-    @State private var path: [String] = []
+    @State private var newBot = false
+    @State private var newGroup = false
+    @StateObject private var nav = Nav()
     @State private var searching = false
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -34,7 +36,7 @@ struct BotsView: View {
     private var hidden: [Bot] { model.bots.filter(\.hidden) }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $nav.path) {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     if !wanted.isEmpty {
@@ -42,6 +44,13 @@ struct BotsView: View {
                         if matches.isEmpty { emptyNote }
                     } else {
                         if !pinned.isEmpty { tiles }
+                        if !model.groups.isEmpty {
+                            SectionLabel("Groups").padding(.horizontal, 12).padding(.top, pinned.isEmpty ? 4 : 10).padding(.bottom, 4)
+                            ForEach(model.groups) { group in
+                                NavigationLink(value: Route.group(group.id)) { GroupRow(group: group) }.buttonStyle(RowButtonStyle())
+                            }
+                            if !loose.isEmpty { SectionLabel("Bots").padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 4) }
+                        }
                         ForEach(loose) { row($0) }
                         ForEach(sections, id: \.name) { section in
                             SectionLabel(section.name).padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 4)
@@ -69,21 +78,35 @@ struct BotsView: View {
             .background(Theme.bg)
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await model.refresh() }
-            .navigationDestination(for: String.self) { ChatView(botId: $0) }
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .chat(let id): ChatView(botId: id)
+                case .details(let id): BotDetailsView(botId: id)
+                case .routine(let bot, let id): RoutineView(botId: bot, routineId: id)
+                case .page(let bot, let id): PageView(botId: bot, pageId: id)
+                case .group(let id): GroupChatView(groupId: id)
+                }
+            }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
+            .sheet(isPresented: $newBot) { NewBotSheet { id in nav.path = [.chat(id)] } }
+            .sheet(isPresented: $newGroup) { NewGroupSheet { id in nav.path = [.group(id)] } }
             .botDialogs(dialogs)
             #if DEBUG
             // For automated checks: "-openBot <name>" opens that Bot's chat, "-openSettings 1" the settings sheet.
             .onChange(of: model.bots.count) {
-                if path.isEmpty, let name = UserDefaults.standard.string(forKey: "openBot"), let bot = model.bots.first(where: { $0.name == name }) { path = [bot.id] }
+                if nav.path.isEmpty, let name = UserDefaults.standard.string(forKey: "openBot"), let bot = model.bots.first(where: { $0.name == name }) {
+                    // "-openDetails 1" goes on to that Bot's details.
+                    nav.path = UserDefaults.standard.bool(forKey: "openDetails") ? [.chat(bot.id), .details(bot.id)] : [.chat(bot.id)]
+                }
                 if UserDefaults.standard.bool(forKey: "openSettings") { showSettings = true }
             }
             #endif
         }
+        .environmentObject(nav)
     }
 
     private func row(_ bot: Bot) -> some View {
-        NavigationLink(value: bot.id) { BotRow(bot: bot) }
+        NavigationLink(value: Route.chat(bot.id)) { BotRow(bot: bot) }
             .buttonStyle(RowButtonStyle())
             .contextMenu { BotMenuItems(bot: bot, dialogs: dialogs) }
     }
@@ -92,7 +115,7 @@ struct BotsView: View {
     private var tiles: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 6) {
             ForEach(pinned) { bot in
-                NavigationLink(value: bot.id) {
+                NavigationLink(value: Route.chat(bot.id)) {
                     VStack(spacing: 6) {
                         AvatarView(color: bot.color, shape: bot.shape, size: 60).overlay(alignment: .bottomTrailing) { BotMark(bot: bot) }
                         Text(bot.name).font(.system(.caption, weight: bot.unread ? .semibold : .regular)).foregroundStyle(Theme.text)
@@ -120,6 +143,11 @@ struct BotsView: View {
                     if searching { searchFocused = true } else { query = "" }
                 } label: { RoundIcon(symbol: searching ? "xmark" : "magnifyingglass") }
                     .accessibilityLabel(searching ? "Close search" : "Search")
+                Menu {
+                    Button("New Bot", systemImage: "plus.circle") { newBot = true }
+                    Button("New group chat", systemImage: "person.2") { newGroup = true }
+                } label: { RoundIcon(symbol: "plus") }
+                    .accessibilityLabel("New Bot or group chat")
                 Button { showSettings = true } label: { RoundIcon(symbol: "gearshape") }
                     .accessibilityLabel("Settings")
             }
@@ -139,7 +167,7 @@ struct BotsView: View {
 
     @ViewBuilder private var emptyNote: some View {
         let text = !wanted.isEmpty ? "No Bot matches “\(query)”."
-            : model.online ? "No Bots yet. Create one in KodeBots on your Mac."
+            : model.online ? "No Bots yet. Tap + to create your first one."
             : "Looking for your Mac…"
         Text(text).font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(.top, 60).padding(.horizontal, 30)
@@ -159,6 +187,40 @@ struct BotMark: View {
         } else if bot.unread {
             Circle().fill(Theme.text).frame(width: 11, height: 11).overlay(Circle().stroke(Theme.bg, lineWidth: 2.5)).accessibilityLabel("Unread")
         }
+    }
+}
+
+/// A group chat in the list: its first two Bots' faces, its name and the latest line.
+struct GroupRow: View {
+    @EnvironmentObject private var model: AppModel
+    let group: GroupChat
+
+    var body: some View {
+        let faces = group.memberIds.prefix(2).compactMap { id in model.bots.first { $0.id == id } }
+        HStack(spacing: 13) {
+            ZStack {
+                ForEach(Array(faces.enumerated()), id: \.element.id) { index, bot in
+                    AvatarView(color: bot.color, shape: bot.shape, size: 32)
+                        .offset(x: index == 0 ? -8 : 8, y: index == 0 ? -6 : 6)
+                }
+            }
+            .frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(group.name).font(.system(.callout, weight: group.unread ? .semibold : .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(shortTime(group.lastTs)).font(.tiny).foregroundStyle(Theme.muted)
+                }
+                HStack(spacing: 8) {
+                    Text(group.running ? "Working…" : (group.preview.isEmpty ? "\(group.memberIds.count) Bots" : group.preview))
+                        .font(.reading).foregroundStyle(group.unread ? Theme.text : Theme.muted).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if group.unread { Circle().fill(Theme.text).frame(width: 8, height: 8).accessibilityLabel("Unread") }
+                }
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 }
 
@@ -223,7 +285,7 @@ struct SettingsSheet: View {
                     }
                     VStack(alignment: .leading, spacing: 10) {
                         SectionLabel("This phone").padding(.leading, 4)
-                        Text("This phone can chat with your Bots, stop them, answer approval cards, and arrange, rename or delete them. What a Bot is allowed to do, your keys, saved logins and connected apps stay on the Mac. It works while both are on the same Wi-Fi and KodeBots is running.")
+                        Text("This phone can chat with your Bots and groups, answer approval cards, and create, set up, arrange or delete Bots, routines and Pages. Your keys, saved logins, and adding connected apps or channels stay on the Mac. It works while both are on the same Wi-Fi and KodeBots is running.")
                             .font(.small).foregroundStyle(Theme.muted).padding(.horizontal, 4)
                         Button("Unpair this phone") { confirm = true }.buttonStyle(PillButtonStyle(kind: .danger)).padding(.top, 2)
                     }

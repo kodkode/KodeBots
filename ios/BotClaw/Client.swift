@@ -3,8 +3,13 @@ import CryptoKit
 import Security
 
 enum ClientError: LocalizedError {
+    /// The Mac answered, and said no.
     case message(String)
-    var errorDescription: String? { if case .message(let m) = self { return m }; return nil }
+    /// The Mac could not be reached at all.
+    case unreachable(String)
+    var errorDescription: String? {
+        switch self { case .message(let text), .unreachable(let text): text }
+    }
 }
 
 /// Checks that the server on the other end is the Mac this phone was paired with.
@@ -96,7 +101,7 @@ final class Client {
                 guard pinner.mismatch else { throw CancellationError() }
                 throw ClientError.message("The Mac's identity did not match the one this phone was paired with. Pair again from Settings on the Mac.")
             }
-            throw ClientError.message("Could not reach your Mac. Check that it is awake, KodeBots is running, and this phone is on the same Wi-Fi.")
+            throw ClientError.unreachable("Could not reach your Mac. Check that it is awake, KodeBots is running, and this phone is on the same Wi-Fi.")
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {

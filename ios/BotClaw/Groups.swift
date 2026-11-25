@@ -1,0 +1,197 @@
+import SwiftUI
+
+/// A group chat: you and two to six Bots in one conversation. The first Bot answers unless you mention
+/// someone with @Name or @everyone. Approval cards never appear here; they go to each Bot's own chat.
+struct GroupChatView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var nav: Nav
+    let groupId: String
+    @State private var draft = ""
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var confirmDelete = false
+    @State private var overflows = false
+
+    private var group: GroupChat? { model.groups.first { $0.id == groupId } }
+    private var members: [Bot] { (group?.memberIds ?? []).compactMap { id in model.bots.first { $0.id == id } } }
+    private var items: [ChatItem] { model.groupItems[groupId] ?? [] }
+
+    private struct Row: Identifiable {
+        let item: ChatItem
+        var stamp: Double?
+        var speaker: Bot?
+        var id: String { item.id }
+    }
+    /// The conversation with time stamps, and a Bot's name wherever the speaker changes.
+    private var rows: [Row] {
+        var out: [Row] = [], lastTs = 0.0, lastSpeaker = ""
+        for item in items {
+            var row = Row(item: item)
+            if item.ts - lastTs > 30 * 60 * 1000 { row.stamp = item.ts }
+            lastTs = item.ts
+            let speaks = ["assistant", "tool", "thinking"].contains(item.kind)
+            if speaks, lastSpeaker != item.botId { row.speaker = model.bots.first { $0.id == item.botId } }
+            if speaks || item.kind == "user" { lastSpeaker = item.kind == "user" ? "" : item.botId }
+            out.append(row)
+        }
+        return out
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        if items.isEmpty, let group {
+                            VStack(spacing: 10) {
+                                HStack(spacing: -10) { ForEach(members) { AvatarView(color: $0.color, shape: $0.shape, size: 48) } }
+                                Text(group.name).font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text)
+                                Text("Write to the group. \(members.first?.name ?? "The first Bot") answers unless you mention someone with @Name, or @everyone. Approval cards appear in each Bot's own chat.")
+                                    .font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity).padding(.top, 80).padding(.horizontal, 30)
+                        }
+                        ForEach(rows) { row in
+                            if let stamp = row.stamp {
+                                Text(stampText(stamp)).font(.tiny).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 2)
+                            }
+                            if let speaker = row.speaker {
+                                HStack(spacing: 6) {
+                                    AvatarView(color: speaker.color, shape: speaker.shape, size: 18)
+                                    Text(speaker.name).font(.system(.caption, weight: .medium)).foregroundStyle(Theme.muted)
+                                }
+                                .padding(.leading, 4).padding(.top, 4)
+                            }
+                            ItemRow(item: row.item, bot: model.bots.first { $0.id == row.item.botId }).id(row.item.id)
+                        }
+                        let working = members.filter(\.running)
+                        if !working.isEmpty {
+                            HStack(spacing: 8) {
+                                HStack(spacing: -6) { ForEach(working) { AvatarView(color: $0.color, shape: $0.shape, size: 20) } }
+                                Text("\(working.map(\.name).joined(separator: ", ")) working").font(.small).foregroundStyle(Theme.muted)
+                            }
+                            .padding(.leading, 4).padding(.top, 2)
+                        }
+                        Color.clear.frame(height: 1).id("end")
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                // As in a Bot's chat: scrolling to the end is only asked for once the conversation is taller than the screen.
+                .onScrollGeometryChange(for: Bool.self) { g in g.contentSize.height > g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom } action: { _, now in
+                    overflows = now
+                    if now { proxy.scrollTo("end", anchor: .bottom) }
+                }
+                .onChange(of: items.last?.id) { if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+                .task { await model.openGroup(groupId) }
+            }
+            Composer(placeholder: "Message \(group?.name ?? "the group")", draft: $draft, running: group?.running == true,
+                     send: { text in Task { await model.call("POST", "/groups/\(groupId)/messages", ["text": text]) } },
+                     stop: { Task { await model.call("POST", "/groups/\(groupId)/stop") } })
+        }
+        .background(Theme.bg)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                if let group {
+                    HStack(spacing: 7) {
+                        HStack(spacing: -7) { ForEach(members.prefix(4)) { AvatarView(color: $0.color, shape: $0.shape, size: 20) } }
+                        Text(group.name).font(.system(.subheadline, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    }
+                    .padding(.leading, 8).padding(.trailing, 13).padding(.vertical, 6)
+                    .background(Theme.surface, in: Capsule())
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Rename", systemImage: "pencil") { newName = group?.name ?? ""; renaming = true }
+                    Button("Delete group…", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("More")
+            }
+        }
+        .toolbarBackground(Theme.bg, for: .navigationBar)
+        .alert("Rename group", isPresented: $renaming) {
+            TextField("Group name", text: $newName)
+            Button("Save") {
+                let name = String(newName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+                if !name.isEmpty { Task { await model.call("PATCH", "/groups/\(groupId)", ["name": name]) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        // A centred alert, not a bubble from the "…" button: that one pushes the conversation down under it.
+        .alert("Delete the group “\(group?.name ?? "")”?", isPresented: $confirmDelete) {
+            Button("Delete group", role: .destructive) {
+                Task {
+                    guard await Auth.confirm("Confirm deleting this group chat.") else { return }
+                    await model.call("DELETE", "/groups/\(groupId)")
+                    nav.home()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Its conversation is deleted. The Bots themselves stay.") }
+    }
+}
+
+/// Pick two to six Bots for a new group. The first one picked answers when no one is mentioned.
+struct NewGroupSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let created: (String) -> Void
+    @State private var name = ""
+    @State private var picked: [String] = []
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("Put two to six Bots in one conversation. The first Bot you pick answers when you mention no one; use @Name or @everyone to address others.")
+                        .font(.small).foregroundStyle(Theme.muted)
+                    FormField(label: "Name") { TextField("Optional", text: $name).font(.callout).fieldBox() }
+                    DetailSection(title: "Bots") {
+                        VStack(spacing: 0) {
+                            ForEach(Array(model.bots.enumerated()), id: \.element.id) { index, bot in
+                                if index > 0 { Hairline() }
+                                Button {
+                                    if let at = picked.firstIndex(of: bot.id) { picked.remove(at: at) } else if picked.count < 6 { picked.append(bot.id) }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: picked.contains(bot.id) ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 20)).foregroundStyle(picked.contains(bot.id) ? Theme.text : Theme.faint)
+                                        AvatarView(color: bot.color, shape: bot.shape, size: 28)
+                                        Text(bot.name).font(.reading).foregroundStyle(Theme.text)
+                                        if picked.first == bot.id { LabelChip(text: "answers first") }
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .card(padding: 0)
+                    }
+                    if model.bots.count < 2 { Text("You need at least two Bots to start a group.").font(.small).foregroundStyle(Theme.warn) }
+                }
+                .padding(20)
+            }
+            .background(Theme.bg)
+            .navigationTitle("New group chat")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        Task {
+                            if let made = await model.call("POST", "/groups", ["name": name.trimmingCharacters(in: .whitespaces), "botIds": picked], as: Created.self) {
+                                dismiss(); created(made.id)
+                            }
+                        }
+                    }
+                    .fontWeight(.semibold).disabled(picked.count < 2)
+                }
+            }
+        }
+        .tint(Theme.text)
+    }
+}

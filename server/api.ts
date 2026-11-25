@@ -74,7 +74,6 @@ const connectorInput = z.object({
   command: z.string().max(500).optional(), args: z.array(z.string().max(2000)).max(50).default([]), env: pairs,
   client_id: z.string().max(500).default(""), client_secret: z.string().max(500).default(""),
 });
-const PHONE_BOT_FIELDS = new Set(["name", "pinned", "hidden", "section"]);
 const toRecord = (list: { name: string; value: string }[]) => Object.fromEntries(list.map((p) => [p.name.trim(), p.value]));
 const routineInput = z.object({
   name: z.string().min(1).max(80), prompt: z.string().min(1).max(20000),
@@ -207,13 +206,10 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       }),
     };
   }],
-  ["bots.patch", "PATCH", /^\/api\/bots\/([\w-]+)$/, async (m, req, _url, who) => {
+  ["bots.patch", "PATCH", /^\/api\/bots\/([\w-]+)$/, async (m, req) => {
     const cur = botOr404(m[1]);
     // Only the fields that were sent change; everything else keeps its current value.
     const raw = await body(req);
-    // From a phone only how a Bot is listed can change. What a Bot is allowed to do (its model, job, network,
-    // browser, review) is changed on the Mac.
-    if (who.via === "phone" && Object.keys(raw).some((k) => !PHONE_BOT_FIELDS.has(k))) throw new HttpError(403, "Change that in KodeBots on the Mac.");
     const sent = parse(botInput.partial(), raw) as Record<string, unknown>;
     const b = {
       ...cur, network: !!cur.network, browser: !!cur.browser, pinned: !!cur.pinned, hidden: !!cur.hidden,
@@ -304,10 +300,11 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     if (bots.length < 2) throw new HttpError(400, "A group needs two to six Bots.");
     return { id: createGroup(g.name.trim() || bots.map((b) => b.name.trim()).join(", ").slice(0, 60), bots.map((b) => b.id)) };
   }],
-  ["groups.get", "GET", /^\/api\/groups\/([\w-]+)$/, (m) => {
+  ["groups.get", "GET", /^\/api\/groups\/([\w-]+)$/, (m, _req, _url, who) => {
     const g = get<Group>("SELECT * FROM groups WHERE id = ?", m[1]);
     if (!g) throw new HttpError(404, "no such group");
-    return { group: groupSummary(g), items: all("SELECT * FROM items WHERE group_id = ? ORDER BY ts, rowid", g.id).map((i) => ({ ...i, data: JSON.parse(i.data) })) };
+    const items = all("SELECT * FROM items WHERE group_id = ? ORDER BY ts, rowid", g.id).map((i) => ({ ...i, data: JSON.parse(i.data) }));
+    return { group: groupSummary(g), items: who.via === "phone" ? items.map(trimForPhone) : items };
   }],
   ["groups.patch", "PATCH", /^\/api\/groups\/([\w-]+)$/, async (m, req) => {
     const { name } = parse(z.object({ name: z.string().min(1).max(60) }), await body(req));

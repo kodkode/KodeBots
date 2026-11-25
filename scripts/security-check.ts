@@ -199,10 +199,13 @@ console.log("-- Bot behaviour (mock model)");
         check("a paired phone cannot reach any route kept from phones (keys, vault, connectors, channels, pairing, wipes)", open.length === 0, open.join(", "));
 
         // What a phone may do is narrower than the same route on the Mac.
-        check("a phone cannot change what a Bot is allowed to do", (await phone("PATCH", `/m/api/bots/${c}`, token, { browser: true })).status === 403
-          && (await phone("PATCH", `/m/api/bots/${c}`, token, { network: true, pinned: true })).status === 403
-          && !(await call("GET", `/api/bots/${c}`)).json.bot.browser && !(await call("GET", `/api/bots/${c}`)).json.bot.pinned);
-        check("a phone can pin and rename a Bot", (await phone("PATCH", `/m/api/bots/${c}`, token, { pinned: true })).status === 200 && !!(await call("GET", `/api/bots/${c}`)).json.bot.pinned);
+        // The owner chose to let a paired phone manage Bots, including what they may do (the phone app asks for
+        // Face ID first). What it must still not be able to do is add the things a Bot could then use.
+        check("a phone can pin a Bot and change its settings", (await phone("PATCH", `/m/api/bots/${c}`, token, { pinned: true, label: "chk" })).status === 200
+          && !!(await call("GET", `/api/bots/${c}`)).json.bot.pinned);
+        check("a phone cannot point a Bot at a provider that does not exist", (await phone("PATCH", `/m/api/bots/${c}`, token, { provider_id: "made-up" })).status === 400);
+        const made = await phone("POST", `/m/api/bots/${c}/routines`, token, { name: "phone routine", prompt: "remember the phone routine", kind: "schedule", schedule: { type: "daily", time: "08:00" } });
+        check("a phone can add a routine", made.status === 200 && (await call("GET", `/api/bots/${c}`)).json.routines.some((r: any) => r.name === "phone routine"));
         await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();
         check("a message from a phone is marked as such", sent?.data.via === "iPhone");

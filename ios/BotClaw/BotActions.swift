@@ -67,16 +67,19 @@ private struct BotDialogsModifier: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { bot in Text("\(bot.name) moves into it.") }
-            .confirmationDialog(dialogs.deleting.map { "Delete \($0.name)?" } ?? "", isPresented: Binding(get: { dialogs.deleting != nil }, set: { if !$0 { dialogs.deleting = nil } }),
-                                titleVisibility: .visible, presenting: dialogs.deleting) { bot in
+            .alert(dialogs.deleting.map { "Delete \($0.name)?" } ?? "", isPresented: Binding(get: { dialogs.deleting != nil }, set: { if !$0 { dialogs.deleting = nil } }),
+                   presenting: dialogs.deleting) { bot in
                 Button("Delete Bot", role: .destructive) {
                     Task {
                         // Deleting cannot be undone, so the phone checks it is you first.
                         guard await Auth.confirm("Confirm deleting \(bot.name).") else { return }
-                        await model.delete(bot)
+                        // Leave the Bot's own screens first. Told that their Bot is gone while still open,
+                        // they empty out and the phone is left on a blank page.
                         onDeleted()
+                        await model.delete(bot)
                     }
                 }
+                Button("Cancel", role: .cancel) {}
             } message: { _ in Text("Its conversation, memory, routines and Pages are deleted. Files in the workspace stay.") }
     }
 }

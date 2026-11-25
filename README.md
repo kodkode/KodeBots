@@ -66,10 +66,12 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   off by default, for paired phones on the same network. The phone pins the Mac's certificate fingerprint
   from pairing; each phone has its own token (only a hash is stored) and can be removed. It serves
   `/m/api/...`, the same routes as the Mac's interface, but only those named in `server/phone-policy.ts`:
-  today the Bot list, chats, stop, new chat, allow once or deny, and arranging, renaming or deleting Bots.
-  Keys, the vault, connector and channel setup, phone pairing and anything that wipes data or needs the
-  Mac's screen are listed there as Mac-only for good. A phone cannot give an "always allow", and cannot
-  change what a Bot is allowed to do.
+  today Bots (list, chat, create, set up, delete), group chats, routines, Pages, memory, saved permissions
+  and skills, stop, new chat, and allow once or deny. Keys, the vault, connector and channel setup, phone
+  pairing and anything that wipes data or needs the Mac's screen are listed there as Mac-only for good.
+  A phone cannot give an "always allow". By the owner's choice it can change what a Bot may do (browser,
+  network, Auto Review, which connected apps it uses); the phone app asks for Face ID first, which stops
+  a slip or a borrowed phone, not a stolen pairing token.
 - `server/team-tools.ts`: Bot-to-Bot messages (one hop only: a Bot woken by a Bot cannot hand work on) and Pages.
 - Auto Review (on for new Bots, switchable per Bot): a model checks each action before it runs and lets low-risk ones
   through; everything else, and any failed or unclear check, still shows a card. Rules are under Settings.
@@ -176,24 +178,33 @@ tried), actually choosing a file, and the copy buttons.
 
 ## iPhone app
 
-`ios/` holds a SwiftUI app: pair with the Mac, see your Bots arranged as on the Mac (pinned tiles, sections,
-hidden Bots, search), chat with live updates and formatted replies, open a step to see what it returned,
-load earlier messages, stop a Bot, allow once or deny approval cards, and pin, rename, duplicate, move, hide
-or delete a Bot. Deleting a Bot and starting a new chat ask for Face ID first. Its look follows the real
-phone app (see DESIGN.md). `scripts/install-iphone.sh` builds it signed and installs it on a connected,
-unlocked iPhone. Then on the Mac: Settings, Phone, switch phone access on, Pair a phone.
+`ios/` holds a SwiftUI app: pair with the Mac, see your Bots and group chats arranged as on the Mac (pinned
+tiles, groups, sections, hidden Bots, search), chat with live updates and formatted replies, open a step to
+see what it returned, load earlier messages, stop a Bot, and allow once or deny approval cards. A Bot's
+details hold its look, label, switches, setup (job, model, browser, network), connected apps, routines,
+Pages, memory, saved permissions and skills. You can create a Bot (with the Mac's suggestions) or a group
+chat, add, edit, pause, test-run and delete routines, and read, edit and delete Pages. Face ID is asked
+before deleting a Bot or a group, before starting a new chat, before creating a Bot or copying one that has
+Auto Review on (new Bots start with it on), and before giving a Bot more reach. Its look
+follows the real phone app (see DESIGN.md). `scripts/install-iphone.sh` builds it signed and installs it on
+a connected, unlocked iPhone. Then on the Mac: Settings, Phone, switch phone access on, Pair a phone.
 
-Not on the phone yet: group chats, Bot details and what a Bot may do, routines, Pages, attachments, voice,
-password forms and settings. No push notifications: the app shows changes while it is open. It works on the
-same Wi-Fi as the Mac.
+Not on the phone yet: attachments and Bot pictures, voice, password forms, the Bot's computer view, and
+app settings. No push notifications: the app shows changes while it is open. It works on the same Wi-Fi as
+the Mac.
 
 Tested in the simulator (iPhone 18 Pro, iOS 27.2) against a test copy: the welcome screen, pairing by typing
-the details in and its error message, home in light and dark with a pinned tile and a section, search, a
-chat with every kind of row, sending, a real approval allowed once, stop, opening a step, the Bot menu
-(pin, duplicate, rename), delete held back by a refused face and done with a recognised one, new chat, and
-loading earlier messages. A signed build for a real iPhone succeeds. Not tested: QR scanning, hide and the
-Hidden Bots row, move to section, make primary, large text sizes, VoiceOver, and the local-network prompt.
-`-demoChat 1` adds one of every kind of row to an opened chat, and `-pageSize 5` makes paging easy to try.
+the details in and its error message, home in light and dark with a pinned tile, a group and a section,
+search, a chat with every kind of row, sending, a real approval allowed once, stop, opening a step, the Bot
+menu (pin, duplicate, rename), delete held back by a refused face and done with a recognised one, new chat,
+loading earlier messages, a Bot's details (colour change, new routine, test run), a Page read and edited,
+a routine and a Page deleted, a group chat created, read, written to, renamed and deleted, a Bot hidden and
+shown again from the Hidden Bots row, a Bot created after Face ID, a copy and Auto Review each held back by
+a refused face, and a Bot deleted from its chat and from its details. A signed build for a real iPhone
+succeeds. Not tested: QR scanning, move to section, make primary, webhook routines, the model and provider
+pickers with real keys, connected-app switches (the test copy has none), large text sizes, VoiceOver, and
+the local-network prompt. `-demoChat 1` adds one of every kind of row to an opened chat, `-pageSize 5` makes
+paging easy to try, and `-openBot <name> -openDetails 1` opens a Bot's details.
 
 ## Running it for real
 

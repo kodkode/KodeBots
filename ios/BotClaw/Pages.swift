@@ -1,0 +1,79 @@
+import SwiftUI
+
+/// A Page: a document a Bot wrote for you. Read it, edit it (the Bot reads your edits before updating), or delete it.
+struct PageView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let botId: String
+    let pageId: String
+    @State private var page: Page?
+    @State private var editing = false
+    @State private var title = ""
+    @State private var content = ""
+    @State private var confirmDelete = false
+
+    /// When the Mac says this Page last changed. A Bot may rewrite it while it is open.
+    private var updated: Double? { model.extras[botId]?.pages.first { $0.id == pageId }?.updated }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if editing {
+                    TextField("Page title", text: $title).font(.system(.title3, weight: .semibold)).fieldBox()
+                    TextEditor(text: $content).font(.system(.callout, design: .monospaced)).scrollContentBackground(.hidden)
+                        .frame(minHeight: 420).padding(8)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
+                } else if let page {
+                    // A Page that opens with its own "# Title" already shows it.
+                    if page.content.range(of: #"^\s*# "#, options: .regularExpression) == nil {
+                        Text(page.title).font(.system(.title2, weight: .semibold)).foregroundStyle(Theme.text)
+                    }
+                    MarkdownText(page.content).foregroundStyle(Theme.text).textSelection(.enabled)
+                } else {
+                    Text("Loading…").font(.reading).foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(18).padding(.bottom, 24)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.bg)
+        .navigationTitle(editing ? "Edit Page" : "Page")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Theme.bg, for: .navigationBar)
+        .toolbar {
+            if editing {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        Task {
+                            await model.call("PUT", "/pages/\(pageId)", ["title": title.trimmingCharacters(in: .whitespaces), "content": content], detailsOf: botId)
+                            await load(); editing = false
+                        }
+                    }
+                    .fontWeight(.semibold).disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } else if page != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Edit", systemImage: "pencil") { title = page?.title ?? ""; content = page?.content ?? ""; editing = true }
+                        Button("Delete Page…", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    } label: { Image(systemName: "ellipsis") }
+                        .accessibilityLabel("More")
+                }
+            }
+        }
+        .navigationBarBackButtonHidden(editing)
+        .task { await load() }
+        // Follow the Bot's rewrites, unless you are in the middle of editing.
+        .onChange(of: updated) { if !editing, let updated, updated != page?.updated { Task { await load() } } }
+        .alert("Delete the Page “\(page?.title ?? "")”?", isPresented: $confirmDelete) {
+            Button("Delete Page", role: .destructive) { Task { await model.call("DELETE", "/pages/\(pageId)", detailsOf: botId); dismiss() } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func load() async {
+        if let fresh = await model.fetch("/pages/\(pageId)", as: Page.self) { page = fresh }
+    }
+}

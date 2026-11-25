@@ -42,12 +42,22 @@ struct Bot: Identifiable, Hashable {
     let preview: String
     let lastTs: Double
     let unread: Bool
+    // Its setup, shown and changed under Details.
+    var job = ""
+    var providerId = ""
+    var model = ""
+    var effort = "medium"
+    var network = false
+    var browser = false
+    var notifications = true
+    var autoReview = false
 }
 
 extension Bot: Decodable {
     enum CodingKeys: String, CodingKey {
         case id, name, color, shape, label, section, pinned, hidden, running, queued, attention, preview, lastTs, unread
-        case primary = "is_primary"
+        case job, model, effort, network, browser, notifications
+        case primary = "is_primary", providerId = "provider_id", autoReview = "auto_review"
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -57,6 +67,9 @@ extension Bot: Decodable {
         primary = c.flag(.primary); pinned = c.flag(.pinned); hidden = c.flag(.hidden)
         running = c.flag(.running); queued = Int(c.number(.queued)); attention = c.flag(.attention)
         preview = c.text(.preview); lastTs = c.number(.lastTs); unread = c.flag(.unread)
+        job = c.text(.job); providerId = c.text(.providerId); model = c.text(.model)
+        effort = c.text(.effort).isEmpty ? "medium" : c.text(.effort)
+        network = c.flag(.network); browser = c.flag(.browser); notifications = c.flag(.notifications); autoReview = c.flag(.autoReview)
     }
 }
 
@@ -134,16 +147,106 @@ extension ChatItem: Decodable {
     }
 }
 
+/// A model provider set up on the Mac. The phone can choose among them, not add one or see a key.
+struct Provider: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let kind: String
+    let hasKey: Bool
+    enum CodingKeys: String, CodingKey { case id, name, kind, hasKey }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.text(.name); kind = c.text(.kind); hasKey = c.flag(.hasKey)
+    }
+}
+struct Skill: Decodable, Identifiable, Hashable { let id: String; let name: String; let description: String; let body: String }
+/// A connected app, as a phone sees it: that it exists and whether it is connected.
+struct Connector: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let description: String
+    let state: String
+    enum CodingKeys: String, CodingKey { case id, name, description, status }
+    enum StatusKeys: String, CodingKey { case state }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.text(.name); description = c.text(.description)
+        state = (try? c.nestedContainer(keyedBy: StatusKeys.self, forKey: .status))?.text(.state) ?? "idle"
+    }
+}
+struct Schedule: Codable, Hashable {
+    var type: String
+    var time: String?
+    var minutes: Int?
+}
+struct Template: Decodable, Hashable, Identifiable {
+    struct Suggested: Decodable, Hashable { let name: String; let prompt: String; let schedule: Schedule }
+    let name: String
+    let job: String
+    let routine: Suggested?
+    var id: String { name }
+}
+struct Routine: Decodable, Identifiable, Hashable {
+    struct Run: Decodable, Hashable { let ts: Double; let status: String; let summary: String? }
+    let id: String
+    let name: String
+    let prompt: String
+    let kind: String
+    let schedule: Schedule?
+    let scheduleText: String
+    let enabled: Bool
+    let nextRun: Double?
+    let hookUrl: String?
+    let runs: [Run]
+    enum CodingKeys: String, CodingKey { case id, name, prompt, kind, schedule, scheduleText, enabled, hookUrl, runs; case nextRun = "next_run" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.text(.name); prompt = c.text(.prompt); kind = c.text(.kind)
+        schedule = try? c.decode(Schedule.self, forKey: .schedule)
+        scheduleText = c.text(.scheduleText); enabled = c.flag(.enabled)
+        nextRun = try? c.decode(Double.self, forKey: .nextRun)
+        hookUrl = try? c.decode(String.self, forKey: .hookUrl)
+        runs = (try? c.decode(LenientList<Run>.self, forKey: .runs))?.values ?? []
+    }
+}
+struct PageRef: Decodable, Identifiable, Hashable { let id: String; let title: String; let updated: Double }
+struct Page: Decodable, Identifiable, Hashable { let id: String; let title: String; let content: String; let updated: Double }
+struct MemoryNote: Decodable, Identifiable, Hashable { let id: String; let text: String }
+struct Rule: Decodable, Identifiable, Hashable { let id: String; let kind: String; let pattern: String }
+
 struct StateResponse: Decodable {
     let bots: LenientList<Bot>
     let groups: LenientList<GroupChat>?
+    let providers: LenientList<Provider>?
+    let skills: LenientList<Skill>?
+    let connectors: LenientList<Connector>?
+    let templates: LenientList<Template>?
+    let claudeModels: [String]?
 }
 struct BotResponse: Decodable {
     let bot: Bot
     let items: LenientList<ChatItem>
     /// True when the chat has older items than the ones sent.
     let more: Bool?
+    let pages: LenientList<PageRef>?
+    let memory: LenientList<MemoryNote>?
+    let rules: LenientList<Rule>?
+    let routines: LenientList<Routine>?
+    let connectorIds: [String]?
 }
+/// Everything about one Bot besides its conversation: what Details shows.
+struct BotExtras: Hashable {
+    var pages: [PageRef] = []
+    var memory: [MemoryNote] = []
+    var rules: [Rule] = []
+    var routines: [Routine] = []
+    var connectorIds: [String] = []
+}
+struct GroupResponse: Decodable { let group: GroupChat; let items: LenientList<ChatItem> }
+struct Created: Decodable { let id: String; let hookKey: String? }
 struct PairResponse: Decodable { let token: String }
 struct ErrorResponse: Decodable { let error: String }
 

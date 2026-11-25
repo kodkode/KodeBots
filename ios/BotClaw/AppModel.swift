@@ -7,6 +7,14 @@ final class AppModel: ObservableObject {
     @Published var connection: Connection?
     @Published var bots: [Bot] = []
     @Published var groups: [GroupChat] = []
+    @Published var providers: [Provider] = []
+    @Published var skills: [Skill] = []
+    @Published var connectors: [Connector] = []
+    @Published var templates: [Template] = []
+    @Published var claudeModels: [String] = []
+    /// What Details shows for a Bot, filled when its chat or details are opened.
+    @Published var extras: [String: BotExtras] = [:]
+    @Published var groupItems: [String: [ChatItem]] = [:]
     @Published var items: [String: [ChatItem]] = [:]
     /// Chats that have older messages than the ones loaded.
     @Published var more: [String: Bool] = [:]
@@ -63,7 +71,7 @@ final class AppModel: ObservableObject {
         TokenStore.clear()
         UserDefaults.standard.removeObject(forKey: "connection")
         connection = nil
-        bots = []; items = [:]; streaming = [:]; online = false
+        bots = []; groups = []; items = [:]; groupItems = [:]; extras = [:]; streaming = [:]; online = false
     }
 
     func refresh() async {
@@ -72,6 +80,11 @@ final class AppModel: ObservableObject {
             let state = try await client.send("GET", "/m/api/state", as: StateResponse.self)
             bots = state.bots.values
             groups = state.groups?.values ?? []
+            providers = state.providers?.values ?? []
+            skills = state.skills?.values ?? []
+            connectors = state.connectors?.values ?? []
+            templates = state.templates?.values ?? []
+            claudeModels = state.claudeModels ?? []
             online = true
         } catch { report(error) }
     }
@@ -82,7 +95,7 @@ final class AppModel: ObservableObject {
             let answer = try await client.send("GET", "/m/api/bots/\(botId)?limit=\(pageSize)", as: BotResponse.self)
             items[botId] = answer.items.values
             more[botId] = answer.more ?? false
-            if let i = bots.firstIndex(where: { $0.id == botId }) { bots[i] = answer.bot }
+            keep(answer)
             _ = try? await client.send("POST", "/m/api/bots/\(botId)/read", body: [:])   // opening a chat reads it
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "demoChat") { items[botId, default: []] += Self.demoItems(botId) }
@@ -115,6 +128,46 @@ final class AppModel: ObservableObject {
     }
     #endif
 
+    private func keep(_ answer: BotResponse) {
+        if let i = bots.firstIndex(where: { $0.id == answer.bot.id }) { bots[i] = answer.bot }
+        extras[answer.bot.id] = BotExtras(pages: answer.pages?.values ?? [], memory: answer.memory?.values ?? [], rules: answer.rules?.values ?? [],
+                                         routines: answer.routines?.values ?? [], connectorIds: answer.connectorIds ?? [])
+    }
+
+    /// A Bot's details again, after something under Details changed. The chat itself is left as it is.
+    func reloadDetails(_ botId: String) async {
+        guard let client else { return }
+        do { keep(try await client.send("GET", "/m/api/bots/\(botId)?limit=1", as: BotResponse.self)) } catch { report(error) }
+    }
+
+    /// One request to the Mac that changes something, then the lists again. Returns nil, having shown the error, if it failed.
+    @discardableResult
+    func call<T: Decodable & Sendable>(_ method: String, _ path: String, _ body: [String: Any]? = [:], as type: T.Type = EmptyResponse.self, detailsOf botId: String? = nil) async -> T? {
+        guard let client else { return nil }
+        do {
+            let answer = try await client.send(method, "/m/api" + path, body: method == "DELETE" || method == "GET" ? nil : body, as: type)
+            await refresh()
+            if let botId { await reloadDetails(botId) }
+            return answer
+        } catch { report(error); return nil }
+    }
+
+    /// Read something from the Mac without changing anything.
+    func fetch<T: Decodable & Sendable>(_ path: String, as type: T.Type) async -> T? {
+        guard let client else { return nil }
+        do { return try await client.send("GET", "/m/api" + path, as: type) } catch { report(error); return nil }
+    }
+
+    // MARK: Group chats
+
+    func openGroup(_ id: String) async {
+        guard let client else { return }
+        do {
+            groupItems[id] = try await client.send("GET", "/m/api/groups/\(id)", as: GroupResponse.self).items.values
+            _ = try? await client.send("POST", "/m/api/groups/\(id)/read", body: [:])
+        } catch { report(error) }
+    }
+
     /// How much of a chat is fetched at a time. "-pageSize 5" makes it small, to try paging on a short chat.
     private var pageSize: Int {
         #if DEBUG
@@ -137,7 +190,11 @@ final class AppModel: ObservableObject {
     /// Change how a Bot is listed: its name, whether it is pinned or hidden, its section.
     func update(_ bot: Bot, _ changes: [String: Any]) async { await act("PATCH", "/m/api/bots/\(bot.id)", changes) }
     func makePrimary(_ bot: Bot) async { await act("POST", "/m/api/bots/\(bot.id)/primary") }
-    func duplicate(_ bot: Bot) async { await act("POST", "/m/api/bots/\(bot.id)/duplicate") }
+    /// A copy takes the setup, Auto Review included, so copying a Bot that has it on is checked like switching it on.
+    func duplicate(_ bot: Bot) async {
+        if bot.autoReview, !(await Auth.confirm("Confirm copying \(bot.name).")) { return }
+        await act("POST", "/m/api/bots/\(bot.id)/duplicate")
+    }
     func delete(_ bot: Bot) async {
         await act("DELETE", "/m/api/bots/\(bot.id)")
         items[bot.id] = nil
@@ -173,7 +230,7 @@ final class AppModel: ObservableObject {
 
     private func report(_ error: Error) {
         if error is CancellationError { return }   // a request the app dropped itself, for example when a screen closed
-        online = false
+        if case ClientError.unreachable = error { online = false }   // the Mac saying no is not the Mac being away
         let message = error.localizedDescription
         if message.contains("no longer paired") || message.contains("not paired") { unpair() }
         self.error = message
@@ -204,7 +261,14 @@ final class AppModel: ObservableObject {
         switch event.type {
         case "item":
             guard let item = event.item else { return }
-            guard item.groupId.isEmpty else { Task { await refresh() }; return }
+            guard item.groupId.isEmpty else {
+                if var list = groupItems[item.groupId] {
+                    if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
+                    groupItems[item.groupId] = list
+                }
+                Task { await refresh() }
+                return
+            }
             var list = items[botId] ?? []
             if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
             if items[botId] != nil { items[botId] = list }

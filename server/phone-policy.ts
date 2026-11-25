@@ -12,11 +12,17 @@ export const PHONE_ALLOW = new Set([
   "bots.messages",    // marked "via iPhone"
   "bots.stop",
   "bots.reset",       // start a new conversation
-  "bots.patch",       // name, pinned, hidden and section only
+  "bots.patch",       // a Bot's details, and what it may do. The phone app asks for Face ID before the risky ones.
   "bots.primary",
   "bots.duplicate",
   "bots.delete",
+  "bots.create",
+  "bots.connectors.put", // which of the already connected apps a Bot may use; adding a connector stays on the Mac
   "approvals.decide", // allow once or deny; "always" is refused
+  "bots.routines.create", "routines.patch", "routines.run", "routines.delete",
+  "pages.get", "pages.put", "pages.delete",
+  "memory.delete", "rules.delete", "skills.delete",
+  "groups.create", "groups.get", "groups.patch", "groups.delete", "groups.messages", "groups.read", "groups.stop",
 ]);
 
 /** Routes that stay on the Mac for good, and why. */
@@ -35,13 +41,8 @@ const MAC_ONLY: Record<string, string> = {
 
 /** Routes the phone app does not use yet. Each moves to PHONE_ALLOW with the screen that needs it. */
 const NOT_YET = [
-  "bots.create", "usage", "settings.put", "importMemory",
-  "groups.create", "groups.get", "groups.patch", "groups.delete", "groups.messages", "groups.read", "groups.stop",
-  "pages.get", "pages.put", "pages.delete",
+  "usage", "settings.put", "importMemory",
   "secureForms.answer",
-  "memory.delete", "rules.delete", "skills.delete",
-  "bots.routines.create", "routines.patch", "routines.run", "routines.delete",
-  "bots.connectors.put",
   "files.get", "bots.avatar.get", "bots.avatar.put", "bots.upload", "bots.browser.shot",
 ];
 

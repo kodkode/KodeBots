@@ -116,3 +116,75 @@ struct RowButtonStyle: ButtonStyle {
             .background(configuration.isPressed ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
+
+/// A thin line between rows inside a card.
+struct Hairline: View {
+    var body: some View { Rectangle().fill(Theme.line).frame(height: 1) }
+}
+
+/// A switch with a title and a line of explanation, as in the Mac's Details.
+struct ToggleRow: View {
+    let title: String
+    var hint = ""
+    let isOn: Bool
+    let set: (Bool) -> Void
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { isOn }, set: set)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.reading).foregroundStyle(Theme.text)
+                if !hint.isEmpty { Text(hint).font(.tiny).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
+        .tint(Theme.ok)
+        .padding(.horizontal, 14).padding(.vertical, 11)
+    }
+}
+
+/// A labelled input in a form.
+struct FormField<Content: View>: View {
+    let label: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.text)
+            content
+        }
+    }
+}
+
+/// A titled group on a details screen: a small label, then its content.
+struct DetailSection<Content: View>: View {
+    let title: String
+    var note = ""
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                SectionLabel(title).fixedSize()
+                if !note.isEmpty { Text(note).font(.tiny).foregroundStyle(Theme.faint) }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 4)
+            content
+        }
+    }
+}
+
+/// A row that opens something: an icon, a title, a quiet detail and an arrow.
+struct LinkRow: View {
+    let symbol: String
+    let title: String
+    var detail = ""
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.muted).frame(width: 20)
+            Text(title).font(.reading).foregroundStyle(Theme.text).lineLimit(1)
+            Spacer(minLength: 8)
+            if !detail.isEmpty { Text(detail).font(.tiny).foregroundStyle(Theme.muted).lineLimit(1) }
+            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.faint)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 13)
+        .contentShape(Rectangle())
+    }
+}

@@ -25,11 +25,12 @@ struct ChatView: View {
     @EnvironmentObject private var model: AppModel
     let botId: String
     @State private var draft = ""
-    @FocusState private var typing: Bool
+    @State private var typing = false
     @State private var confirmNewChat = false
     @State private var loadingEarlier = false
+    @State private var overflows = false
     @StateObject private var dialogs = BotDialogs()
-    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var nav: Nav
 
     private var bot: Bot? { model.bots.first { $0.id == botId } }
     private var items: [ChatItem] { model.items[botId] ?? [] }
@@ -99,35 +100,49 @@ struct ChatView: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: items.last?.id) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-                .onChange(of: model.streaming[botId]) { proxy.scrollTo("end", anchor: .bottom) }
+                // Scrolling to the end is only asked for once the conversation is taller than the screen. Asked of a
+                // short one, iOS keeps the request and pushes the whole conversation down when an alert next opens.
+                .onScrollGeometryChange(for: Bool.self) { g in g.contentSize.height > g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom } action: { _, now in
+                    overflows = now
+                    if now { proxy.scrollTo("end", anchor: .bottom) }
+                }
+                .onChange(of: items.last?.id) { if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+                .onChange(of: model.streaming[botId]) { if overflows { proxy.scrollTo("end", anchor: .bottom) } }
                 // Keep the latest message in view when the keyboard comes up.
                 .onChange(of: typing) {
                     guard typing else { return }
-                    Task { try? await Task.sleep(for: .milliseconds(300)); withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                    Task { try? await Task.sleep(for: .milliseconds(300)); if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
                 }
-                .task { await model.open(botId); proxy.scrollTo("end", anchor: .bottom) }
+                .task { await model.open(botId) }
             }
-            composer
+            Composer(placeholder: "Ask \(bot?.name ?? "")", draft: $draft, running: bot?.running == true,
+                     send: { text in Task { await model.send(text, to: botId) } },
+                     stop: { Task { await model.stop(botId) } },
+                     focused: { typing = $0 })
         }
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if let bot {
-                    HStack(spacing: 7) {
-                        AvatarView(color: bot.color, shape: bot.shape, size: 22)
-                        Text(bot.name).font(.system(.subheadline, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    // The name opens the Bot's details, as on the Mac.
+                    NavigationLink(value: Route.details(botId)) {
+                        HStack(spacing: 7) {
+                            AvatarView(color: bot.color, shape: bot.shape, size: 22)
+                            Text(bot.name).font(.system(.subheadline, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                        }
+                        .padding(.leading, 8).padding(.trailing, 13).padding(.vertical, 6)
+                        .background(Theme.surface, in: Capsule())
                     }
-                    .padding(.leading, 8).padding(.trailing, 13).padding(.vertical, 6)
-                    .background(Theme.surface, in: Capsule())
-                    .accessibilityElement(children: .combine)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(bot.name), details")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if let bot {
                     Menu {
                         Button("New chat", systemImage: "square.and.pencil") { confirmNewChat = true }
+                        NavigationLink(value: Route.details(botId)) { Label("Details", systemImage: "slider.horizontal.3") }
                         Divider()
                         BotMenuItems(bot: bot, dialogs: dialogs)
                     } label: { Image(systemName: "ellipsis") }
@@ -136,8 +151,8 @@ struct ChatView: View {
             }
         }
         .toolbarBackground(Theme.bg, for: .navigationBar)
-        .botDialogs(dialogs) { dismiss() }
-        .confirmationDialog("Start a new chat?", isPresented: $confirmNewChat, titleVisibility: .visible) {
+        .botDialogs(dialogs) { nav.home() }
+        .alert("Start a new chat?", isPresented: $confirmNewChat) {
             Button("New chat") {
                 Task {
                     // Starting over cannot be undone either, so it gets the same check as deleting.
@@ -145,25 +160,33 @@ struct ChatView: View {
                     await model.newChat(botId)
                 }
             }
+            Button("Cancel", role: .cancel) {}
         } message: { Text("\(bot?.name ?? "The Bot") keeps its memory but starts fresh, without this conversation in mind. What is written here stays.") }
     }
+}
 
-    /// One rounded field with the send button inside its right end; the button turns into Stop while the Bot works.
-    private var composer: some View {
+/// The message field: one rounded box with the send button inside its right end. The button turns into
+/// Stop while the Bot works and nothing is typed.
+struct Composer: View {
+    let placeholder: String
+    @Binding var draft: String
+    let running: Bool
+    let send: (String) -> Void
+    let stop: () -> Void
+    var focused: (Bool) -> Void = { _ in }
+    @FocusState private var typing: Bool
+
+    var body: some View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return HStack(alignment: .bottom, spacing: 6) {
-            TextField("Ask \(bot?.name ?? "")", text: $draft, axis: .vertical)
+        HStack(alignment: .bottom, spacing: 6) {
+            TextField(placeholder, text: $draft, axis: .vertical)
                 .lineLimit(1...6).focused($typing).font(.system(.callout)).foregroundStyle(Theme.text)
                 .padding(.leading, 16).padding(.vertical, 12)
             Group {
-                if bot?.running == true && text.isEmpty {
-                    Button { Task { await model.stop(botId) } } label: { RoundIcon(symbol: "stop.fill", kind: .solid, size: 34) }
-                        .accessibilityLabel("Stop")
+                if running && text.isEmpty {
+                    Button(action: stop) { RoundIcon(symbol: "stop.fill", kind: .solid, size: 34) }.accessibilityLabel("Stop")
                 } else {
-                    Button {
-                        draft = ""
-                        Task { await model.send(text, to: botId) }
-                    } label: { RoundIcon(symbol: "arrow.up", kind: text.isEmpty ? .quiet : .solid, size: 34).opacity(text.isEmpty ? 0.35 : 1) }
+                    Button { draft = ""; send(text) } label: { RoundIcon(symbol: "arrow.up", kind: text.isEmpty ? .quiet : .solid, size: 34).opacity(text.isEmpty ? 0.35 : 1) }
                         .disabled(text.isEmpty).accessibilityLabel("Send")
                 }
             }
@@ -173,6 +196,7 @@ struct ChatView: View {
         .overlay(RoundedRectangle(cornerRadius: 23, style: .continuous).strokeBorder(typing ? Theme.faint : Theme.line))
         .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8)
         .background(Theme.bg)
+        .onChange(of: typing) { focused(typing) }
     }
 }
 
