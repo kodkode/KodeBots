@@ -11,60 +11,77 @@ struct PairingView: View {
     @State private var code = ""
     @State private var busy = false
     @State private var scanning = false
+    @State private var typingIn = false
     @State private var check: (fingerprint: String, short: String)?
+    /// A problem while the typed-in form is open. It is shown on the form itself: an alert raised from the
+    /// screen underneath would close the form to show itself.
+    @State private var problem: String?
 
     private var canScan: Bool { DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
     private var ready: Bool { !host.trimmingCharacters(in: .whitespaces).isEmpty && Int(port) != nil && code.count >= 6 }
 
     var body: some View {
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            FloatingBots().ignoresSafeArea()
+            VStack(spacing: 0) {
+                Spacer()
+                Text("KodeBots").font(.system(size: 36, weight: .semibold)).tracking(-0.8).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Your team of Bots, in your pocket.\nThey keep working on your Mac.")
+                    .font(.callout).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.top, 8)
+                VStack(spacing: 10) {
+                    if canScan {
+                        Button("Scan the code on your Mac") { scanning = true }.buttonStyle(PillButtonStyle(kind: .primary, wide: true))
+                        Button("Type the details in") { typingIn = true }.buttonStyle(PillButtonStyle(kind: .quiet, wide: true))
+                    } else {
+                        Button("Connect to your Mac") { typingIn = true }.buttonStyle(PillButtonStyle(kind: .primary, wide: true))
+                    }
+                }
+                .padding(.top, 30).padding(.horizontal, 44)
+                Spacer()
+                Text("On the Mac, open KodeBots, then Settings, Phone, and choose Pair a phone. Both must be on the same Wi-Fi.")
+                    .font(.small).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                    .padding(.horizontal, 44).padding(.bottom, 26)
+            }
+        }
+        .sheet(isPresented: $scanning) {
+            QRScanner { text in
+                scanning = false
+                guard let payload = try? JSONDecoder().decode(PairingPayload.self, from: Data(text.utf8)) else { model.error = "That is not a KodeBots pairing code."; return }
+                Task { await finish(host: payload.host, port: payload.port, fingerprint: payload.fp, code: payload.code) }
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $typingIn) { details }
+    }
+
+    /// The typed-in route: the three values the Mac shows next to its QR code.
+    private var details: some View {
         NavigationStack {
-            Form {
-                Section {
-                    VStack(spacing: 10) {
-                        AvatarView(color: "#5f8df0", shape: "blob", size: 72)
-                        Text("Connect to your Mac").font(.title2.weight(.semibold))
-                        Text("On the Mac, open KodeBots, go to Settings, then Phone. Switch phone access on and choose Pair a phone.")
-                            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("Type in what the Mac shows under Settings, Phone, Pair a phone.")
+                        .font(.reading).foregroundStyle(Theme.muted)
+                    field("Mac address") {
+                        TextField("192.168.1.20", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.numbersAndPunctuation)
                     }
-                    .frame(maxWidth: .infinity).padding(.vertical, 8)
-                }
-                .listRowBackground(Color.clear)
-
-                if canScan {
-                    Section { Button { scanning = true } label: { Label("Scan the code on the Mac", systemImage: "qrcode.viewfinder") } }
-                }
-
-                Section(canScan ? "Or type the details in" : "Details shown on the Mac") {
-                    LabeledContent("Mac address") {
-                        TextField("192.168.1.20", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
+                    field("Port") { TextField("8797", text: $port).keyboardType(.numberPad) }
+                    field("Pairing code") {
+                        TextField("From the Mac", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().font(.system(.callout, design: .monospaced))
                     }
-                    LabeledContent("Port") {
-                        TextField("8797", text: $port).keyboardType(.numberPad).multilineTextAlignment(.trailing)
-                    }
-                    LabeledContent("Pairing code") {
-                        TextField("From the Mac", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().font(.body.monospaced()).multilineTextAlignment(.trailing)
-                    }
-                }
-
-                Section {
                     Button { Task { await lookUp() } } label: {
-                        HStack { Text("Continue"); if busy { Spacer(); ProgressView() } }
+                        HStack(spacing: 8) { if busy { ProgressView().tint(Theme.onSolid) }; Text("Continue") }
                     }
-                    .disabled(!ready || busy)
-                } footer: {
-                    Text("Your phone and Mac must be on the same Wi-Fi. Nothing is sent anywhere else.")
+                    .buttonStyle(PillButtonStyle(kind: .primary, wide: true)).disabled(!ready || busy).padding(.top, 4)
+                    Text("Nothing is sent anywhere except to your Mac.").font(.small).foregroundStyle(Theme.faint).frame(maxWidth: .infinity)
                 }
+                .padding(20)
             }
-            .navigationTitle("KodeBots")
+            .background(Theme.bg)
+            .navigationTitle("Connect to your Mac")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $scanning) {
-                QRScanner { text in
-                    scanning = false
-                    guard let payload = try? JSONDecoder().decode(PairingPayload.self, from: Data(text.utf8)) else { model.error = "That is not a KodeBots pairing code."; return }
-                    Task { await finish(host: payload.host, port: payload.port, fingerprint: payload.fp, code: payload.code) }
-                }
-                .ignoresSafeArea()
-            }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { typingIn = false } } }
             .alert("Does this match your Mac?", isPresented: Binding(get: { check != nil }, set: { if !$0 { check = nil } })) {
                 Button("It matches") {
                     if let check { Task { await finish(host: host.trimmingCharacters(in: .whitespaces), port: Int(port) ?? 0, fingerprint: check.fingerprint, code: code) } }
@@ -73,6 +90,18 @@ struct PairingView: View {
             } message: {
                 Text("Check code: \(check?.short ?? "")\n\nThe Mac shows the same code under “Check on the phone”. If they differ, cancel: something else answered at that address.")
             }
+            .alert("KodeBots", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(problem ?? "") }
+        }
+        .tint(Theme.text)
+        .presentationDetents([.large])
+    }
+
+    private func field(_ label: String, @ViewBuilder input: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.text)
+            input().font(.callout).foregroundStyle(Theme.text).fieldBox()
         }
     }
 
@@ -83,13 +112,39 @@ struct PairingView: View {
             let fp = try await Client.fingerprint(host: host.trimmingCharacters(in: .whitespaces), port: Int(port) ?? 0)
             let short = stride(from: 0, to: 16, by: 4).map { i in String(fp.uppercased().dropFirst(i).prefix(4)) }.joined(separator: " ")
             check = (fp, short)
-        } catch { model.error = error.localizedDescription }
+        } catch { report(error) }
     }
 
     private func finish(host: String, port: Int, fingerprint: String, code: String) async {
         busy = true; defer { busy = false }
         do { try await model.pair(host: host, port: port, fingerprint: fingerprint, code: code.uppercased()) }
-        catch { model.error = error.localizedDescription }
+        catch { report(error) }
+    }
+
+    private func report(_ error: Error) {
+        if typingIn { problem = error.localizedDescription } else { model.error = error.localizedDescription }
+    }
+}
+
+/// Bots drifting around the edges of the welcome screen, some half off it.
+private struct FloatingBots: View {
+    private let bots: [(color: String, shape: String, x: CGFloat, y: CGFloat, size: CGFloat, tilt: Double)] = [
+        ("#6fc16d", "circle", 0.20, 0.17, 62, -8),
+        ("#e3a637", "square", 0.80, 0.25, 58, 12),
+        ("#d5534a", "hex", 0.07, 0.69, 64, -14),
+        ("#5f8df0", "cloud", 0.95, 0.75, 70, 8),
+        ("#de5598", "blob", 0.50, 0.985, 78, 0),
+    ]
+    var body: some View {
+        GeometryReader { area in
+            ForEach(bots.indices, id: \.self) { i in
+                let bot = bots[i]
+                AvatarView(color: bot.color, shape: bot.shape, size: bot.size)
+                    .rotationEffect(.degrees(bot.tilt))
+                    .position(x: area.size.width * bot.x, y: area.size.height * bot.y)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

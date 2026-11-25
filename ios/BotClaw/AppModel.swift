@@ -77,8 +77,36 @@ final class AppModel: ObservableObject {
             let answer = try await client.send("GET", "/m/bots/\(botId)", as: BotResponse.self)
             items[botId] = answer.items
             if let i = bots.firstIndex(where: { $0.id == botId }) { bots[i] = answer.bot }
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "demoChat") { items[botId, default: []] += Self.demoItems(botId) }
+            #endif
         } catch { report(error) }
     }
+
+    #if DEBUG
+    /// For looking at the design: "-demoChat 1" adds one of every kind of row to an opened chat,
+    /// so each can be checked in the simulator without staging it on the Mac. Nothing is sent anywhere.
+    private static func demoItems(_ botId: String) -> [ChatItem] {
+        let now = Date().timeIntervalSince1970 * 1000
+        func item(_ n: Double, _ kind: String, text: String? = nil, origin: String? = nil, label: String? = nil, tool: String? = nil,
+                  summary: String? = nil, status: String? = nil, title: String? = nil, reason: String? = nil, warning: String? = nil, site: String? = nil) -> ChatItem {
+            ChatItem(id: "demo-\(Int(n))", botId: botId, ts: now + n, kind: kind, text: text, origin: origin, label: label, via: nil, tool: tool,
+                     summary: summary, status: status, title: title, reason: reason, warning: warning, site: site)
+        }
+        return [
+            item(1, "user", text: "What needs me today?", origin: "chat"),
+            item(2, "assistant", text: "Morning. Here's what actually needs you today:\n\n1. **Confirm the dentist.** They sent a reminder for 3:30 (from email).\n2. **Pick up the dry cleaning.** Ready since yesterday.\n3. **Two birthday gifts.** Still need ordering if you want them by the weekend.\n\n## Later this week\n\n- Renew the *car insurance* ([quote](https://example.com))\n- Reply to Dana\n  - she asked about Friday\n\n> Nothing here is urgent before noon.\n\n```\nnpm run report -- --week 48\n```"),
+            item(3, "user", text: "Check the inbox every weekday at 8 and draft replies.", origin: "routine", label: "Morning inbox"),
+            item(4, "tool", tool: "shell", summary: "git status --short", status: "done"),
+            item(5, "tool", tool: "browser_open", summary: "https://example.com/login", status: "error"),
+            item(6, "approval", origin: "chat", summary: "rm -rf build && npm run release", status: "pending", title: "run a command",
+                 reason: "It needs to rebuild before publishing.", warning: "This deletes the build folder first."),
+            item(7, "approval", status: "deny", title: "send an email"),
+            item(8, "secure_form", status: "pending", site: "acme.zendesk.com"),
+            item(9, "error", text: "The model did not answer: the daily cap was reached."),
+        ]
+    }
+    #endif
 
     func send(_ text: String, to botId: String) async {
         guard let client else { return }

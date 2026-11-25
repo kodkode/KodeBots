@@ -10,6 +10,7 @@ struct BotClawApp: App {
                 if model.isPaired { BotsView() } else { PairingView() }
             }
             .environmentObject(model)
+            .tint(Theme.text)   // the product has no accent colour of its own: colour comes from the Bots
             .alert("KodeBots", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(model.error ?? "") }

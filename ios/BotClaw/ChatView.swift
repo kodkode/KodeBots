@@ -10,9 +10,15 @@ private let toolLabels: [String: String] = [
 ]
 private let decided: [String: String] = ["once": "Allowed", "always": "Always allowed", "deny": "Denied", "expired": "Expired", "stopped": "Stopped", "auto": "Auto-approved"]
 
-/// Bot-written text with its inline formatting, without loading anything it links to.
-private func rich(_ text: String) -> AttributedString {
-    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+/// "Today 8:00 AM", "Yesterday 2:24 PM", "Tuesday 8:57 PM", then "12 Nov, 9:00 AM".
+func stampText(_ ts: Double) -> String {
+    let date = Date(timeIntervalSince1970: ts / 1000), calendar = Calendar.current
+    let time = date.formatted(date: .omitted, time: .shortened)
+    if calendar.isDateInToday(date) { return "Today \(time)" }
+    if calendar.isDateInYesterday(date) { return "Yesterday \(time)" }
+    let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: .now)).day ?? 99
+    if days < 7 { return "\(date.formatted(.dateTime.weekday(.wide))) \(time)" }
+    return "\(date.formatted(.dateTime.day().month(.abbreviated))), \(time)"
 }
 
 struct ChatView: View {
@@ -25,6 +31,21 @@ struct ChatView: View {
     private var items: [ChatItem] { (model.items[botId] ?? []).filter { $0.kind != "thinking" } }
     private var waitingOnCard: Bool { items.contains { $0.kind == "approval" && $0.status == "pending" } }
 
+    private enum Row: Identifiable {
+        case stamp(Double), item(ChatItem)
+        var id: String { switch self { case .stamp(let ts): "stamp-\(ts)"; case .item(let item): item.id } }
+    }
+    /// The conversation with a time stamp wherever more than half an hour passed, as on the Mac.
+    private var rows: [Row] {
+        var out: [Row] = [], last = 0.0
+        for item in items {
+            if item.ts - last > 30 * 60 * 1000 { out.append(.stamp(item.ts)) }
+            last = item.ts
+            out.append(.item(item))
+        }
+        return out
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
@@ -32,25 +53,34 @@ struct ChatView: View {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         if items.isEmpty, let bot {
                             VStack(spacing: 10) {
-                                AvatarView(color: bot.color, shape: bot.shape, size: 64)
-                                Text(bot.name).font(.title3.weight(.semibold))
+                                AvatarView(color: bot.color, shape: bot.shape, size: 72)
+                                Text(bot.name).font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text)
                                 Text("Give \(bot.name) one job: what you want back, where to look, and when to check with you.")
-                                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                    .font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                             }
-                            .frame(maxWidth: .infinity).padding(.top, 80).padding(.horizontal, 30)
+                            .frame(maxWidth: .infinity).padding(.top, 90).padding(.horizontal, 30)
                         }
-                        ForEach(items) { item in ItemRow(item: item, bot: bot).id(item.id) }
+                        ForEach(rows) { row in
+                            switch row {
+                            case .stamp(let ts):
+                                Text(stampText(ts)).font(.tiny).foregroundStyle(Theme.muted)
+                                    .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 2)
+                            case .item(let item):
+                                ItemRow(item: item, bot: bot).id(item.id)
+                            }
+                        }
                         if let text = model.streaming[botId], !text.isEmpty {
-                            Bubble(mine: false) { Text(rich(text)) }
+                            Bubble(mine: false) { MarkdownText(text) }
                         } else if bot?.running == true, !waitingOnCard, let bot {
                             HStack(spacing: 8) {
                                 AvatarView(color: bot.color, shape: bot.shape, size: 22)
-                                Text(model.activity[botId] ?? "Working").font(.subheadline).foregroundStyle(.secondary)
+                                Text(model.activity[botId] ?? "Working").font(.small).foregroundStyle(Theme.muted)
                             }
-                            .padding(.leading, 4)
+                            .padding(.leading, 4).padding(.top, 2)
                         }
                         if let bot, bot.queued > 0 {
-                            Text("\(bot.queued) message\(bot.queued == 1 ? "" : "s") waiting for \(bot.name) to finish").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                            Text("\(bot.queued) message\(bot.queued == 1 ? "" : "s") waiting for \(bot.name) to finish")
+                                .font(.tiny).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -59,56 +89,74 @@ struct ChatView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: items.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: model.streaming[botId]) { proxy.scrollTo("end", anchor: .bottom) }
+                // Keep the latest message in view when the keyboard comes up.
+                .onChange(of: typing) {
+                    guard typing else { return }
+                    Task { try? await Task.sleep(for: .milliseconds(300)); withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                }
                 .task { await model.open(botId); proxy.scrollTo("end", anchor: .bottom) }
             }
             composer
         }
+        .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if let bot {
-                    HStack(spacing: 7) { AvatarView(color: bot.color, shape: bot.shape, size: 24); Text(bot.name).font(.headline) }
+                    HStack(spacing: 7) {
+                        AvatarView(color: bot.color, shape: bot.shape, size: 22)
+                        Text(bot.name).font(.system(.subheadline, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    }
+                    .padding(.leading, 8).padding(.trailing, 13).padding(.vertical, 6)
+                    .background(Theme.surface, in: Capsule())
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
+        .toolbarBackground(Theme.bg, for: .navigationBar)
     }
 
+    /// One rounded field with the send button inside its right end; the button turns into Stop while the Bot works.
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message \(bot?.name ?? "")", text: $draft, axis: .vertical)
-                .lineLimit(1...6).focused($typing).padding(.horizontal, 14).padding(.vertical, 9)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if bot?.running == true && empty {
-                Button { Task { await model.stop(botId) } } label: { Image(systemName: "stop.fill").frame(width: 36, height: 36).background(Color.primary, in: Circle()).foregroundStyle(Color(.systemBackground)) }
-                    .accessibilityLabel("Stop")
-            } else {
-                Button {
-                    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    draft = ""
-                    Task { await model.send(text, to: botId) }
-                } label: { Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: 36, height: 36).background(empty ? Color(.tertiarySystemFill) : Color.primary, in: Circle()).foregroundStyle(empty ? Color.secondary : Color(.systemBackground)) }
-                .disabled(empty).accessibilityLabel("Send")
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(alignment: .bottom, spacing: 6) {
+            TextField("Ask \(bot?.name ?? "")", text: $draft, axis: .vertical)
+                .lineLimit(1...6).focused($typing).font(.system(.callout)).foregroundStyle(Theme.text)
+                .padding(.leading, 16).padding(.vertical, 12)
+            Group {
+                if bot?.running == true && text.isEmpty {
+                    Button { Task { await model.stop(botId) } } label: { RoundIcon(symbol: "stop.fill", kind: .solid, size: 34) }
+                        .accessibilityLabel("Stop")
+                } else {
+                    Button {
+                        draft = ""
+                        Task { await model.send(text, to: botId) }
+                    } label: { RoundIcon(symbol: "arrow.up", kind: text.isEmpty ? .quiet : .solid, size: 34).opacity(text.isEmpty ? 0.35 : 1) }
+                        .disabled(text.isEmpty).accessibilityLabel("Send")
+                }
             }
+            .frame(width: 44, height: 44)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.bar)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 23, style: .continuous).strokeBorder(typing ? Theme.faint : Theme.line))
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8)
+        .background(Theme.bg)
     }
 }
 
+/// A message bubble: the Bot's on the left in a soft fill, yours on the right in the solid colour.
 struct Bubble<Content: View>: View {
     let mine: Bool
     @ViewBuilder var content: Content
     var body: some View {
-        HStack {
-            if mine { Spacer(minLength: 40) }
-            content
-                .padding(.horizontal, 13).padding(.vertical, 8)
-                .background(mine ? Color.primary : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .foregroundStyle(mine ? Color(.systemBackground) : Color.primary)
-                .textSelection(.enabled)
-            if !mine { Spacer(minLength: 40) }
-        }
+        content
+            .font(.reading)
+            .foregroundStyle(mine ? Theme.onBubbleUser : Theme.text)
+            .padding(.horizontal, 13).padding(.vertical, 9)
+            .background(mine ? Theme.bubbleUser : Theme.bubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+            .padding(mine ? .leading : .trailing, 44)
     }
 }
 
@@ -128,45 +176,51 @@ struct ItemRow: View {
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.origin == "bot" ? "From \(item.label ?? "a Bot")" : "\(item.origin == "webhook" ? "Webhook" : "Routine") · \(item.label ?? "")").font(.caption).foregroundStyle(.secondary)
-                    Text(item.text ?? "").font(.subheadline)
+                // Work that started without you: a routine, a webhook, or another Bot asking.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.origin == "bot" ? "From \(item.label ?? "a Bot")" : "\(item.origin == "webhook" ? "Webhook" : "Routine") · \(item.label ?? "")")
+                        .font(.tiny).foregroundStyle(Theme.muted)
+                    Text(item.text ?? "").font(.reading).foregroundStyle(Theme.text)
                 }
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(.separator), style: StrokeStyle(lineWidth: 1, dash: [4])))
+                .padding(.horizontal, 13).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             }
         case "assistant":
-            Bubble(mine: false) { Text(rich(item.text ?? "")) }
+            Bubble(mine: false) { MarkdownText(item.text ?? "") }
         case "handoff":
             Bubble(mine: false) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.label.map { "Bot message · \($0)" } ?? "Bot message").font(.caption2).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.label.map { "Bot message · \($0)" } ?? "Bot message").font(.caption2).foregroundStyle(Theme.muted)
                     Text(item.text ?? "")
                 }
             }
         case "tool":
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Text(item.status == "running" ? "Working" : item.status == "error" ? "Did not finish" : (toolLabels[item.tool ?? ""] ?? item.tool ?? ""))
-                    .foregroundStyle(item.status == "error" ? Color.red : Color.secondary)
-                Text(item.summary ?? "").foregroundStyle(.tertiary).lineLimit(1).font(.caption.monospaced())
+                    .font(.small).foregroundStyle(item.status == "error" ? Theme.danger : Theme.muted)
+                if let summary = item.summary, !summary.isEmpty {
+                    Text(summary).font(.mono).foregroundStyle(Theme.faint).lineLimit(1).truncationMode(.tail)
+                }
             }
-            .font(.caption).padding(.leading, 4)
+            .padding(.leading, 4)
         case "approval":
             if item.status == "pending" { ApprovalCard(item: item) } else {
                 HStack(spacing: 5) {
-                    Text(decided[item.status ?? ""] ?? item.status ?? "").foregroundStyle(item.status == "deny" || item.status == "expired" ? Color.red : Color.primary)
-                    Text("· \(item.title ?? "")").foregroundStyle(.secondary).lineLimit(1)
+                    Text(decided[item.status ?? ""] ?? item.status ?? "")
+                        .foregroundStyle(item.status == "deny" || item.status == "expired" ? Theme.danger : Theme.text)
+                    Text("· \(item.title ?? "")").foregroundStyle(Theme.muted).lineLimit(1)
                 }
-                .font(.caption).padding(.leading, 4)
+                .font(.small).padding(.leading, 4)
             }
         case "secure_form":
             Text(item.status == "pending" ? "\(bot?.name ?? "The Bot") is asking you to sign in to \(item.site ?? "a site"). Answer that form in KodeBots on your Mac." : "Sign-in form \(item.status == "filled" ? "filled on the Mac" : "closed")")
-                .font(.caption).foregroundStyle(.secondary).padding(.leading, 4)
+                .font(.small).foregroundStyle(Theme.muted).padding(.leading, 4)
         case "divider":
-            Text(item.text ?? "").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 4)
+            Text(item.text ?? "").font(.tiny).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 4)
         case "error":
-            Text(item.text ?? "").font(.subheadline).foregroundStyle(.red).padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.red.opacity(0.6)))
+            Text(item.text ?? "").font(.reading).foregroundStyle(Theme.danger)
+                .padding(.horizontal, 13).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.danger.opacity(0.55)))
         default:
             EmptyView()
         }
@@ -178,22 +232,30 @@ struct ApprovalCard: View {
     let item: ChatItem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(item.origin == "chat" ? "Needs your OK" : "Needs your OK · started without you").font(.caption).foregroundStyle(.secondary)
-            Text((item.title ?? "").prefix(1).uppercased() + (item.title ?? "").dropFirst()).font(.body.weight(.semibold))
-            Text(item.summary ?? "").font(.footnote.monospaced()).padding(9).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 10)).lineLimit(8)
-            if let reason = item.reason, !reason.isEmpty { Text(reason).font(.caption).foregroundStyle(.secondary) }
-            if let warning = item.warning, !warning.isEmpty { Text(warning).font(.caption.weight(.medium)).foregroundStyle(.orange) }
-            HStack(spacing: 8) {
-                Button { Task { await model.decide(item.id, allow: true) } } label: { Text("Allow once").fontWeight(.medium).padding(.horizontal, 16).padding(.vertical, 8).background(Color.primary, in: Capsule()).foregroundStyle(Color(.systemBackground)) }
-                Button { Task { await model.decide(item.id, allow: false) } } label: { Text("Deny").fontWeight(.medium).padding(.horizontal, 16).padding(.vertical, 8).overlay(Capsule().strokeBorder(Color(.separator))) }
-                    .foregroundStyle(.primary)
+        let title = item.title ?? ""
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.origin == "chat" ? "Needs your OK" : "Needs your OK · started without you").font(.tiny).foregroundStyle(Theme.muted)
+                Text(title.prefix(1).uppercased() + title.dropFirst()).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text)
             }
-            Text("To always allow this, answer on the Mac.").font(.caption2).foregroundStyle(.tertiary)
+            if let summary = item.summary, !summary.isEmpty {
+                Text(summary).font(.mono).foregroundStyle(Theme.text).lineLimit(8)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.side, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            if let reason = item.reason, !reason.isEmpty { Text(reason).font(.small).foregroundStyle(Theme.muted) }
+            if let warning = item.warning, !warning.isEmpty {
+                Text(warning).font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.warn)
+                    .padding(.horizontal, 10).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.warnBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            HStack(spacing: 8) {
+                Button("Allow once") { Task { await model.decide(item.id, allow: true) } }.buttonStyle(PillButtonStyle(kind: .primary))
+                Button("Deny") { Task { await model.decide(item.id, allow: false) } }.buttonStyle(PillButtonStyle())
+            }
+            .padding(.top, 2)
+            Text("To always allow this, answer on the Mac.").font(.caption2).foregroundStyle(Theme.faint)
         }
-        .padding(13)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .buttonStyle(.plain)
+        .card()
     }
 }

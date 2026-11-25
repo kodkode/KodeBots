@@ -8,34 +8,39 @@ func shortTime(_ ts: Double) -> String {
     return date.formatted(.dateTime.month(.defaultDigits).day())
 }
 
+/// Home: the app name, search and settings, then your Bots in the order the Mac sends them.
 struct BotsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showSettings = false
     @State private var path: [String] = []
+    @State private var searching = false
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    private var bots: [Bot] {
+        let visible = model.bots.filter { !$0.hidden }
+        let wanted = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !wanted.isEmpty else { return visible }
+        return visible.filter { $0.name.lowercased().contains(wanted) || $0.label.lowercased().contains(wanted) || $0.preview.lowercased().contains(wanted) }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                ForEach(model.bots.filter { !$0.hidden }) { bot in
-                    NavigationLink(value: bot.id) { BotRow(bot: bot) }
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(bots) { bot in
+                        NavigationLink(value: bot.id) { BotRow(bot: bot) }.buttonStyle(RowButtonStyle())
+                    }
+                    if bots.isEmpty { emptyNote }
                 }
-                if model.bots.isEmpty {
-                    Text(model.online ? "No Bots yet. Create one in KodeBots on your Mac." : "Connecting to your Mac…").foregroundStyle(.secondary)
-                }
+                .padding(.horizontal, 8).padding(.bottom, 24)
             }
-            .listStyle(.plain)
-            .navigationTitle("KodeBots")
-            .navigationDestination(for: String.self) { ChatView(botId: $0) }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Label(model.online ? "Connected" : "Offline", systemImage: "circle.fill")
-                        .labelStyle(.iconOnly).font(.system(size: 9))
-                        .foregroundStyle(model.online ? .green : .orange)
-                        .accessibilityLabel(model.online ? "Connected to your Mac" : "Not connected to your Mac")
-                }
-                ToolbarItem(placement: .topBarTrailing) { Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings") }
-            }
+            .scrollDismissesKeyboard(.immediately)
+            .safeAreaInset(edge: .top, spacing: 0) { header }
+            .background(Theme.bg)
+            .toolbar(.hidden, for: .navigationBar)
             .refreshable { await model.refresh() }
+            .navigationDestination(for: String.self) { ChatView(botId: $0) }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
             #if DEBUG
             // For automated checks: "-openBot <name>" opens that Bot's chat, "-openSettings 1" the settings sheet.
@@ -46,34 +51,82 @@ struct BotsView: View {
             #endif
         }
     }
+
+    private var header: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 2) {
+                Text("KodeBots").font(.system(.title, weight: .semibold)).tracking(-0.5).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                if !model.online { StatusPill(text: "Connecting", tone: .warn).padding(.leading, 10) }
+                Spacer(minLength: 8)
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { searching.toggle() }
+                    if searching { searchFocused = true } else { query = "" }
+                } label: { RoundIcon(symbol: searching ? "xmark" : "magnifyingglass") }
+                    .accessibilityLabel(searching ? "Close search" : "Search")
+                Button { showSettings = true } label: { RoundIcon(symbol: "gearshape") }
+                    .accessibilityLabel("Settings")
+            }
+            if searching {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.faint)
+                    TextField("Search Bots", text: $query).focused($searchFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .submitLabel(.search)
+                }
+                .fieldBox()
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .padding(.leading, 18).padding(.trailing, 10).padding(.top, 6).padding(.bottom, 8)
+        .background(Theme.bg)
+    }
+
+    @ViewBuilder private var emptyNote: some View {
+        let text = !query.isEmpty ? "No Bot matches “\(query)”."
+            : model.online ? "No Bots yet. Create one in KodeBots on your Mac."
+            : "Looking for your Mac…"
+        Text(text).font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity).padding(.top, 60).padding(.horizontal, 30)
+    }
 }
 
 struct BotRow: View {
     let bot: Bot
+
     var body: some View {
-        HStack(spacing: 12) {
-            ZStack(alignment: .bottomTrailing) {
-                AvatarView(color: bot.color, shape: bot.shape, size: 44)
-                if bot.running { Circle().fill(.green).frame(width: 11, height: 11).overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2)) }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(bot.name).font(.body.weight(.semibold)).lineLimit(1)
-                    if bot.primary { Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow).accessibilityLabel("Primary Bot") }
-                    if !bot.label.isEmpty { Text(bot.label).font(.caption2).padding(.horizontal, 5).padding(.vertical, 1).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 4)) }
-                    Spacer(minLength: 4)
-                    if bot.attention {
-                        Text("!").font(.caption2.weight(.bold)).frame(width: 17, height: 17).background(.orange, in: Circle()).foregroundStyle(.black).accessibilityLabel("Needs your OK")
-                    } else if bot.unread {
-                        Circle().fill(.blue).frame(width: 9, height: 9).accessibilityLabel("Unread")
-                    } else {
-                        Text(shortTime(bot.lastTs)).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 13) {
+            AvatarView(color: bot.color, shape: bot.shape, size: 48)
+                .overlay(alignment: .bottomTrailing) {
+                    if bot.running {
+                        Circle().fill(Theme.ok).frame(width: 12, height: 12)
+                            .overlay(Circle().stroke(Theme.bg, lineWidth: 2.5))
+                            .accessibilityLabel("Working")
                     }
                 }
-                Text(bot.running ? "Working…" : (bot.preview.isEmpty ? "No messages yet" : bot.preview)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(bot.name).font(.system(.callout, weight: bot.unread ? .semibold : .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                    if bot.primary { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Theme.muted).accessibilityLabel("Primary Bot") }
+                    if !bot.label.isEmpty { LabelChip(text: bot.label) }
+                    Spacer(minLength: 6)
+                    Text(shortTime(bot.lastTs)).font(.tiny).foregroundStyle(Theme.muted)
+                }
+                HStack(spacing: 8) {
+                    Text(bot.running ? "Working…" : (bot.preview.isEmpty ? "No messages yet" : bot.preview))
+                        .font(.reading).foregroundStyle(bot.unread ? Theme.text : Theme.muted).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if bot.attention {
+                        Text("!").font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: "#1a1a1a"))
+                            .frame(width: 17, height: 17).background(Color(hex: "#e6b65c"), in: Circle())
+                            .accessibilityLabel("Needs your OK")
+                    } else if bot.unread {
+                        Circle().fill(Theme.text).frame(width: 8, height: 8).accessibilityLabel("Unread")
+                    }
+                }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 10).padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 }
 
@@ -84,23 +137,44 @@ struct SettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Your Mac") {
-                    LabeledContent("Address", value: model.connection.map { "\($0.host), port \($0.port)" } ?? "")
-                    LabeledContent("Status", value: model.online ? "Connected" : "Not reachable")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    VStack(spacing: 8) {
+                        SectionLabel("Your Mac").padding(.leading, 4)
+                        VStack(spacing: 0) {
+                            // String(port), or the number is shown with a thousands separator ("8,797").
+                            row("Address") { Text(verbatim: model.connection.map { "\($0.host), port \(String($0.port))" } ?? "").font(.reading).foregroundStyle(Theme.muted) }
+                            Rectangle().fill(Theme.line).frame(height: 1)
+                            row("Status") { StatusPill(text: model.online ? "Connected" : "Not reachable", tone: model.online ? .ok : .bad) }
+                        }
+                        .card(padding: 0)
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        SectionLabel("This phone").padding(.leading, 4)
+                        Text("This phone can see your Bots, chat with them, stop them and answer approval cards. Everything else, including keys, saved logins and settings, stays on the Mac. It works while both are on the same Wi-Fi and KodeBots is running.")
+                            .font(.small).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+                        Button("Unpair this phone") { confirm = true }.buttonStyle(PillButtonStyle(kind: .danger)).padding(.top, 2)
+                    }
                 }
-                Section {
-                    Button("Unpair this phone", role: .destructive) { confirm = true }
-                } footer: {
-                    Text("This phone can see your Bots, chat with them, stop them and answer approval cards. Everything else, including keys, saved logins and settings, stays on the Mac. It works while both are on the same Wi-Fi and KodeBots is running.")
-                }
+                .padding(16)
             }
+            .background(Theme.bg)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.medium) } }
             .confirmationDialog("Unpair this phone?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) { model.unpair(); dismiss() }
             } message: { Text("You will need a new pairing code from the Mac to connect again. Also remove this phone under Settings, Phone on the Mac.") }
         }
+        .tint(Theme.text)
+    }
+
+    private func row(_ label: String, @ViewBuilder value: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            Text(label).font(.reading).foregroundStyle(Theme.text)
+            Spacer(minLength: 8)
+            value()
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
     }
 }
