@@ -28,6 +28,8 @@ export const PHONE_ALLOW = new Set([
   "secureForms.answer", // type a login for a Bot's sign-in form. Saving it to the vault is refused: the vault stays on the Mac.
   "files.get",          // read-only look at the Bots' workspace: folder listings and the start of a text file. Hidden files and Library are left out.
   "bots.browser.shot",  // the latest picture of what a Bot's browser shows
+  "usage",              // how many tokens the Bots used, read-only
+  "settings.put",       // about you, the daily cap, rollover size and Auto Review rules. The Mac's own look is not a phone's to change.
 ]);
 
 /** Routes that stay on the Mac for good, and why. */
@@ -46,7 +48,7 @@ const MAC_ONLY: Record<string, string> = {
 
 /** Routes the phone app does not use yet. Each moves to PHONE_ALLOW with the screen that needs it. */
 const NOT_YET = [
-  "usage", "settings.put", "importMemory",
+  "importMemory", // pasting another assistant's memory in is a desktop job; nothing on the phone uses it
 ];
 
 export const PHONE_DENY = new Set([...Object.keys(MAC_ONLY), ...NOT_YET]);

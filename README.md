@@ -68,7 +68,8 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   `/m/api/...`, the same routes as the Mac's interface, but only those named in `server/phone-policy.ts`:
   today Bots (list, chat, create, set up, delete), group chats, routines, Pages, memory, saved permissions
   and skills, stop, new chat, allow once or deny, photos and files sent with a message, Bot pictures,
-  sign-in forms, and a read-only look at a Bot's browser and the workspace. Keys, the vault, connector and
+  sign-in forms, a read-only look at a Bot's browser and the workspace, usage, and a few settings (about
+  you, the daily cap, rollover size, Auto Review rules; not the Mac's appearance). Keys, the vault, connector and
   channel setup, phone pairing and anything that wipes data or needs the Mac's screen are listed there as
   Mac-only for good. A phone cannot give an "always allow", and cannot save a login to the vault: it can
   type one for a single sign-in. By the owner's choice it can change what a Bot may do (browser,
@@ -204,8 +205,13 @@ hidden files and `Library`, where command-line tools keep settings and sign-in t
 that itself; where it cannot, the voice bar says the audio goes to Apple. Attachments are for a Bot's own
 chat, not for groups, as on the Mac.
 
-Not on the phone yet: app settings and usage. Taking control of the browser, teaching a task and saving a
-login stay on the Mac. No push notifications: the app shows changes while it is open. It works on the same Wi-Fi as
+Settings on the phone: its own appearance (system, light, dark), notifications, usage (today, the last seven
+days by Bot, the daily cap and rollover size), what Bots are told about you, and your Auto Review rules.
+Raising the daily cap, adding an "allow" rule and removing an "ask" rule ask for Face ID. The Mac's own look
+cannot be changed from a phone. Notifications are best effort: with no push service between the Mac and the
+phone, one appears only while the app is still running, which is while it is open behind another app and
+for the short while iOS allows after you leave it. Taking control of the browser, teaching a task, saving a
+login, keys, the vault, channels and pairing stay on the Mac. No push notifications: the app shows changes while it is open. It works on the same Wi-Fi as
 the Mac.
 
 Tested in the simulator (iPhone 18 Pro, iOS 27.2) against a test copy: the welcome screen, pairing by typing
@@ -221,7 +227,8 @@ filled after Face ID with nothing saved to the vault, the Computer screen with t
 file opened from the workspace, and voice chat with a scripted line in place of the microphone: sent,
 answered, read aloud, and held at an approval card until it was allowed on screen. Voice chat was also
 started for real in the simulator (both permission prompts, listening, mute, unmute, hang up, start again)
-without anything being said to it. A signed build for a real iPhone succeeds. Not tested: speech actually
+without anything being said to it. The settings pages were opened, usage read, and an Auto Review rule
+added from the phone and seen on the Mac side; a notification actually arriving was not tested. A signed build for a real iPhone succeeds. Not tested: speech actually
 recognised from a microphone, voice chat over Bluetooth audio, the camera, dictation from the keyboard,
 photos kept only in iCloud, the phone's password filler on the sign-in form, QR scanning, move to section, make primary, webhook routines, the model and provider
 pickers with real keys, connected-app switches (the test copy has none), large text sizes, VoiceOver, and

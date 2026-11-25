@@ -247,8 +247,10 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       rows: all("SELECT u.*, b.name FROM usage u LEFT JOIN bots b ON b.id = u.bot_id WHERE u.day >= ? ORDER BY u.day DESC, u.input + u.output DESC", from),
     };
   }],
-  ["settings.put", "PUT", /^\/api\/settings$/, async (_m, req) => {
+  ["settings.put", "PUT", /^\/api\/settings$/, async (_m, req, _url, who) => {
     const sent = parse(settingsInput, await body(req));
+    // The theme and accent are how this Mac's window looks. The phone app has its own.
+    if (who.via === "phone" && (sent.theme !== undefined || sent.accent !== undefined)) throw new HttpError(403, "The Mac's appearance is set on the Mac.");
     for (const key of SETTING_KEYS) {
       const v = sent[key];
       if (v !== undefined) setSetting(key, typeof v === "string" ? v : JSON.stringify(v));

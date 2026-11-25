@@ -272,6 +272,49 @@ struct FileListing: Decodable {
     }
 }
 
+/// One of your Auto Review rules: plain words for what may run without asking, or must always ask.
+struct ReviewRule: Codable, Hashable {
+    var mode: String
+    var text: String
+}
+/// The settings kept on the Mac that a phone may see and change. The Mac's own look is not among them.
+struct MacSettings: Decodable, Equatable {
+    var aboutYou = ""
+    var dailyCap = 0.0
+    var rolloverTokens = 0.0
+    var reviewRules: [ReviewRule] = []
+    enum CodingKeys: String, CodingKey { case aboutYou = "about_you", dailyCap = "daily_cap", rolloverTokens = "rollover_tokens", reviewRules = "review_rules" }
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        aboutYou = c.text(.aboutYou); dailyCap = c.number(.dailyCap); rolloverTokens = c.number(.rolloverTokens)
+        reviewRules = (try? c.decode(LenientList<ReviewRule>.self, forKey: .reviewRules))?.values ?? []
+    }
+}
+/// Tokens the Bots used: today's total, the daily cap for unattended work, and the last seven days by Bot.
+struct UsageReport: Decodable {
+    struct Row: Decodable {
+        let botId: String
+        let name: String
+        let tokens: Double
+        let calls: Double
+        enum CodingKeys: String, CodingKey { case botId = "bot_id", name, input, output, calls }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            botId = c.text(.botId); name = c.text(.name); tokens = c.number(.input) + c.number(.output); calls = c.number(.calls)
+        }
+    }
+    let cap: Double
+    let today: Double
+    let rows: [Row]
+    enum CodingKeys: String, CodingKey { case cap, today, rows }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cap = c.number(.cap); today = c.number(.today)
+        rows = (try? c.decode(LenientList<Row>.self, forKey: .rows))?.values ?? []
+    }
+}
+
 struct StateResponse: Decodable {
     let bots: LenientList<Bot>
     let groups: LenientList<GroupChat>?
@@ -280,6 +323,7 @@ struct StateResponse: Decodable {
     let connectors: LenientList<Connector>?
     let templates: LenientList<Template>?
     let claudeModels: [String]?
+    let settings: MacSettings?
 }
 struct BotResponse: Decodable {
     let bot: Bot

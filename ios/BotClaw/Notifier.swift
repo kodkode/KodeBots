@@ -1,0 +1,46 @@
+import SwiftUI
+import UserNotifications
+
+/// Notifications from this phone, best effort. The Mac cannot wake a phone: there is no push service between
+/// them. So a notification appears only while KodeBots is still running on the phone, which is while it is
+/// open behind another app and for a short while after you leave it. For anything that must reach you, the
+/// Mac's own channels (Telegram, Slack, email) are the dependable route.
+enum Notifier {
+    static let key = "notifyOnPhone"
+    static var wanted: Bool { UserDefaults.standard.bool(forKey: key) }
+
+    /// Ask iOS for permission. Returns whether notifications may be shown.
+    static func enable() async -> Bool {
+        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+    }
+
+    /// Called for every chat item that arrives. Speaks up only when the app is not in front, the Bot's own
+    /// Notifications switch is on, and the item is one you would want to know about.
+    @MainActor static func consider(_ item: ChatItem, bot: Bot?) {
+        guard wanted, let bot, bot.notifications, UIApplication.shared.applicationState != .active else { return }
+        let body: String
+        switch item.kind {
+        case "approval" where item.status == "pending": body = "Needs your OK to \(item.title ?? "continue")."
+        case "secure_form" where item.status == "pending": body = "Is waiting for you to sign in to \(item.site ?? "a site")."
+        case "assistant":
+            let text = (item.text ?? "").replacingOccurrences(of: "[*_`#>]", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, !bot.running else { return }
+            body = String(text.prefix(160))
+        case "error": body = String((item.text ?? "Something went wrong.").prefix(160))
+        default: return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = bot.name
+        content.body = body
+        content.sound = .default
+        content.threadIdentifier = bot.id
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: item.id, content: content, trigger: nil))
+    }
+}
+
+/// How the app looks on this phone. The Mac has its own setting.
+enum Appearance: String, CaseIterable {
+    case system = "System", light = "Light", dark = "Dark"
+    static let key = "appearance"
+    var scheme: ColorScheme? { self == .light ? .light : self == .dark ? .dark : nil }
+}

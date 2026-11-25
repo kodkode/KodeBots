@@ -236,6 +236,12 @@ console.log("-- Bot behaviour (mock model)");
         fsMod.rmSync(hiddenDir, { recursive: true, force: true });
         check("a phone is not shown the hidden files of the Bots' home folder", hiddenOpen.length === 0 && onMac === 200
           && !rootList.some((e: any) => e.name.startsWith(".") || e.name === "Library"), `${hiddenOpen.join(", ")} mac:${onMac}`);
+        const before = (await call("GET", "/api/state")).json.settings;
+        check("a phone can read usage and set the daily cap, but not the Mac's appearance",
+          (await phone("GET", "/m/api/usage", token)).status === 200
+          && (await phone("PUT", "/m/api/settings", token, { theme: "light" })).status === 403
+          && (await phone("PUT", "/m/api/settings", token, { daily_cap: before.daily_cap })).status === 200
+          && (await call("GET", "/api/state")).json.settings.theme === before.theme);
         const login = { username: "phone-check-user", password: "phone-check-password-1" };
         check("a phone cannot save a login to the vault", (await phone("POST", "/m/api/secure-forms/none", token, { ...login, save: true })).status === 403
           && (await phone("POST", "/m/api/secure-forms/none", token, login)).status === 410);

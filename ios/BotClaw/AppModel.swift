@@ -12,6 +12,7 @@ final class AppModel: ObservableObject {
     @Published var connectors: [Connector] = []
     @Published var templates: [Template] = []
     @Published var claudeModels: [String] = []
+    @Published var settings = MacSettings()
     /// What Details shows for a Bot, filled when its chat or details are opened.
     @Published var extras: [String: BotExtras] = [:]
     @Published var groupItems: [String: [ChatItem]] = [:]
@@ -87,6 +88,7 @@ final class AppModel: ObservableObject {
             connectors = state.connectors?.values ?? []
             templates = state.templates?.values ?? []
             claudeModels = state.claudeModels ?? []
+            if let settings = state.settings { self.settings = settings }
             online = true
         } catch { report(error) }
     }
@@ -322,6 +324,7 @@ final class AppModel: ObservableObject {
             if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
             if items[botId] != nil { items[botId] = list }
             if item.kind == "assistant" { streaming[botId] = nil }
+            Notifier.consider(item, bot: bots.first { $0.id == botId })
             if ["assistant", "user", "approval", "secure_form", "error"].contains(item.kind) { Task { await refresh() } }
         case "delta":
             if event.kind == "clear" { streaming[botId] = nil }
