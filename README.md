@@ -75,6 +75,11 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   type one for a single sign-in. By the owner's choice it can change what a Bot may do (browser,
   network, Auto Review, which connected apps it uses); the phone app asks for Face ID first, which stops
   a slip or a borrowed phone, not a stolen pairing token.
+- `server/pictures.ts`: pictures in a conversation. When a step saves or downloads an image into the workspace,
+  or a reply names one that is there, its workspace path is stored on the chat item and the Mac and the phone
+  show it. `/api/files/image` serves a workspace file only if its bytes are a PNG, JPEG, GIF or WebP, with
+  that fixed type; a phone is not served images from hidden folders. Image links to the internet are never
+  loaded by either app.
 - `server/team-tools.ts`: Bot-to-Bot messages (one hop only: a Bot woken by a Bot cannot hand work on) and Pages.
 - Auto Review (on for new Bots, switchable per Bot): a model checks each action before it runs and lets low-risk ones
   through; everything else, and any failed or unclear check, still shows a card. Rules are under Settings.
@@ -228,7 +233,10 @@ file opened from the workspace, and voice chat with a scripted line in place of 
 answered, read aloud, and held at an approval card until it was allowed on screen. Voice chat was also
 started for real in the simulator (both permission prompts, listening, mute, unmute, hang up, start again)
 without anything being said to it. The settings pages were opened, usage read, and an Auto Review rule
-added from the phone and seen on the Mac side; a notification actually arriving was not tested. A signed build for a real iPhone succeeds. Not tested: speech actually
+added from the phone and seen on the Mac side; a notification actually arriving was not tested. An image
+saved by a Bot's step was seen in the chat on the Mac and the phone, opened large on the phone, and sent
+photos were seen as pictures; an image downloaded from the internet by a real model was not tried (the test
+Bot copied a file). A signed build for a real iPhone succeeds. Not tested: speech actually
 recognised from a microphone, voice chat over Bluetooth audio, the camera, dictation from the keyboard,
 photos kept only in iCloud, the phone's password filler on the sign-in form, QR scanning, move to section, make primary, webhook routines, the model and provider
 pickers with real keys, connected-app switches (the test copy has none), large text sizes, VoiceOver, and

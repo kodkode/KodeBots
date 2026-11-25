@@ -58,7 +58,7 @@ struct BotsView: View {
                             Button { withAnimation(.snappy(duration: 0.2)) { showHidden.toggle() } } label: {
                                 HStack(spacing: 6) {
                                     SectionLabel("Hidden Bots · \(hidden.count)")
-                                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
+                                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.trim)
                                         .rotationEffect(.degrees(showHidden ? 90 : 0))
                                 }
                                 .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 2).contentShape(Rectangle())
@@ -152,7 +152,7 @@ struct BotsView: View {
             }
             if searching {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.faint)
+                    Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
                     TextField("Search Bots", text: $query).focused($searchFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.search).font(.callout)
                 }
@@ -188,7 +188,7 @@ struct ProfileFace: View {
             } else {
                 ZStack {
                     Theme.raised
-                    Image(systemName: "person.fill").font(.system(size: size * 0.46)).foregroundStyle(Theme.faint).offset(y: size * 0.05)
+                    Image(systemName: "person.fill").font(.system(size: size * 0.46)).foregroundStyle(Theme.trim).offset(y: size * 0.05)
                 }
             }
         }

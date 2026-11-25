@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useState, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import type { Bot } from "./api.ts";
 
@@ -19,26 +19,31 @@ export const SHAPES: Record<string, { d: string; eye: [number, number]; scale: n
   splat: { d: "M96.0 59.8 L95.0 62.1 L93.1 64.0 L90.5 65.6 L87.5 66.7 L84.1 67.4 L80.9 67.8 L77.9 68.1 L75.3 68.4 L73.4 68.9 L72.0 69.8 L71.3 71.3 L70.9 73.3 L70.9 75.8 L70.9 78.8 L70.9 82.1 L70.5 85.5 L69.7 88.7 L68.4 91.4 L66.7 93.5 L64.5 94.7 L62.1 95.0 L59.4 94.3 L56.8 92.9 L54.3 90.8 L52.0 88.3 L50.0 85.6 L48.3 83.2 L46.7 81.1 L45.3 79.7 L43.8 79.0 L42.2 79.0 L40.3 79.8 L38.1 81.0 L35.5 82.6 L32.6 84.1 L29.5 85.5 L26.4 86.4 L23.3 86.7 L20.7 86.2 L18.6 84.9 L17.1 82.9 L16.3 80.3 L16.3 77.3 L16.8 74.1 L17.9 70.9 L19.1 67.8 L20.4 65.1 L21.4 62.7 L21.9 60.8 L21.8 59.2 L21.0 57.8 L19.4 56.5 L17.2 55.2 L14.6 53.7 L11.7 52.0 L9.0 50.0 L6.6 47.7 L4.9 45.3 L4.0 42.7 L4.0 40.2 L5.0 37.9 L6.9 36.0 L9.5 34.4 L12.5 33.3 L15.9 32.6 L19.1 32.2 L22.1 31.9 L24.7 31.6 L26.6 31.1 L28.0 30.2 L28.7 28.7 L29.1 26.7 L29.1 24.2 L29.1 21.2 L29.1 17.9 L29.5 14.5 L30.3 11.3 L31.6 8.6 L33.3 6.5 L35.5 5.3 L37.9 5.0 L40.6 5.7 L43.2 7.1 L45.7 9.2 L48.0 11.7 L50.0 14.4 L51.7 16.8 L53.3 18.9 L54.7 20.3 L56.2 21.0 L57.8 21.0 L59.7 20.2 L61.9 19.0 L64.5 17.4 L67.4 15.9 L70.5 14.5 L73.6 13.6 L76.7 13.3 L79.3 13.8 L81.4 15.1 L82.9 17.1 L83.7 19.7 L83.7 22.7 L83.2 25.9 L82.1 29.1 L80.9 32.2 L79.6 34.9 L78.6 37.3 L78.1 39.2 L78.2 40.8 L79.0 42.2 L80.6 43.5 L82.8 44.8 L85.4 46.3 L88.3 48.0 L91.0 50.0 L93.4 52.3 L95.1 54.7 L96.0 57.3Z", eye: [61.3, 37.0], scale: 1.0 },
   pentagon: { d: "M95.4 43.6 L95.0 46.0 L94.7 48.3 L94.3 50.6 L94.0 52.8 L93.7 55.0 L93.4 57.2 L93.1 59.4 L92.8 61.6 L92.5 63.8 L92.2 66.1 L91.9 68.4 L91.5 70.8 L91.2 73.2 L90.6 75.7 L89.9 78.1 L88.9 80.5 L87.7 82.6 L86.1 84.6 L84.2 86.2 L82.1 87.6 L79.8 88.6 L77.4 89.4 L74.9 90.0 L72.5 90.5 L70.1 90.9 L67.8 91.3 L65.6 91.7 L63.3 92.0 L61.2 92.4 L59.0 92.8 L56.8 93.2 L54.6 93.6 L52.4 94.0 L50.2 94.4 L47.9 94.8 L45.5 95.3 L43.1 95.7 L40.6 95.9 L38.0 96.0 L35.5 95.8 L33.0 95.2 L30.7 94.3 L28.5 93.1 L26.6 91.5 L24.9 89.6 L23.4 87.6 L22.0 85.4 L20.9 83.3 L19.7 81.1 L18.7 79.0 L17.6 77.0 L16.6 75.0 L15.5 73.1 L14.5 71.1 L13.5 69.2 L12.4 67.2 L11.3 65.2 L10.2 63.2 L9.1 61.2 L8.0 59.0 L6.9 56.8 L5.8 54.5 L5.0 52.2 L4.4 49.7 L4.2 47.2 L4.3 44.7 L4.9 42.2 L5.8 39.9 L7.0 37.7 L8.5 35.6 L10.1 33.7 L11.8 31.9 L13.5 30.2 L15.1 28.5 L16.7 26.9 L18.3 25.3 L19.8 23.7 L21.4 22.1 L22.9 20.5 L24.5 18.9 L26.0 17.3 L27.6 15.6 L29.2 13.9 L30.8 12.2 L32.6 10.4 L34.5 8.7 L36.5 7.2 L38.6 5.9 L40.9 4.9 L43.4 4.2 L45.9 4.0 L48.4 4.2 L50.9 4.6 L53.3 5.4 L55.6 6.4 L57.8 7.4 L60.0 8.5 L62.1 9.5 L64.1 10.6 L66.2 11.5 L68.1 12.5 L70.1 13.5 L72.1 14.5 L74.1 15.4 L76.1 16.4 L78.2 17.4 L80.3 18.4 L82.5 19.4 L84.7 20.5 L86.9 21.8 L89.0 23.2 L90.9 24.9 L92.6 26.8 L93.9 28.9 L94.9 31.2 L95.5 33.6 L95.8 36.1 L95.8 38.7 L95.7 41.2Z", eye: [61.4, 39.8], scale: 1.0 },
 };
-// Black first, as in the reference's picker.
-export const COLORS = ["#111111", "#8a6a3c", "#d5534a", "#e07f2e", "#e3a637", "#6fc16d", "#6cb3a4", "#5f8df0", "#8b5cf6", "#de5598", "#777777"];
+// The reference's own colours, sampled from its picker (design/reference): black first, then ten vivid ones.
+export const COLORS = ["#111111", "#94633d", "#ff2a3f", "#ff6a00", "#ff9800", "#00c96f", "#04bba8", "#1285ff", "#9359ff", "#ff309d", "#777777"];
 /** True for a colour so dark it would vanish on the dark theme; such a Bot is drawn white with dark eyes there (see .avatar.inky). */
 const inky = (hex: string) => { const n = parseInt(hex.replace("#", ""), 16); return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 40; };
 
-export function Avatar({ bot, size = 32 }: { bot: Pick<Bot, "id" | "name" | "color" | "shape" | "avatar">; size?: number }) {
+/** A Bot's face. It is alive: it breathes, blinks and glances about, each Bot in its own time (the timings come
+ *  from its id, so they never move in step); a working Bot is livelier (see ".face.busy" in the styles).
+ *  `still` is for the small shapes in a picker. */
+export function Avatar({ bot, size = 32, still }: { bot: Pick<Bot, "id" | "name" | "color" | "shape" | "avatar">; size?: number; still?: boolean }) {
   const shape = SHAPES[bot.shape] ?? SHAPES.circle;
   const clip = `clip-${bot.id}-${size}`;
+  let h = 7; for (const c of bot.id) h = (h * 31 + c.charCodeAt(0)) % 9973;
+  const life = { "--delay": `${-(h % 37) / 10}s`, "--breath": `${2.6 + (h % 13) / 10}s`, "--blink": `${3.4 + (h % 29) / 10}s`, "--look": `${6.5 + (h % 43) / 10}s` } as CSSProperties;
   return (
-    <svg className={"avatar" + (/^#[0-9a-f]{6}$/i.test(bot.color) && inky(bot.color) ? " inky" : "")} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+    <svg className={"avatar" + (/^#[0-9a-f]{6}$/i.test(bot.color) && inky(bot.color) ? " inky" : "") + (still ? " still" : "")} style={life} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
       <defs><clipPath id={clip}><path d={shape.d} /></clipPath></defs>
       <path className="face-fill" d={shape.d} fill={bot.color} />
       {bot.avatar
         ? <image href={`/api/bots/${bot.id}/avatar?v=${bot.avatar}`} width="100" height="100" preserveAspectRatio="xMidYMid slice" clipPath={`url(#${clip})`} />
-        : <g className="eyes" clipPath={`url(#${clip})`}><g className="eyes-move" transform={`translate(${shape.eye[0]} ${shape.eye[1]})`} fill="#fff">
+        : <g className="eyes" clipPath={`url(#${clip})`}><g className="eyes-move" transform={`translate(${shape.eye[0]} ${shape.eye[1]})`} fill="#fff"><g className="eyes-blink">
             {[[-8.5, 4.5], [8.5, -4.5]].map(([dx, dy]) => {
               const w = 10 * shape.scale, h = 22 * shape.scale;
               return <rect key={dx} x={-w / 2} y={-h / 2} width={w} height={h} rx={w / 2} transform={`translate(${dx * shape.scale} ${dy * shape.scale}) rotate(-24.0)`} />;
             })}
-          </g></g>}
+          </g></g></g>}
     </svg>
   );
 }
@@ -140,3 +145,36 @@ export const timeLabel = (ts: number) => {
   const days = (now.getTime() - d.getTime()) / 86400_000;
   return `${d.toLocaleDateString([], days < 6 ? { weekday: "long" } : { month: "short", day: "numeric" })} ${time}`;
 };
+
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
+export const isImageName = (path: string) => IMAGE_NAME.test(path);
+const imageUrl = (path: string) => `/api/files/image?path=${encodeURIComponent(path)}`;
+
+/** Workspace images shown in a conversation: small pictures you click to see large. Only the app's own
+ *  workspace is ever loaded from; a picture that is gone (moved, deleted) leaves its name instead. */
+export function Pictures({ paths }: { paths: string[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [gone, setGone] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  if (!paths?.length) return null;
+  return (
+    <div className={"pictures" + (paths.length === 1 ? " one" : "")}>
+      {paths.map((p) => gone.includes(p)
+        ? <span key={p} className="picture-gone">{p} is no longer in the workspace</span>
+        : <button key={p} type="button" className="picture" onClick={() => setOpen(p)} title={p} aria-label={`Open ${p}`}>
+            <img src={imageUrl(p)} alt={p.split("/").pop()} loading="lazy" onError={() => setGone((g) => [...g, p])} />
+          </button>)}
+      {open && (
+        <div className="overlay lightbox" onMouseDown={() => setOpen(null)} role="dialog" aria-label={open}>
+          <img src={imageUrl(open)} alt={open} />
+          <span className="lightbox-name">{open}</span>
+        </div>
+      )}
+    </div>
+  );
+}

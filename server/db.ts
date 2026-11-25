@@ -86,6 +86,9 @@ for (const ddl of [
   "ALTER TABLE routines ADD COLUMN hook_key TEXT",
 ]) { try { db.exec(ddl); } catch {} }
 // Shape names from before the avatar redesign.
+// The Bot colours were replaced with the reference's own, brighter ones (2026-11-25). A Bot wearing an old
+// palette colour moves to the same place in the new palette; a colour chosen any other way is left alone.
+db.exec("UPDATE bots SET color = '#94633d' WHERE lower(color) = '#8a6a3c'; UPDATE bots SET color = '#ff2a3f' WHERE lower(color) = '#d5534a'; UPDATE bots SET color = '#ff6a00' WHERE lower(color) = '#e07f2e'; UPDATE bots SET color = '#ff9800' WHERE lower(color) = '#e3a637'; UPDATE bots SET color = '#00c96f' WHERE lower(color) = '#6fc16d'; UPDATE bots SET color = '#04bba8' WHERE lower(color) = '#6cb3a4'; UPDATE bots SET color = '#1285ff' WHERE lower(color) = '#5f8df0'; UPDATE bots SET color = '#9359ff' WHERE lower(color) = '#8b5cf6'; UPDATE bots SET color = '#ff309d' WHERE lower(color) = '#de5598';");
 db.exec("UPDATE bots SET shape = 'square' WHERE shape = 'squircle'; UPDATE bots SET shape = 'blob' WHERE shape = 'shield'; UPDATE bots SET shape = 'cloud' WHERE shape = 'flower';");
 db.exec(`
 CREATE TABLE IF NOT EXISTS routine_runs (

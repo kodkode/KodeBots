@@ -127,7 +127,8 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
           </div>
         )}
         {review && <TeachReview bot={bot} steps={review} onClose={() => setReview(null)} onError={onError} refresh={refresh} />}
-        {data && !data.dir && (data.binary ? <p className="muted small">Binary file, {data.size} bytes.</p>
+        {data && !data.dir && (data.image ? <img className="file-picture" src={`/api/files/image?path=${encodeURIComponent(path)}`} alt={path} />
+          : data.binary ? <p className="muted small">Binary file, {data.size} bytes.</p>
           : <><pre className="filebody">{data.content}</pre>{data.truncated && <p className="muted small">Showing the first 100 KB.</p>}</>)}
       </section>
     </div>
@@ -353,7 +354,7 @@ export function AvatarPicker({ bot, onChange, onUpload, name, onName }: {
       <div className="shape-row shapes">
         {Object.keys(SHAPES).map((s) => (
           <button type="button" key={s} className={"shape" + (bot.shape === s && !bot.avatar ? " active" : "")} onClick={() => onChange({ shape: s })} aria-label={`Shape: ${s}`}>
-            <Avatar bot={{ ...bot, id: `pick-${s}`, shape: s, avatar: 0 }} size={30} />
+            <Avatar bot={{ ...bot, id: `pick-${s}`, shape: s, avatar: 0 }} size={30} still />
           </button>
         ))}
       </div>

@@ -25,13 +25,13 @@ enum BotShapes {
     static func outline(_ name: String) -> Path { parsed[name] ?? parsed["circle"]! }
 
     /// Two small pills leaning back, the right one a little higher, as the reference's faces have at rest.
-    /// `shift` moves them (in the 100-box) for the look-around a working Bot does.
-    static func eyes(_ name: String, shift: CGSize = .zero) -> Path {
+    /// `shift` moves them (in the 100-box) when the face glances about; `open` closes them for a blink.
+    static func eyes(_ name: String, shift: CGSize = .zero, open: CGFloat = 1) -> Path {
         let shape = data[name] ?? data["circle"]!, s = shape.scale
         var both = Path()
         for (dx, dy) in [(-8.5 * s, 4.5 * s), (8.5 * s, -4.5 * s)] {
-            let w = 10.0 * s, h = 22.0 * s
-            let pill = Path(roundedRect: CGRect(x: -w / 2, y: -h / 2, width: w, height: h), cornerSize: CGSize(width: w / 2, height: w / 2))
+            let w = 10.0 * s, h = max(22.0 * s * open, w * 0.32)
+            let pill = Path(roundedRect: CGRect(x: -w / 2, y: -h / 2, width: w, height: h), cornerSize: CGSize(width: min(w, h) / 2, height: min(w, h) / 2))
             both.addPath(pill.applying(CGAffineTransform(translationX: shape.eye.x + dx + shift.width, y: shape.eye.y + dy + shift.height).rotated(by: -24.0 * .pi / 180)))
         }
         return both
@@ -49,15 +49,18 @@ struct BotShape: Shape {
 private struct BotEyes: Shape {
     let name: String
     var shift: CGSize = .zero
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(shift.width, shift.height) }
-        set { shift = CGSize(width: newValue.first, height: newValue.second) }
+    var open: CGFloat = 1
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(shift.width, shift.height), open) }
+        set { shift = CGSize(width: newValue.first.first, height: newValue.first.second); open = newValue.second }
     }
     func path(in rect: CGRect) -> Path {
-        BotShapes.eyes(name, shift: shift).applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 100, y: rect.height / 100))
+        BotShapes.eyes(name, shift: shift, open: open).applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 100, y: rect.height / 100))
     }
 }
 
+/// A Bot's face. It is alive: it breathes with a soft squash and stretch, blinks, and glances about, each Bot
+/// in its own time; a working Bot bobs and looks around busily. With Reduce Motion on, it keeps still.
 struct AvatarView: View {
     let color: String
     let shape: String
@@ -66,9 +69,13 @@ struct AvatarView: View {
     var picture: UIImage? = nil
     /// False for the plain shapes in the shape picker.
     var eyes = true
-    /// A working Bot looks around, as the reference's faces do.
+    /// A working Bot moves more.
     var lively = false
-    @State private var glance = false
+    /// False where a face should hold still (the rows of small shapes to choose from).
+    var alive = true
+    @State private var breathing = false
+    @State private var lids: CGFloat = 1
+    @State private var look = CGSize.zero
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -88,16 +95,47 @@ struct AvatarView: View {
             } else {
                 BotShape(name: shape).fill(flipped ? Color(hex: "#f2f2f2") : Color(hex: color))
                 if eyes {
-                    BotEyes(name: shape, shift: lively ? CGSize(width: glance ? -20 : -6, height: glance ? 14 : 8) : .zero)
+                    BotEyes(name: shape, shift: look, open: lids)
                         .fill(flipped ? Color(hex: "#111111") : .white)
                         .clipShape(BotShape(name: shape))
                 }
             }
         }
-        .onAppear { if lively, !still { withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { glance = true } } }
-        .onChange(of: lively) { if lively, !still { withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { glance = true } } else { withAnimation(.easeOut(duration: 0.3)) { glance = false } } }
         .frame(width: size, height: size)
+        .scaleEffect(x: breathing ? 1.04 : 0.985, y: breathing ? 0.98 : 1.035, anchor: .bottom)
+        .rotationEffect(.degrees(breathing ? 2.4 : -2.4))
+        .offset(y: lively && breathing ? -size * 0.06 : 0)
         .accessibilityHidden(true)
+        .task(id: "\(alive)-\(lively)-\(still)") { await live() }
+    }
+
+    /// The face's own small life, for as long as it is on screen.
+    private func live() async {
+        guard alive, !still else {
+            withAnimation(.easeOut(duration: 0.3)) { breathing = false; look = .zero; lids = 1 }
+            return
+        }
+        // Each face starts at its own moment, so a list of Bots never moves in step.
+        try? await Task.sleep(for: .milliseconds(Int.random(in: 0...1400)))
+        if Task.isCancelled { return }
+        withAnimation(.easeInOut(duration: lively ? 0.75 : Double.random(in: 2.4...3.4)).repeatForever(autoreverses: true)) { breathing = true }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(lively ? Int.random(in: 500...1300) : Int.random(in: 1800...5200)))
+            if Task.isCancelled { return }
+            // Look somewhere, or back to rest.
+            let away = lively || Int.random(in: 0...2) > 0
+            withAnimation(.easeInOut(duration: 0.38)) {
+                look = away ? CGSize(width: .random(in: lively ? -24...4 : -13...3), height: .random(in: lively ? -3...15 : -2...9)) : .zero
+            }
+            // Blink, sometimes twice.
+            for _ in 0..<(Int.random(in: 0...5) == 0 ? 2 : 1) {
+                try? await Task.sleep(for: .milliseconds(Int.random(in: 200...900)))
+                if Task.isCancelled { return }
+                withAnimation(.easeIn(duration: 0.07)) { lids = 0.08 }
+                try? await Task.sleep(for: .milliseconds(120))
+                withAnimation(.easeOut(duration: 0.13)) { lids = 1 }
+            }
+        }
     }
 }
 

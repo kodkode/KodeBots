@@ -167,6 +167,13 @@ final class AppModel: ObservableObject {
         catch { report(error); return nil }
     }
 
+    /// The bytes of an image in the workspace, or nil if it is not there (or is not an image).
+    func workspaceImageData(_ path: String) async -> Data? {
+        guard let client else { return nil }
+        let query = path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        return try? await client.bytes("/m/api/files/image?path=\(query)")
+    }
+
     /// The latest picture of what a Bot's browser shows, or nil when there is none.
     func browserShot(_ botId: String) async -> UIImage? {
         guard let client, let data = try? await client.bytes("/m/api/bots/\(botId)/browser/shot") else { return nil }

@@ -27,6 +27,7 @@ export const PHONE_ALLOW = new Set([
   "bots.avatar.get", "bots.avatar.put", // a Bot's picture
   "secureForms.answer", // type a login for a Bot's sign-in form. Saving it to the vault is refused: the vault stays on the Mac.
   "files.get",          // read-only look at the Bots' workspace: folder listings and the start of a text file. Hidden files and Library are left out.
+  "files.image",        // an image from the workspace, for a chat or the file viewer; hidden files and Library are left out
   "bots.browser.shot",  // the latest picture of what a Bot's browser shows
   "usage",              // how many tokens the Bots used, read-only
   "settings.put",       // about you, the daily cap, rollover size and Auto Review rules. The Mac's own look is not a phone's to change.

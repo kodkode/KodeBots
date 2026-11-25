@@ -26,7 +26,7 @@ struct AttachButton: View {
             if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take a photo", systemImage: "camera") { showCamera = true } }
             Button("Choose a file", systemImage: "folder") { showFiles = true }
         } label: {
-            Image(systemName: "plus").font(.system(size: 19, weight: .regular)).foregroundStyle(room > 0 ? Theme.text : Theme.faint)
+            Image(systemName: "plus").font(.system(size: 19, weight: .regular)).foregroundStyle(room > 0 ? Theme.text : Theme.trim)
                 .frame(width: 50, height: 50).background(Circle().fill(Theme.float).floatShadow()).contentShape(Circle())
         }
         .disabled(room <= 0)

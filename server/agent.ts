@@ -10,6 +10,7 @@ import { mockAdapter } from "./providers/mock.ts";
 import type { ImageInput, ProviderAdapter, ProviderRow, ToolCall, ToolResult } from "./providers/types.ts";
 import { team } from "./team-tools.ts";
 import { scrubSecrets } from "./vault.ts";
+import { picturesIn } from "./pictures.ts";
 
 export const bus = new EventEmitter();
 bus.setMaxListeners(100);
@@ -64,7 +65,10 @@ function buildSystem(bot: BotRow): string {
     `Other Bots belonging to the same person share this folder, so you may find and continue their work. ` +
     `Shell commands are sandboxed to the workspace: nothing outside it can be read or changed, which also means ` +
     `you cannot reach the person's other files or apps. Network access from the shell may be off; if a command ` +
-    `fails for that reason, say so and mention it can be turned on in this Bot's settings.`,
+    `fails for that reason, say so and mention it can be turned on in this Bot's settings. ` +
+    `The person sees images: when you save or download a picture (PNG, JPEG, GIF or WebP) into the workspace, it is ` +
+    `shown in the chat, and naming an image's workspace path in your reply shows it there too. Pictures on the ` +
+    `internet are not shown from a link; download one into the workspace first.`,
     `## Your browser\nYou may have a web browser (the browser_* tools) with its own profile; if it is off, the tool ` +
     `says so and the person can turn it on in this Bot's settings. The person approves each website, separately ` +
     `for reading it and for clicking or typing on it. When a page asks you to sign in, call \`browser_sign_in\`: ` +
@@ -300,6 +304,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
   emit(botId, { type: "status", running: true, queued: queued(botId), groupId: group });
   let convId: string | null = null;
   const grants = new Set<string>(); // "Allow once" answers for browser sites last for this run only
+  const shown = new Set<string>();  // workspace images already shown in this run, so none appears twice
   let result: RunResult = { status: "done", text: "" };
 
   try {
@@ -365,7 +370,12 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
         run("UPDATE conversations SET tokens = ? WHERE id = ?", size, conv.id);
       }
       if (thinking) addItem(botId, conv.id, "thinking", { text: thinking });
-      if (res.text) { addItem(botId, conv.id, "assistant", { text: res.text }); result.text = res.text; }
+      if (res.text) {
+        // Workspace images the reply names are shown with it, unless a step in this turn already showed them.
+        const pics = picturesIn(res.text, { skip: shown });
+        addItem(botId, conv.id, "assistant", pics.length ? { text: res.text, pics } : { text: res.text });
+        result.text = res.text;
+      }
       if (res.note) addItem(botId, conv.id, "divider", { text: res.note });
 
       if (res.stop === "refusal" || res.stop === "max_tokens") {
@@ -381,7 +391,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
 
       const results: ToolResult[] = [];
       for (const call of res.toolCalls) {
-        results.push(await runTool(bot, conv.id, call, origin, abort.signal, grants, adapter));
+        results.push(await runTool(bot, conv.id, call, origin, abort.signal, grants, adapter, shown));
       }
       push([...res.raw, ...adapter.toolResults(results)]);
       if (abort.signal.aborted) {
@@ -452,7 +462,7 @@ team.handoff = (from, to, message) => {
   void submit(to.id, { text: message, origin: "bot", label: from.name.trim(), fromBotId: from.id });
 };
 
-async function runTool(bot: BotRow, convId: string, call: ToolCall, origin: Origin, signal: AbortSignal, grants: Set<string>, adapter: ProviderAdapter): Promise<ToolResult> {
+async function runTool(bot: BotRow, convId: string, call: ToolCall, origin: Origin, signal: AbortSignal, grants: Set<string>, adapter: ProviderAdapter, shown: Set<string>): Promise<ToolResult> {
   const fail = (content: string): ToolResult => ({ id: call.id, name: call.name, content, isError: true });
   const tool = TOOLS.find((t) => t.name === call.name);
   if (!tool) return fail(`Unknown tool "${call.name}".`);
@@ -474,13 +484,16 @@ async function runTool(bot: BotRow, convId: string, call: ToolCall, origin: Orig
 
   emit(bot.id, { type: "activity", text: ACTIVITY[call.name.split("_")[0]] ?? "Working" });
   const item = addItem(bot.id, convId, "tool", { tool: call.name, summary, status: "running" });
+  const began = Date.now() - 1500; // file times are coarse on some disks
   try {
     // Whatever a tool returns passes through the vault scrubber: a page that echoes a password back, or a
     // "show password" toggle, must not put it in front of a model.
     const output = scrubSecrets(await (tool.run as (i: any, c: any) => Promise<string>)(input, {
       bot, signal, approve, grants, origin, convId, secureForm: secureFormFor(bot, convId, origin, signal),
     }));
-    item.data = { ...item.data, status: "done", output };
+    // An image this step just saved or downloaded into the workspace is shown under it.
+    const pics = picturesIn(`${summary}\n${JSON.stringify(input)}\n${output}`, { since: began, skip: shown });
+    item.data = { ...item.data, status: "done", output, ...(pics.length ? { pics } : {}) };
     updateItem(item);
     if (call.name.startsWith("browser_")) emit(bot.id, { type: "browser" });
     return { id: call.id, name: call.name, content: output };

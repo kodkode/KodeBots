@@ -1,24 +1,38 @@
 /* Visual reference: DESIGN.md. Dark neutral chrome; colour comes from Bot avatars. */
 :root, [data-theme="dark"] {
   /* From the reference's dark windows: the conversation sits on the darkest surface, the sidebar a step
-     lighter, and your own messages are a lighter grey, not white. */
-  --bg: #141414; --side: #1d1d1d; --surface: #242424; --raised: #303030; --hover: #272727; --line: #2c2c2c;
-  --text: #ececec; --muted: #8b8b8b; --faint: #5e5e5e;
+     lighter, and your own messages are a lighter grey, not white. The greys for secondary text are chosen by
+     measured contrast (scratch contrast table in DESIGN.md): at least 4.5:1 on every surface they sit on. */
+  --bg: #141414; --side: #1d1d1d; --surface: #242424; --raised: #303030; --hover: #272727; --line: #2f2f2f;
+  --text: #f2f2f2; --muted: #b4b4b4; --faint: #969696;
   --solid: #f2f2f2; --on-solid: #161616;           /* primary pill */
-  --bubble: #262626; --bubble-user: #3c3c3c; --on-bubble-user: #f4f4f4;
-  --warn: #e6b65c; --warn-bg: #2f281a; --ok: #6cc59a; --danger: #f07f76;
-  --mention: #7fb0ff; --shadow: 0 12px 40px rgb(0 0 0 / 0.5);
+  --bubble: #262626; --bubble-user: #3c3c3c; --on-bubble-user: #f6f6f6;
+  --warn: #ecbf6a; --warn-bg: #2f281a; --ok: #74cfa3; --danger: #f6918a;
+  --mention: #8dbaff; --shadow: 0 12px 40px rgb(0 0 0 / 0.5);
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --bg: #ffffff; --side: #f5f5f5; --surface: #f3f3f3; --raised: #e9e9e9; --hover: #ececec; --line: #e6e6e6;
-  --text: #111111; --muted: #777777; --faint: #a8a8a8;
+  --bg: #ffffff; --side: #f5f5f5; --surface: #f1f1f1; --raised: #e6e6e6; --hover: #ebebeb; --line: #e2e2e2;
+  --text: #111111; --muted: #595959; --faint: #6b6b6b;
   --solid: #0f0f0f; --on-solid: #ffffff;
-  --bubble: #f2f2f2; --bubble-user: #0f0f0f; --on-bubble-user: #ffffff;
-  --warn: #9a6a00; --warn-bg: #fbf2dc; --ok: #1f7a52; --danger: #c0352b;
-  --mention: #2563c9; --shadow: 0 12px 40px rgb(0 0 0 / 0.16);
+  --bubble: #f0f0f0; --bubble-user: #0f0f0f; --on-bubble-user: #ffffff;
+  --warn: #855a00; --warn-bg: #fbf2dc; --ok: #186a45; --danger: #b3261c;
+  --mention: #1d55b8; --shadow: 0 12px 40px rgb(0 0 0 / 0.16);
   color-scheme: light;
+}
+/* Before the app has read your theme setting, follow the Mac's own appearance, so a light Mac never opens
+   with a dark flash. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --bg: #ffffff; --side: #f5f5f5; --surface: #f1f1f1; --raised: #e6e6e6; --hover: #ebebeb; --line: #e2e2e2;
+    --text: #111111; --muted: #595959; --faint: #6b6b6b;
+    --solid: #0f0f0f; --on-solid: #ffffff;
+    --bubble: #f0f0f0; --bubble-user: #0f0f0f; --on-bubble-user: #ffffff;
+    --warn: #855a00; --warn-bg: #fbf2dc; --ok: #186a45; --danger: #b3261c;
+    --mention: #1d55b8; --shadow: 0 12px 40px rgb(0 0 0 / 0.16);
+    color-scheme: light;
+  }
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -380,9 +394,21 @@ label.check.small { font-size: 12.500px; margin: 0; }
 /* A black Bot would vanish on the dark theme, so there it is drawn white with dark eyes. */
 :root:not([data-theme="light"]) .avatar.inky .face-fill { fill: #f2f2f2; }
 :root:not([data-theme="light"]) .avatar.inky .eyes-move { fill: #111111; }
-/* A working Bot looks around, as the reference's faces do. */
-@keyframes glance { from { translate: -6px 8px; } to { translate: -20px 14px; } }
-@media (prefers-reduced-motion: no-preference) { .face.busy .avatar .eyes-move { animation: glance 1.6s ease-in-out infinite alternate; } }
+/* The faces are alive: each breathes with a soft squash and stretch, blinks and glances about in its own time.
+   A working Bot bobs and looks around busily. Nothing moves for someone who asked for reduced motion. */
+@keyframes breathe { from { transform: rotate(-2.4deg) scale(0.985, 1.035); } to { transform: rotate(2.4deg) scale(1.04, 0.98); } }
+@keyframes bob { from { transform: translateY(0) rotate(-3deg) scale(0.98, 1.04); } to { transform: translateY(-7%) rotate(3deg) scale(1.04, 0.97); } }
+@keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
+@keyframes look { 0%, 34%, 100% { translate: 0 0; } 42%, 58% { translate: -11px 7px; } 66%, 82% { translate: 2px 3px; } }
+@keyframes busy-look { 0%, 100% { translate: -4px 6px; } 30% { translate: -22px 12px; } 60% { translate: 2px 0; } 80% { translate: -12px 14px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .avatar:not(.still) { animation: breathe var(--breath, 3s) ease-in-out var(--delay, 0s) infinite alternate; transform-origin: 50% 100%; }
+  .avatar:not(.still) .eyes-blink { animation: blink var(--blink, 4.6s) linear var(--delay, 0s) infinite; transform-box: fill-box; transform-origin: center; }
+  .avatar:not(.still) .eyes-move { animation: look var(--look, 8s) ease-in-out var(--delay, 0s) infinite; }
+  .face.busy .avatar { animation: bob 0.75s ease-in-out infinite alternate; }
+  .face.busy .avatar .eyes-move { animation: busy-look 2.6s ease-in-out infinite; }
+  .face.busy .avatar .eyes-blink { animation-duration: 2.2s; }
+}
 .shape-row.shapes { max-width: 250px; }
 /* Create New Bot: a large face, the name in a centred field, shapes in two rows of four, colours in two rows. */
 .identity { gap: 16px; padding: 6px 0 4px; }
@@ -405,3 +431,45 @@ label.check.small { font-size: 12.500px; margin: 0; }
 /* Message field: one rounded box whose "+" and microphone are quiet circles, the voice button solid. */
 .composer { border-color: transparent; background: var(--surface); border-radius: 24px; }
 .composer:focus-within { border-color: var(--line); }
+
+/* Pictures in a conversation: workspace images a Bot saved or you sent. */
+.pictures { display: flex; flex-wrap: wrap; gap: 8px; align-self: flex-start; max-width: 100%; }
+.msg.user .pictures { margin-top: 6px; }
+.msg.user + .pictures, .msg.user .pictures { align-self: flex-end; }
+.picture { padding: 0; border: 0; border-radius: 14px; overflow: hidden; background: var(--surface); display: block; cursor: zoom-in; line-height: 0; }
+.picture img { display: block; height: 150px; width: auto; max-width: 260px; object-fit: cover; }
+.pictures.one .picture img { height: auto; max-height: 320px; max-width: min(420px, 100%); min-height: 60px; min-width: 60px; }
+.picture:hover { filter: brightness(0.94); }
+.picture-gone { font-size: 13px; color: var(--muted); padding: 6px 10px; border-radius: 10px; background: var(--surface); }
+.lightbox { background: rgb(0 0 0 / 0.86); cursor: zoom-out; z-index: 30; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; }
+.lightbox img { max-width: 94vw; max-height: 86vh; border-radius: 10px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.6); }
+.lightbox-name { color: #d6d6d6; font-size: 13px; font-family: var(--mono); }
+.file-picture { max-width: 100%; border-radius: 12px; display: block; }
+
+/* ---- Legibility pass (2026-11-25): larger text and firmer greys, measured, for both themes ---- */
+/* The thin "antialiased" rendering made light text on dark look faint; the system's own rendering is firmer. */
+body { font-size: 15px; line-height: 1.5; -webkit-font-smoothing: auto; }
+code, pre { font-size: 13px; }
+.small, .bot-preview, .hint-text, .card-reason, .copyable, .crumbs { font-size: 13.5px; }
+.bot-name { font-size: 15px; font-weight: 600; }
+.bot-time { font-size: 12.5px; color: var(--faint); }
+.section-name { font-size: 12px; color: var(--muted); }
+.stamp, .divider, .card-label { font-size: 13px; }
+.tag { font-size: 12.5px; }
+.msg.user .tag.via { opacity: 0.78; }
+.trace, .decided { font-size: 14px; }
+.trace summary code, .decided code, .activity-detail { color: var(--faint); }
+.activity { font-size: 14px; }
+.pill, .label-chip { font-size: 12px; }
+.label-chip { padding: 1px 6px; }
+.side-link { font-size: 14.5px; color: var(--muted); }
+.side-search { font-size: 14px; color: var(--muted); }
+.tile-name { font-size: 13px; }
+h3 { font-size: 14px; }
+.form > label:not(.toggle-row):not(.check), .two > label, label.field, .form > label.field { font-size: 13.5px; }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+.chat header .pill, .chat header button.pill { font-size: 13.5px; color: var(--text); }
+.suggest-kind { font-size: 12px; }
+.settings nav button, .tabs button:not(.close), .seg button { font-size: 14px; }
+.settings nav button.on, .tabs button.on, .seg button.on { color: var(--text); }
+.fold > summary { font-size: 14px; }

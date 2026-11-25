@@ -130,11 +130,11 @@ struct PairingView: View {
 /// Bots drifting around the edges of the welcome screen, some half off it.
 private struct FloatingBots: View {
     private let bots: [(color: String, shape: String, x: CGFloat, y: CGFloat, size: CGFloat, tilt: Double)] = [
-        ("#6fc16d", "circle", 0.20, 0.17, 62, -8),
-        ("#e3a637", "square", 0.80, 0.25, 58, 12),
-        ("#d5534a", "hex", 0.07, 0.69, 64, -14),
-        ("#5f8df0", "cloud", 0.95, 0.75, 70, 8),
-        ("#de5598", "blob", 0.50, 0.985, 78, 0),
+        ("#00c96f", "circle", 0.20, 0.17, 62, -8),
+        ("#ff9800", "square", 0.80, 0.25, 58, 12),
+        ("#ff2a3f", "hex", 0.07, 0.69, 64, -14),
+        ("#1285ff", "cloud", 0.95, 0.75, 70, 8),
+        ("#ff309d", "blob", 0.50, 0.985, 78, 0),
     ]
     var body: some View {
         GeometryReader { area in

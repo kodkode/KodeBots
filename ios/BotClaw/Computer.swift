@@ -121,7 +121,9 @@ struct FileView: View {
                 if let file {
                     Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file) + (file.truncated && !file.binary ? " · showing the beginning" : ""))
                         .font(.tiny).foregroundStyle(Theme.muted)
-                    if file.binary {
+                    if file.image {
+                        PictureStrip(paths: [path])
+                    } else if file.binary {
                         Text("This file is not text, so it cannot be shown here. It is in the Bots' workspace on your Mac.").font(.reading).foregroundStyle(Theme.muted)
                     } else if file.content.isEmpty {
                         Text("The file is empty.").font(.reading).foregroundStyle(Theme.muted)

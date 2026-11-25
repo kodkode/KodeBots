@@ -18,6 +18,7 @@ import { resolveInWorkspace } from "./sandbox.ts";
 import { describeSchedule, nextRun, scheduleSchema } from "./schedule.ts";
 import { runRoutine, type Routine } from "./scheduler.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
+import { privatePath, readPicture, sniffImage } from "./pictures.ts";
 
 // What the app can be asked to do. Two doors lead here: the web server on this Mac (index.ts), which serves
 // every route to this Mac's own browser tabs, and the phone door (mobile.ts), which serves a named few.
@@ -26,7 +27,7 @@ export const PORT = Number(process.env.PORT ?? 8787);
 
 // Claude model ids; other providers take whatever model name the user types.
 const CLAUDE_MODELS = ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"];
-const COLORS = ["#5f8df0", "#8b5cf6", "#6fc16d", "#e07f2e", "#de5598", "#6cb3a4", "#e3a637", "#d5534a", "#8a6a3c", "#777777"];
+const COLORS = ["#1285ff", "#9359ff", "#00c96f", "#ff6a00", "#ff309d", "#04bba8", "#ff9800", "#ff2a3f", "#94633d", "#777777"];
 const SHAPE_NAMES = ["circle", "blob", "square", "pill", "triangle", "hex", "cloud", "drop", "sparkle", "clover", "bloom", "splat", "pentagon"] as const;
 
 export class HttpError extends Error {
@@ -95,13 +96,6 @@ const AVATARS = path.join(DATA_DIR, "avatars");
 fs.mkdirSync(AVATARS, { recursive: true });
 // Only real raster images are accepted, judged by their first bytes, and they are served back with that
 // fixed type: a Bot or a web page cannot smuggle a script or SVG into the app this way.
-function sniffImage(b: Buffer): ImageInput["mediaType"] | null {
-  if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
-  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
-  if (b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP") return "image/webp";
-  if (b.subarray(0, 4).toString() === "GIF8") return "image/gif";
-  return null;
-}
 export async function rawBody(req: http.IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -133,12 +127,6 @@ function botSummary(b: BotRow) {
     lastTs: last?.ts ?? 0,
     unread: !!last && last.ts > b.read_at && !(last.kind === "user" && d.origin === "chat"),
   };
-}
-
-/** True for a path inside the workspace that a phone is not shown: anything hidden (".config", ".ssh") and the shell's Library. */
-function keptFromPhone(rel: string) {
-  const parts = rel.split(path.sep).filter((x) => x && x !== ".");
-  return parts.some((x) => x.startsWith(".")) || parts[0] === "Library";
 }
 
 /** Who is asking: this Mac's own browser tab, or a paired phone. A few routes answer a phone more narrowly. */
@@ -540,18 +528,28 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       // The workspace is also the home folder of the Bots' shell, so tools keep their own settings and sign-in
       // tokens there in hidden files and under Library. A phone is shown the work, not those.
       const phone = who.via === "phone";
-      if (phone && keptFromPhone(path.relative(fs.realpathSync(WORKSPACE), p))) throw new Error("That part of the workspace can only be opened on the Mac.");
+      if (phone && privatePath(path.relative(fs.realpathSync(WORKSPACE), p))) throw new Error("That part of the workspace can only be opened on the Mac.");
       if (fs.statSync(p).isDirectory()) {
         const entries = listDir(rel);
-        return { dir: true, entries: phone ? entries.filter((e) => !keptFromPhone(path.join(path.relative(fs.realpathSync(WORKSPACE), p), e.name))) : entries };
+        return { dir: true, entries: phone ? entries.filter((e) => !privatePath(path.join(path.relative(fs.realpathSync(WORKSPACE), p), e.name))) : entries };
       }
       const size = fs.statSync(p).size;
       const buf = fs.readFileSync(p).subarray(0, 100_000);
       const binary = buf.includes(0);
-      return { dir: false, size, binary, truncated: size > buf.length, content: binary ? "" : buf.toString("utf8") };
+      return { dir: false, size, binary, truncated: size > buf.length, content: binary ? "" : buf.toString("utf8"), image: !!sniffImage(buf) };
     } catch (e) {
       throw new HttpError(400, e instanceof Error ? e.message : "cannot read");
     }
+  }],
+
+  // An image from the workspace, for a chat or the file viewer. Images only, judged by their bytes and served
+  // with that fixed type: a text file, a web page or an SVG is never handed to a browser this way.
+  ["files.image", "GET", /^\/api\/files\/image$/, (_m, _req, url, who): Raw => {
+    const rel = url.searchParams.get("path") ?? "";
+    if (who.via === "phone" && privatePath(path.normalize(rel))) throw new HttpError(404, "no picture");
+    const pic = readPicture(rel);
+    if (!pic) throw new HttpError(404, "no picture");
+    return { raw: pic.raw, type: pic.type, cache: "private, max-age=600" };
   }],
 
   // Pictures and files. These carry bytes, not JSON.

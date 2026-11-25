@@ -1,8 +1,8 @@
 import SwiftUI
 import PhotosUI
 
-/// Black first, as in the reference's picker, then the ten the Mac offers.
-let botColors = ["#111111", "#8a6a3c", "#d5534a", "#e07f2e", "#e3a637", "#6fc16d", "#6cb3a4", "#5f8df0", "#8b5cf6", "#de5598", "#777777"]
+/// The reference's own colours, sampled from its picker: black first, then ten vivid ones. The same list as the Mac's.
+let botColors = ["#111111", "#94633d", "#ff2a3f", "#ff6a00", "#ff9800", "#00c96f", "#04bba8", "#1285ff", "#9359ff", "#ff309d", "#777777"]
 let botShapes = BotShapes.names
 
 /// The part of a Bot that the setup form edits.
@@ -41,7 +41,7 @@ struct AvatarPicker: View {
         VStack(spacing: 28) {
             AvatarView(color: color, shape: shape, size: 148, picture: picture).padding(.top, 4)
             if let name {
-                TextField("Name your Bot", text: name).multilineTextAlignment(.center)
+                TextField("", text: name, prompt: Text("Name your Bot").foregroundStyle(Theme.faint)).multilineTextAlignment(.center)
                     .font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text).submitLabel(.done)
                     .padding(.vertical, 17).padding(.horizontal, 16)
                     .background(onSheet ? Theme.sheetField : Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -52,8 +52,8 @@ struct AvatarPicker: View {
                     HStack(spacing: 8) {
                         ForEach(botShapes[start..<min(start + 5, botShapes.count)], id: \.self) { s in
                             Button { change(nil, s) } label: {
-                                AvatarView(color: color, shape: s, size: 40)
-                                    .overlay { if shape == s && picture == nil { BotShape(name: s).stroke(Theme.faint.opacity(0.7), lineWidth: 2).scaleEffect(1.32) } }
+                                AvatarView(color: color, shape: s, size: 40, alive: false)
+                                    .overlay { if shape == s && picture == nil { BotShape(name: s).stroke(Theme.trim.opacity(0.7), lineWidth: 2).scaleEffect(1.32) } }
                                     .frame(width: 54, height: 54).contentShape(Rectangle())
                             }
                             .accessibilityLabel("Shape: \(s)").accessibilityAddTraits(shape == s ? .isSelected : [])
@@ -67,8 +67,8 @@ struct AvatarPicker: View {
                         ForEach(row, id: \.self) { c in
                             Button { change(c, nil) } label: {
                                 Circle().fill(Color(hex: c)).frame(width: 27, height: 27)
-                                    .overlay { if c == "#111111" { Circle().strokeBorder(Theme.faint.opacity(0.5), lineWidth: 1) } }
-                                    .overlay { if color.lowercased() == c { Circle().stroke(Theme.faint.opacity(0.7), lineWidth: 2).padding(-5) } }
+                                    .overlay { if c == "#111111" { Circle().strokeBorder(Theme.trim.opacity(0.5), lineWidth: 1) } }
+                                    .overlay { if color.lowercased() == c { Circle().stroke(Theme.trim.opacity(0.7), lineWidth: 2).padding(-5) } }
                                     .frame(width: 40, height: 40).contentShape(Rectangle())
                             }
                             .accessibilityLabel("Colour \(c)").accessibilityAddTraits(color.lowercased() == c ? .isSelected : [])
@@ -409,7 +409,7 @@ struct BotDetailsView: View {
                                         if !skill.description.isEmpty { Text(skill.description).font(.tiny).foregroundStyle(Theme.muted).lineLimit(openSkill == skill.id ? nil : 1) }
                                     }
                                     Spacer(minLength: 8)
-                                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.faint)
+                                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.trim)
                                         .rotationEffect(.degrees(openSkill == skill.id ? 90 : 0))
                                 }
                                 .contentShape(Rectangle())

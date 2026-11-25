@@ -10,10 +10,14 @@ enum Theme {
     /// Soft fill for grouped rows, fields and quiet pills.
     static let surface = pair(0xf4f4f4, 0x232323)
     static let raised = pair(0xe9e9e9, 0x303030)
-    static let line = pair(0xe9e9e9, 0x2e2e2e)
-    static let text = pair(0x0f0f0f, 0xececec)
-    static let muted = pair(0x8a8a8a, 0x8e8e8e)
-    static let faint = pair(0xb8b8b8, 0x5e5e5e)
+    static let line = pair(0xe6e6e6, 0x333333)
+    static let text = pair(0x0f0f0f, 0xf0f0f0)
+    /// Secondary text. Chosen by measured contrast: at least 4.5:1 on every surface it sits on, in both themes.
+    static let muted = pair(0x5c5c5c, 0xb0b0b0)
+    /// The quietest text (times, placeholders): still readable, 4.5:1 or better on the page and on groups.
+    static let faint = pair(0x6e6e6e, 0x989898)
+    /// Not text: rings round a chosen shape, chevrons, hairline marks.
+    static let trim = pair(0xb4b4b4, 0x6a6a6a)
     /// Primary pill and send button.
     static let solid = pair(0x0a0a0a, 0xf2f2f2)
     static let onSolid = pair(0xffffff, 0x161616)
@@ -21,23 +25,23 @@ enum Theme {
     static let bubbleUser = pair(0x0f0f0f, 0x3d3d3d)
     static let onBubbleUser = pair(0xffffff, 0xf5f5f5)
     /// Cards inside a chat: white on the light page, a step up from the page on the dark one.
-    static let card = pair(0xffffff, 0x222222)
+    static let card = pair(0xffffff, 0x272727)
     /// Round buttons and the message field, which float above the page.
-    static let float = pair(0xffffff, 0x2a2a2a)
+    static let float = pair(0xffffff, 0x2c2c2c)
     /// The page behind a sheet's content (Create New Bot, Settings).
-    static let sheet = pair(0xf1f1f1, 0x1d1d1d)
+    static let sheet = pair(0xf1f1f1, 0x1b1b1b)
     /// The field inside a sheet, a step darker than the sheet.
-    static let sheetField = pair(0xe4e4e4, 0x2c2c2c)
+    static let sheetField = pair(0xe4e4e4, 0x2e2e2e)
     static let unread = pair(0x5a6fe0, 0x7f97ff)
     /// The dot on a Bot's face while it works: the reference's soft sage green.
     static let working = pair(0x6fa46c, 0x7dbb79)
     static let star = pair(0xf5a524, 0xf5a524)
-    static let warn = pair(0x9a6a00, 0xe6b65c)
+    static let warn = pair(0x855a00, 0xecbf6a)
     static let warnBg = pair(0xfbf2dc, 0x2f281a)
     static let ok = pair(0x4caf6a, 0x5fc27e)
     static let okBg = pair(0xe6f6ec, 0x1d3325)
-    static let danger = pair(0xc0352b, 0xf07f76)
-    static let mention = pair(0x2563c9, 0x7fb0ff)
+    static let danger = pair(0xb3261c, 0xf6918a)
+    static let mention = pair(0x1d55b8, 0x8dbaff)
 
     private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: dark) : UIColor(rgb: light) })
@@ -65,7 +69,7 @@ extension Font {
     static let reading = Font.system(.callout)
     /// Bot and screen names.
     static let name = Font.system(.callout, weight: .medium)
-    static let small = Font.system(.footnote)
-    static let tiny = Font.system(.caption)
+    static let small = Font.system(.subheadline)
+    static let tiny = Font.system(.footnote)
     static let mono = Font.system(.caption, design: .monospaced)
 }

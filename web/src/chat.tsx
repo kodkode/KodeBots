@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
-import { Avatar, Icon, Md, timeLabel } from "./ui.tsx";
+import { Pictures, isImageName, Avatar, Icon, Md, timeLabel } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
 
 const TOOL_LABEL: Record<string, string> = {
@@ -29,11 +29,12 @@ export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: B
           {d.origin === "bot" && <div className="tag">From {d.from}</div>}
           {d.via && <div className="tag via">via {d.via}</div>}
           {withMentions(d.text)}
-          {d.files?.length > 0 && <div className="filecards">{d.files.map((f: string) => <span className="filecard" key={f}><span className="filecard-icon"><Icon name="file" size={15} /></span>{f.replace(/^uploads\/[a-z0-9]+-/, "")}</span>)}</div>}
+          {d.files?.some(isImageName) && <Pictures paths={d.files.filter(isImageName)} />}
+          {d.files?.some((f: string) => !isImageName(f)) && <div className="filecards">{d.files.filter((f: string) => !isImageName(f)).map((f: string) => <span className="filecard" key={f}><span className="filecard-icon"><Icon name="file" size={15} /></span>{f.replace(/^uploads\/[a-z0-9]+-/, "")}</span>)}</div>}
         </div>
       );
     case "assistant":
-      return <div className="msg bot"><Md>{d.text}</Md></div>;
+      return <><div className="msg bot"><Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}</>;
     case "handoff":
       return (
         <div className="msg bot handoff">
@@ -45,6 +46,7 @@ export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: B
       return <details className="trace"><summary>Thought</summary><div className="trace-body">{d.text}</div></details>;
     case "tool":
       return (
+        <>
         <details className={"trace " + d.status}>
           <summary>
             <span>{d.status === "running" ? "Working" : d.status === "error" ? "Did not finish" : TOOL_LABEL[d.tool] ?? d.tool}</span>
@@ -53,6 +55,8 @@ export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: B
           </summary>
           {d.output && <pre>{d.output}</pre>}
         </details>
+        {d.pics?.length > 0 && <Pictures paths={d.pics} />}
+        </>
       );
     case "approval": {
       if (d.status !== "pending") {

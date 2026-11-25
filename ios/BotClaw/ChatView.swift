@@ -249,7 +249,7 @@ struct Composer: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let above { above }
                 HStack(alignment: .bottom, spacing: 2) {
-                    TextField(placeholder, text: $draft, axis: .vertical)
+                    TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(Theme.faint), axis: .vertical)
                         .lineLimit(1...6).focused($typing).font(.callout).foregroundStyle(Theme.text)
                         .padding(.leading, 18).padding(.trailing, 4).padding(.vertical, 14)
                     if let dictate, dictating || !ready || text.isEmpty {
@@ -313,11 +313,14 @@ struct ItemRow: View {
         switch item.kind {
         case "user":
             if item.origin == "chat" || item.origin == nil {
+                // Photos you sent show as pictures above the message; other files stay as named chips inside it.
+                let photos = item.files.filter { PictureStore.isImage($0) }
+                if !photos.isEmpty { PictureStrip(paths: photos, trailing: true) }
                 Bubble(mine: true) {
                     VStack(alignment: .leading, spacing: 2) {
-                        if let via = item.via { Text("via \(via)").font(.caption2).opacity(0.6) }
+                        if let via = item.via { Text("via \(via)").font(.caption).opacity(0.78) }
                         Text(item.text ?? "")
-                        ForEach(item.files, id: \.self) { path in
+                        ForEach(item.files.filter { !PictureStore.isImage($0) }, id: \.self) { path in
                             NavigationLink(value: Route.file(path)) { FileChip(path: path) }.buttonStyle(.plain)
                         }
                     }
@@ -330,10 +333,11 @@ struct ItemRow: View {
                     Text(item.text ?? "").font(.reading).foregroundStyle(Theme.text)
                 }
                 .padding(.horizontal, 13).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.faint.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.trim.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             }
         case "assistant":
             Bubble(mine: false) { MarkdownText(item.text ?? "") }
+            if !item.pics.isEmpty { PictureStrip(paths: item.pics) }
         case "handoff":
             Bubble(mine: false) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -346,6 +350,7 @@ struct ItemRow: View {
         case "tool":
             TraceRow(label: item.status == "running" ? "Working" : item.status == "error" ? "Did not finish" : (toolLabels[item.tool ?? ""] ?? item.tool ?? ""),
                      detail: item.summary, failed: item.status == "error", body: item.output, cut: item.outputTruncated)
+            if !item.pics.isEmpty { PictureStrip(paths: item.pics) }
         case "approval":
             if item.status == "pending" { ApprovalCard(item: item) } else {
                 HStack(spacing: 5) {
@@ -402,7 +407,7 @@ struct ApprovalCard: View {
                 Button("Deny") { Task { await model.decide(item.id, allow: false) } }.buttonStyle(PillButtonStyle())
             }
             .padding(.top, 2)
-            Text("To always allow this, answer on the Mac.").font(.caption2).foregroundStyle(Theme.faint)
+            Text("To always allow this, answer on the Mac.").font(.tiny).foregroundStyle(Theme.faint)
         }
         .chatCard()
     }
@@ -435,7 +440,7 @@ struct SecureFormCard: View {
                 Button("Cancel") { Task { busy = true; _ = await model.answerForm(item.id, cancel: true); busy = false } }.buttonStyle(PillButtonStyle()).disabled(busy)
             }
             .padding(.top, 2)
-            Text("Used for this sign-in only. To save the login for next time, answer on the Mac.").font(.caption2).foregroundStyle(Theme.faint)
+            Text("Used for this sign-in only. To save the login for next time, answer on the Mac.").font(.tiny).foregroundStyle(Theme.faint)
         }
         .chatCard()
     }
@@ -473,7 +478,7 @@ struct TraceRow: View {
             Button { withAnimation(.snappy(duration: 0.18)) { open.toggle() } } label: {
                 HStack(spacing: 6) {
                     if hasMore {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.faint)
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.trim)
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
                     Text(label).font(.small).foregroundStyle(failed ? Theme.danger : Theme.muted)

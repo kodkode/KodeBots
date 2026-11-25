@@ -262,7 +262,7 @@ struct LinkRow: View {
             Text(title).font(.reading).foregroundStyle(Theme.text).lineLimit(1)
             Spacer(minLength: 8)
             if !detail.isEmpty { Text(detail).font(.tiny).foregroundStyle(Theme.muted).lineLimit(1) }
-            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.faint)
+            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.trim)
         }
         .padding(.horizontal, 16).padding(.vertical, 15)
         .contentShape(Rectangle())

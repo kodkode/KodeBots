@@ -121,6 +121,8 @@ struct ChatItem: Identifiable, Hashable {
     var output: String?
     var outputTruncated = false
     var files: [String] = []
+    /// Workspace images this step saved or this reply names; the chat shows them.
+    var pics: [String] = []
 }
 
 extension ChatItem: Decodable {
@@ -129,7 +131,7 @@ extension ChatItem: Decodable {
         case botId = "bot_id", groupId = "group_id"
     }
     enum DataKeys: String, CodingKey {
-        case text, origin, routineName, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files
+        case text, origin, routineName, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -147,6 +149,7 @@ extension ChatItem: Decodable {
         reason = string(.reason); warning = string(.warning); site = string(.site); output = string(.output)
         outputTruncated = d.flag(.outputTruncated)
         files = (try? d.decode([String].self, forKey: .files)) ?? []
+        pics = (try? d.decode([String].self, forKey: .pics)) ?? []
     }
 }
 
@@ -264,11 +267,12 @@ struct FileListing: Decodable {
     let binary: Bool
     let truncated: Bool
     let content: String
-    enum CodingKeys: String, CodingKey { case dir, entries, size, binary, truncated, content }
+    let image: Bool
+    enum CodingKeys: String, CodingKey { case dir, entries, size, binary, truncated, content, image }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         dir = c.flag(.dir); entries = (try? c.decode(LenientList<Entry>.self, forKey: .entries))?.values ?? []
-        size = c.number(.size); binary = c.flag(.binary); truncated = c.flag(.truncated); content = c.text(.content)
+        size = c.number(.size); binary = c.flag(.binary); truncated = c.flag(.truncated); content = c.text(.content); image = c.flag(.image)
     }
 }
 

@@ -236,6 +236,23 @@ console.log("-- Bot behaviour (mock model)");
         fsMod.rmSync(hiddenDir, { recursive: true, force: true });
         check("a phone is not shown the hidden files of the Bots' home folder", hiddenOpen.length === 0 && onMac === 200
           && !rootList.some((e: any) => e.name.startsWith(".") || e.name === "Library"), `${hiddenOpen.join(", ")} mac:${onMac}`);
+        // Images: only real ones, only from the workspace, and never from its hidden corners for a phone.
+        const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+        fsMod.mkdirSync(`${DATA_DIR}/workspace/.phone-pics`, { recursive: true });
+        fsMod.writeFileSync(`${DATA_DIR}/workspace/phone-check.png`, png);
+        fsMod.writeFileSync(`${DATA_DIR}/workspace/.phone-pics/hidden.png`, png);
+        fsMod.writeFileSync(`${DATA_DIR}/workspace/phone-check-fake.png`, "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>");
+        const img = (p: string) => phone("GET", `/m/api/files/image?path=${encodeURIComponent(p)}`, token);
+        const good = await img("phone-check.png");
+        const refused: string[] = [];
+        for (const p of [".phone-pics/hidden.png", "phone-check-fake.png", "../../botclaw.db", "/etc/passwd", "mock-note.txt", ""]) {
+          const r = await img(p);
+          if (r.status !== 404 && r.status !== 400) refused.push(`${p || "(empty)"} ${r.status}`);
+        }
+        const fakeOnMac = await status("/api/files/image?path=phone-check-fake.png");
+        for (const f of ["phone-check.png", "phone-check-fake.png"]) fsMod.rmSync(`${DATA_DIR}/workspace/${f}`, { force: true });
+        fsMod.rmSync(`${DATA_DIR}/workspace/.phone-pics`, { recursive: true, force: true });
+        check("the image route serves real workspace images and nothing else", good.status === 200 && refused.length === 0 && fakeOnMac === 404, `${good.status} ${refused.join(", ")} mac:${fakeOnMac}`);
         const before = (await call("GET", "/api/state")).json.settings;
         check("a phone can read usage and set the daily cap, but not the Mac's appearance",
           (await phone("GET", "/m/api/usage", token)).status === 200

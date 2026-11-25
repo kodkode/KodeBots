@@ -164,7 +164,7 @@ struct NewGroupSheet: View {
                                         if picked.first == bot.id { LabelChip(text: "answers first") }
                                         Spacer(minLength: 8)
                                         Image(systemName: picked.contains(bot.id) ? "checkmark.circle.fill" : "circle")
-                                            .font(.system(size: 22)).foregroundStyle(picked.contains(bot.id) ? Theme.text : Theme.faint)
+                                            .font(.system(size: 22)).foregroundStyle(picked.contains(bot.id) ? Theme.text : Theme.trim)
                                     }
                                     .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
                                 }
