@@ -8,3 +8,4 @@ web/dist
 ios/build
 ios/*.xcodeproj
 ios/build-device
+.DS_Store
