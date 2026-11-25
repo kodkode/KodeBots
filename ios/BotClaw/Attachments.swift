@@ -26,8 +26,8 @@ struct AttachButton: View {
             if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take a photo", systemImage: "camera") { showCamera = true } }
             Button("Choose a file", systemImage: "folder") { showFiles = true }
         } label: {
-            Image(systemName: "plus").font(.system(size: 17, weight: .medium)).foregroundStyle(room > 0 ? Theme.text : Theme.faint)
-                .frame(width: 40, height: 44).contentShape(Rectangle())
+            Image(systemName: "plus").font(.system(size: 19, weight: .regular)).foregroundStyle(room > 0 ? Theme.text : Theme.faint)
+                .frame(width: 50, height: 50).background(Circle().fill(Theme.float).floatShadow()).contentShape(Circle())
         }
         .disabled(room <= 0)
         .accessibilityLabel("Attach a photo or a file")
@@ -115,7 +115,7 @@ struct AttachmentStrip: View {
                         .accessibilityLabel("Sending to your Mac")
                 }
             }
-            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 2)
+            .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 0)
         }
     }
 }

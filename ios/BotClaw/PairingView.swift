@@ -58,7 +58,8 @@ struct PairingView: View {
 
     /// The typed-in route: the three values the Mac shows next to its QR code.
     private var details: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            SheetHeader(title: "Connect to your Mac") { typingIn = false }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Type in what the Mac shows under Settings, Phone, Pair a phone.")
@@ -70,31 +71,31 @@ struct PairingView: View {
                     field("Pairing code") {
                         TextField("From the Mac", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().font(.system(.callout, design: .monospaced))
                     }
-                    Button { Task { await lookUp() } } label: {
-                        HStack(spacing: 8) { if busy { ProgressView().tint(Theme.onSolid) }; Text("Continue") }
-                    }
-                    .buttonStyle(PillButtonStyle(kind: .primary, wide: true)).disabled(!ready || busy).padding(.top, 4)
                     Text("Nothing is sent anywhere except to your Mac.").font(.small).foregroundStyle(Theme.faint).frame(maxWidth: .infinity)
                 }
-                .padding(20)
+                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
             }
-            .background(Theme.bg)
-            .navigationTitle("Connect to your Mac")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { typingIn = false } } }
-            .alert("Does this match your Mac?", isPresented: Binding(get: { check != nil }, set: { if !$0 { check = nil } })) {
-                Button("It matches") {
-                    if let check { Task { await finish(host: host.trimmingCharacters(in: .whitespaces), port: Int(port) ?? 0, fingerprint: check.fingerprint, code: code) } }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Check code: \(check?.short ?? "")\n\nThe Mac shows the same code under “Check on the phone”. If they differ, cancel: something else answered at that address.")
-            }
-            .alert("KodeBots", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: { Text(problem ?? "") }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .tint(Theme.text)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button { Task { await lookUp() } } label: {
+                HStack(spacing: 8) { if busy { ProgressView().tint(Theme.onSolid) }; Text("Continue") }
+            }
+            .buttonStyle(PillButtonStyle(kind: .primary, wide: true)).disabled(!ready || busy)
+            .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 12).background(Theme.sheet)
+        }
+        .alert("Does this match your Mac?", isPresented: Binding(get: { check != nil }, set: { if !$0 { check = nil } })) {
+            Button("It matches") {
+                if let check { Task { await finish(host: host.trimmingCharacters(in: .whitespaces), port: Int(port) ?? 0, fingerprint: check.fingerprint, code: code) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Check code: \(check?.short ?? "")\n\nThe Mac shows the same code under “Check on the phone”. If they differ, cancel: something else answered at that address.")
+        }
+        .alert("KodeBots", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(problem ?? "") }
+        .sheetStyle()
         .presentationDetents([.large])
     }
 

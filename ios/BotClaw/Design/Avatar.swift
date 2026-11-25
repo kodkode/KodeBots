@@ -49,14 +49,26 @@ struct AvatarView: View {
     var size: CGFloat = 36
     /// A picture chosen for the Bot. It fills the Bot's shape in place of the face, as on the Mac.
     var picture: UIImage? = nil
+    /// False for the plain shapes in the shape picker.
+    var eyes = true
+    @Environment(\.colorScheme) private var scheme
+
+    /// A black Bot would vanish on the dark page, so there it is drawn white with dark eyes.
+    private var flipped: Bool {
+        guard scheme == .dark else { return false }
+        var value: UInt64 = 0
+        Scanner(string: color.trimmingCharacters(in: CharacterSet(charactersIn: "#"))).scanHexInt64(&value)
+        let r = Double((value >> 16) & 0xff), g = Double((value >> 8) & 0xff), b = Double(value & 0xff)
+        return 0.299 * r + 0.587 * g + 0.114 * b < 40
+    }
 
     var body: some View {
         ZStack {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFill().frame(width: size, height: size).clipShape(BotShape(name: shape))
             } else {
-                BotShape(name: shape).fill(Color(hex: color))
-                BotEyes(name: shape).fill(.white)
+                BotShape(name: shape).fill(flipped ? Color(hex: "#f2f2f2") : Color(hex: color))
+                if eyes { BotEyes(name: shape).fill(flipped ? Color(hex: "#111111") : .white) }
             }
         }
         .frame(width: size, height: size)

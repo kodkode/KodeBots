@@ -1,7 +1,8 @@
 import SwiftUI
 import PhotosUI
 
-let botColors = ["#8a6a3c", "#d5534a", "#e07f2e", "#e3a637", "#6fc16d", "#6cb3a4", "#5f8df0", "#8b5cf6", "#de5598", "#777777"]
+/// Black first, as in the reference's picker, then the ten the Mac offers.
+let botColors = ["#111111", "#8a6a3c", "#d5534a", "#e07f2e", "#e3a637", "#6fc16d", "#6cb3a4", "#5f8df0", "#8b5cf6", "#de5598", "#777777"]
 let botShapes = ["circle", "blob", "square", "pill", "triangle", "hex", "cloud", "drop"]
 
 /// The part of a Bot that the setup form edits.
@@ -25,35 +26,53 @@ struct BotValues: Equatable {
     }
 }
 
-/// Big face, colour row, shape row: the same picker when creating a Bot and when changing one.
+/// A Bot's look, laid out as in the reference's "Create New Bot": a large face, the name in a grey pill,
+/// the eight shapes in two rows of four, then the colours in two rows. Used when creating a Bot and when editing one.
 struct AvatarPicker: View {
     let color: String
     let shape: String
     var picture: UIImage? = nil
+    /// The name field under the face. Left out where the name is edited elsewhere.
+    var name: Binding<String>? = nil
     let change: (_ color: String?, _ shape: String?) -> Void
+    @Environment(\.onSheet) private var onSheet
 
     var body: some View {
-        VStack(spacing: 16) {
-            AvatarView(color: color, shape: shape, size: 92, picture: picture)
-            HStack(spacing: 0) {
-                ForEach(botColors, id: \.self) { c in
-                    Button { change(c, nil) } label: {
-                        Circle().fill(Color(hex: c)).frame(width: 24, height: 24)
-                            .overlay(Circle().strokeBorder(Theme.text, lineWidth: color.lowercased() == c ? 2 : 0).padding(-4))
-                            .frame(maxWidth: .infinity, minHeight: 40)
+        VStack(spacing: 28) {
+            AvatarView(color: color, shape: shape, size: 148, picture: picture).padding(.top, 4)
+            if let name {
+                TextField("Name your Bot", text: name).multilineTextAlignment(.center)
+                    .font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text).submitLabel(.done)
+                    .padding(.vertical, 17).padding(.horizontal, 16)
+                    .background(onSheet ? Theme.sheetField : Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            VStack(spacing: 14) {
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: 18) {
+                        ForEach(botShapes[(row * 4)..<(row * 4 + 4)], id: \.self) { s in
+                            Button { change(nil, s) } label: {
+                                AvatarView(color: color, shape: s, size: 40, eyes: false)
+                                    .overlay { if shape == s && picture == nil { BotShape(name: s).stroke(Theme.faint.opacity(0.7), lineWidth: 2).scaleEffect(1.32) } }
+                                    .frame(width: 54, height: 54).contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Shape: \(s)").accessibilityAddTraits(shape == s ? .isSelected : [])
+                        }
                     }
-                    .accessibilityLabel("Colour \(c)")
                 }
             }
-            HStack(spacing: 0) {
-                ForEach(botShapes, id: \.self) { s in
-                    Button { change(nil, s) } label: {
-                        AvatarView(color: color, shape: s, size: 28)
-                            .padding(6)
-                            .background(shape == s ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .frame(maxWidth: .infinity, minHeight: 44)
+            VStack(spacing: 8) {
+                ForEach([Array(botColors.prefix(6)), Array(botColors.dropFirst(6))], id: \.self) { row in
+                    HStack(spacing: 14) {
+                        ForEach(row, id: \.self) { c in
+                            Button { change(c, nil) } label: {
+                                Circle().fill(Color(hex: c)).frame(width: 27, height: 27)
+                                    .overlay { if c == "#111111" { Circle().strokeBorder(Theme.faint.opacity(0.5), lineWidth: 1) } }
+                                    .overlay { if color.lowercased() == c { Circle().stroke(Theme.faint.opacity(0.7), lineWidth: 2).padding(-5) } }
+                                    .frame(width: 40, height: 40).contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Colour \(c)").accessibilityAddTraits(color.lowercased() == c ? .isSelected : [])
+                        }
                     }
-                    .accessibilityLabel("Shape: \(s)")
                 }
             }
         }
@@ -66,13 +85,17 @@ struct AvatarPicker: View {
 struct BotFormFields: View {
     @EnvironmentObject private var model: AppModel
     @Binding var values: BotValues
+    /// False where the name has its own field (the look picker on the Create sheet).
+    var showName = true
 
     private var provider: Provider? { model.providers.first { $0.id == values.providerId } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            FormField(label: "Name") {
-                TextField("New Bot", text: $values.name).font(.callout).fieldBox()
+            if showName {
+                FormField(label: "Name") {
+                    TextField("New Bot", text: $values.name).font(.callout).fieldBox()
+                }
             }
             FormField(label: "Job") {
                 TextField("One job: what this Bot is responsible for, where it should look, and what it must ask before doing.", text: $values.job, axis: .vertical)
@@ -144,8 +167,7 @@ struct BotDetailsView: View {
     @State private var label = ""
     @State private var saving = false
     @State private var filled = false
-    @State private var photo: PhotosPickerItem?
-    @State private var settingPicture = false
+    @State private var editingLook = false
     @FocusState private var labelFocused: Bool
     @State private var openSkill: String?
     @StateObject private var dialogs = BotDialogs()
@@ -158,25 +180,24 @@ struct BotDetailsView: View {
         ScrollView {
             if let bot {
                 VStack(alignment: .leading, spacing: 28) {
-                    look(bot)
+                    header(bot)
                     switches(bot)
-                    setup(bot)
-                    NavigationLink(value: Route.computer(bot.id)) { LinkRow(symbol: "desktopcomputer", title: "Computer", detail: "browser and files") }
-                        .buttonStyle(RowButtonStyle()).card(padding: 0)
-                    apps(bot)
                     routines
                     pages(bot)
+                    setup(bot)
+                    apps(bot)
                     memory
                     rules(bot)
                     skills
-                    footer(bot)
+                    Button("Delete Bot") { dialogs.deleting = bot }
+                        .font(.system(.callout, weight: .medium)).foregroundStyle(Theme.danger)
+                        .frame(maxWidth: .infinity).padding(.vertical, 15).card(padding: 0)
                 }
-                .padding(16).padding(.bottom, 24)
+                .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 28)
             }
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.bg)
-        .navigationTitle("Details")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .task {
@@ -184,7 +205,34 @@ struct BotDetailsView: View {
             // Only the first time: coming back from a routine or a Page must not throw away what was typed here.
             if !filled, let bot { values = BotValues(bot); label = bot.label; filled = true }
         }
-        .botDialogs(dialogs) { nav.home() }
+        .sheet(isPresented: $editingLook) { if let bot { LookSheet(bot: bot) } }
+        .onChange(of: bot?.name) { if let bot, values.name != bot.name { values.name = bot.name } }
+        // After "New chat" the fresh conversation is one step back.
+        .botDialogs(dialogs, onDeleted: { nav.home() }, onReset: { if nav.path.count > 1 { nav.path.removeLast() } })
+    }
+
+    /// The top of the profile: the Bot's face and name, then what you do most often as round buttons.
+    private func header(_ bot: Bot) -> some View {
+        VStack(spacing: 14) {
+            Button { editingLook = true } label: {
+                BotAvatar(bot: bot, size: 112).overlay(alignment: .bottomTrailing) { BotMark(bot: bot, large: true, showAttention: false) }
+            }
+            .buttonStyle(.plain).accessibilityLabel("Change how \(bot.name) looks")
+            VStack(spacing: 4) {
+                Text(bot.name).font(.system(.title2, weight: .semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+                let notes = [bot.primary ? "Primary Bot" : "", bot.label, bot.section, bot.hidden ? "Hidden" : ""].filter { !$0.isEmpty }
+                if !notes.isEmpty { Text(notes.joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.muted) }
+            }
+            HStack(alignment: .top, spacing: 0) {
+                Button { dialogs.resetting = bot } label: { QuickAction(symbol: "square.and.pencil", title: "New chat") }
+                NavigationLink(value: Route.computer(bot.id)) { QuickAction(symbol: "display", title: "Computer") }
+                Button { patch(bot, ["pinned": !bot.pinned]) } label: { QuickAction(symbol: bot.pinned ? "pin.slash" : "pin", title: bot.pinned ? "Unpin" : "Pin") }
+                Button { editingLook = true } label: { QuickAction(symbol: "paintbrush", title: "Look") }
+                Menu { BotMenuItems(bot: bot, dialogs: dialogs) } label: { QuickAction(symbol: "ellipsis", title: "More") }
+            }
+            .buttonStyle(.plain).padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func patch(_ bot: Bot, _ changes: [String: Any]) {
@@ -195,44 +243,6 @@ struct BotDetailsView: View {
         Task {
             if on, !(await Auth.confirm(reason)) { return }
             await change()
-        }
-    }
-
-    private func look(_ bot: Bot) -> some View {
-        VStack(spacing: 18) {
-            AvatarPicker(color: bot.color, shape: bot.shape, picture: model.pictures[AppModel.pictureKey(bot)]) { color, shape in
-                patch(bot, color.map { ["color": $0] } ?? ["shape": shape ?? bot.shape])
-            }
-            .task(id: AppModel.pictureKey(bot)) { await model.loadPicture(bot) }
-            // A photo fills the Bot's shape. It is cut to a small square on the phone before it is sent.
-            PhotosPicker(selection: $photo, matching: .images) {
-                Text(settingPicture ? "Sending…" : bot.avatar > 0 ? "Change picture" : "Choose a picture").font(.system(.footnote, weight: .medium))
-                    .foregroundStyle(Theme.text).padding(.horizontal, 14).padding(.vertical, 8)
-                    .overlay(Capsule().strokeBorder(Theme.line))
-            }
-            .disabled(settingPicture)
-            .onChange(of: photo) {
-                guard let item = photo else { return }
-                photo = nil
-                settingPicture = true
-                Task {
-                    defer { settingPicture = false }
-                    guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data), let jpeg = Media.avatarJPEG(image) else {
-                        model.error = "That picture could not be read."
-                        return
-                    }
-                    await model.setPicture(bot, jpeg: jpeg)
-                }
-            }
-            FormField(label: "Label") {
-                // Saved when you leave the field, as on the Mac.
-                TextField("A short tag shown next to the name, e.g. Daily", text: $label)
-                    .font(.callout).fieldBox().submitLabel(.done).focused($labelFocused)
-                    .onChange(of: labelFocused) {
-                        let text = String(label.trimmingCharacters(in: .whitespaces).prefix(24))
-                        if !labelFocused, text != bot.label { patch(bot, ["label": text]) }
-                    }
-            }
         }
     }
 
@@ -255,6 +265,15 @@ struct BotDetailsView: View {
     private func setup(_ bot: Bot) -> some View {
         let changed = values != BotValues(bot)
         return DetailSection(title: "Setup") {
+            FormField(label: "Label") {
+                // Saved when you leave the field, as on the Mac.
+                TextField("A short tag shown next to the name, e.g. Daily", text: $label)
+                    .font(.callout).fieldBox().submitLabel(.done).focused($labelFocused)
+                    .onChange(of: labelFocused) {
+                        let text = String(label.trimmingCharacters(in: .whitespaces).prefix(24))
+                        if !labelFocused, text != bot.label { patch(bot, ["label": text]) }
+                    }
+            }
             BotFormFields(values: $values)
             if values.providerId != bot.providerId || values.model != bot.model {
                 Text("Changing the model starts a new conversation. Memory carries over.").font(.small).foregroundStyle(Theme.muted)
@@ -410,19 +429,85 @@ struct BotDetailsView: View {
         }
     }
 
-    private func footer(_ bot: Bot) -> some View {
-        HStack(spacing: 8) {
-            Button("Duplicate") { Task { await model.duplicate(bot) } }.buttonStyle(PillButtonStyle())
-            Button(bot.hidden ? "Show in list" : "Hide") { patch(bot, ["hidden": !bot.hidden]) }.buttonStyle(PillButtonStyle())
-            Button("Delete Bot") { dialogs.deleting = bot }.buttonStyle(PillButtonStyle(kind: .danger))
-        }
-    }
-
     private func line(_ text: String, mono: Bool = false, action: String, run: @escaping () async -> Void) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(text).font(mono ? .mono : .reading).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
             Button(action) { Task { await run() } }.font(.small).foregroundStyle(Theme.muted)
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
+    }
+}
+
+/// One of the round buttons under the name on a Bot's profile.
+struct QuickAction: View {
+    let symbol: String
+    let title: String
+    var body: some View {
+        VStack(spacing: 7) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .regular)).foregroundStyle(Theme.text)
+                .frame(width: 54, height: 54).background(Theme.surface, in: Circle())
+            Text(title).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity).contentShape(Rectangle())
+    }
+}
+
+/// Change how a Bot looks: the same face, name, shapes and colours as when it was created, and a picture if you like.
+struct LookSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let bot: Bot
+    @State private var name = ""
+    @State private var photo: PhotosPickerItem?
+    @State private var settingPicture = false
+
+    /// The Bot as the Mac has it now: colour and shape change as you tap.
+    private var current: Bot { model.bots.first { $0.id == bot.id } ?? bot }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "Edit Bot") { dismiss() }
+            ScrollView {
+                VStack(spacing: 22) {
+                    AvatarPicker(color: current.color, shape: current.shape, picture: model.pictures[AppModel.pictureKey(current)], name: $name) { color, shape in
+                        Task { await model.call("PATCH", "/bots/\(bot.id)", color.map { ["color": $0] } ?? ["shape": shape ?? current.shape], detailsOf: bot.id) }
+                    }
+                    // A photo fills the Bot's shape. It is cut to a small square on the phone before it is sent.
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label(settingPicture ? "Sending…" : current.avatar > 0 ? "Change picture" : "Use a picture", systemImage: "photo")
+                            .font(.system(.subheadline, weight: .medium)).foregroundStyle(Theme.text)
+                            .padding(.horizontal, 16).padding(.vertical, 10).background(Theme.sheetField, in: Capsule())
+                    }
+                    .disabled(settingPicture)
+                }
+                .padding(.horizontal, 28).padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button("Done") {
+                let typed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+                if !typed.isEmpty, typed != current.name { Task { await model.call("PATCH", "/bots/\(bot.id)", ["name": typed], detailsOf: bot.id) } }
+                dismiss()
+            }
+            .buttonStyle(PillButtonStyle(kind: .primary, wide: true))
+            .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 12).background(Theme.sheet)
+        }
+        .onAppear { name = bot.name }
+        .task(id: AppModel.pictureKey(current)) { await model.loadPicture(current) }
+        .onChange(of: photo) {
+            guard let item = photo else { return }
+            photo = nil
+            settingPicture = true
+            Task {
+                defer { settingPicture = false }
+                guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data), let jpeg = Media.avatarJPEG(image) else {
+                    model.error = "That picture could not be read."
+                    return
+                }
+                await model.setPicture(current, jpeg: jpeg)
+            }
+        }
+        .sheetStyle()
     }
 }

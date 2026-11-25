@@ -74,7 +74,7 @@ struct GroupChatView: View {
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 // As in a Bot's chat: scrolling to the end is only asked for once the conversation is taller than the screen.
@@ -92,14 +92,14 @@ struct GroupChatView: View {
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .principal) {
+            ToolbarItem(placement: .topBarLeading) {
                 if let group {
-                    HStack(spacing: 7) {
-                        HStack(spacing: -7) { ForEach(members.prefix(4)) { BotAvatar(bot: $0, size: 20) } }
-                        Text(group.name).font(.system(.subheadline, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    HStack(spacing: 8) {
+                        HStack(spacing: -8) { ForEach(members.prefix(3)) { BotAvatar(bot: $0, size: 24) } }
+                        Text(group.name).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                     }
-                    .padding(.leading, 8).padding(.trailing, 13).padding(.vertical, 6)
-                    .background(Theme.surface, in: Capsule())
+                    .padding(.leading, 2).padding(.trailing, 8)
+                    .frame(maxWidth: 230, alignment: .leading).fixedSize()
                     .accessibilityElement(children: .combine)
                 }
             }
@@ -143,55 +143,55 @@ struct NewGroupSheet: View {
     @State private var picked: [String] = []
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            SheetHeader(title: "New Group Chat") { dismiss() }
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text("Put two to six Bots in one conversation. The first Bot you pick answers when you mention no one; use @Name or @everyone to address others.")
-                        .font(.small).foregroundStyle(Theme.muted)
-                    FormField(label: "Name") { TextField("Optional", text: $name).font(.callout).fieldBox() }
-                    DetailSection(title: "Bots") {
+                VStack(alignment: .leading, spacing: 22) {
+                    TextField("Name the group (optional)", text: $name).multilineTextAlignment(.center)
+                        .font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text)
+                        .padding(.vertical, 17).padding(.horizontal, 16)
+                        .background(Theme.sheetField, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    DetailSection(title: "Bots", note: "pick two to six") {
                         VStack(spacing: 0) {
                             ForEach(Array(model.bots.enumerated()), id: \.element.id) { index, bot in
                                 if index > 0 { Hairline() }
                                 Button {
                                     if let at = picked.firstIndex(of: bot.id) { picked.remove(at: at) } else if picked.count < 6 { picked.append(bot.id) }
                                 } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: picked.contains(bot.id) ? "checkmark.circle.fill" : "circle")
-                                            .font(.system(size: 20)).foregroundStyle(picked.contains(bot.id) ? Theme.text : Theme.faint)
-                                        BotAvatar(bot: bot, size: 28)
-                                        Text(bot.name).font(.reading).foregroundStyle(Theme.text)
+                                    HStack(spacing: 12) {
+                                        BotAvatar(bot: bot, size: 36)
+                                        Text(bot.name).font(.reading).foregroundStyle(Theme.text).lineLimit(1)
                                         if picked.first == bot.id { LabelChip(text: "answers first") }
-                                        Spacer()
+                                        Spacer(minLength: 8)
+                                        Image(systemName: picked.contains(bot.id) ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 22)).foregroundStyle(picked.contains(bot.id) ? Theme.text : Theme.faint)
                                     }
-                                    .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
+                                    .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                         .card(padding: 0)
                     }
-                    if model.bots.count < 2 { Text("You need at least two Bots to start a group.").font(.small).foregroundStyle(Theme.warn) }
+                    Text(model.bots.count < 2 ? "You need at least two Bots to start a group."
+                         : "The first Bot you pick answers when you mention no one. Use @Name or @everyone to address the others.")
+                        .font(.small).foregroundStyle(model.bots.count < 2 ? Theme.warn : Theme.muted).padding(.horizontal, 6)
                 }
-                .padding(20)
+                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
             }
-            .background(Theme.bg)
-            .navigationTitle("New group chat")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        Task {
-                            if let made = await model.call("POST", "/groups", ["name": name.trimmingCharacters(in: .whitespaces), "botIds": picked], as: Created.self) {
-                                dismiss(); created(made.id)
-                            }
-                        }
-                    }
-                    .fontWeight(.semibold).disabled(picked.count < 2)
-                }
-            }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .tint(Theme.text)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button("Create") {
+                Task {
+                    if let made = await model.call("POST", "/groups", ["name": name.trimmingCharacters(in: .whitespaces), "botIds": picked], as: Created.self) {
+                        dismiss(); created(made.id)
+                    }
+                }
+            }
+            .buttonStyle(PillButtonStyle(kind: .primary, wide: true)).disabled(picked.count < 2)
+            .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 12).background(Theme.sheet)
+        }
+        .sheetStyle()
     }
 }

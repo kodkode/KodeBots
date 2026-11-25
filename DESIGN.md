@@ -88,3 +88,43 @@ the computer view, and anything in the dark theme. Those are built from the guid
   dictation, voice chat, photo, file, @mentions in groups, touch and hold to select text. Drafts are kept per
   conversation. The computer view: watch, take over, "I'm done". Settings include notifications, usage and
   connected apps.
+
+## Phone app design, third pass (2026-11-25): from the owner's screenshots
+
+The owner supplied the references this time; they are kept in `design/reference/`. Seen on the phone: the
+welcome screen, home (a promo render and the owner's own phone), a chat, Create New Bot, and Plugins. Seen on
+the Mac: the Create New Bot dialog, the first-run New Bot page, and two dark-theme windows (sections, a group
+list, a chat with a routine note). Where the promo render and the owner's own screenshot differ, the owner's
+screenshot wins. `design/reference/phone-comparison.png` puts the reference beside the app, screen by screen.
+Not seen on the phone, and so laid out by extension of the same language: the Bot profile, routines, Pages,
+settings, search, the computer view, group chats, the voice bar and everything in the dark theme.
+
+Rules the phone app now follows (`ios/BotClaw/Design`):
+
+- **Page:** pure white (`#ffffff`); near-black in the dark theme (`#171717`). No outlines anywhere: groups of
+  rows are soft grey fills (`#f4f4f4`, 20pt corners), fields are grey boxes, secondary buttons grey pills.
+- **Floating controls:** round white buttons (44pt) on a faint shadow: back, search, "+", the message field
+  and its "+". In the dark theme they are a step lighter than the page.
+- **Home:** no title. A round mascot button at the top left (settings, with a dot for the Mac's connection),
+  search and "+" at the right. Pinned Bots are large faces (86pt), three to a row, the name in grey beneath,
+  an orange star badge on the primary Bot. Rows: a 46pt face, name 20pt medium, time in light grey on the
+  same line, the last message in grey beneath, a blue dot for unread, a green dot on the face while working.
+  Section labels are small sentence-case grey text.
+- **Chat:** the back button, then a pill with the Bot's face and name (opens its profile; touch and hold for
+  the Bot menu), and the computer button at the right. No "…" button. Bubbles have 22pt corners: the Bot's
+  light grey, yours black (a lighter grey in the dark theme). The message field is a floating white pill
+  with a separate round "+" before it; inside its right end a grey microphone (dictation into the field)
+  and a black button that is voice chat when the field is empty, Send when there is something to send, Stop
+  while the Bot works.
+- **Sheets:** grey page (`#f1f1f1`), 36pt top corners, a round white close button with the title beside it,
+  and one full-width black pill at the bottom. Create New Bot: a 148pt face, the name in a centred grey
+  pill, the eight shapes in two rows of four with a ring round the chosen one, eleven colours in rows of six
+  and five (black first), then "More options" for job, model, access and the Mac's suggestions.
+- **Bot profile (ours, not seen):** the face (tap to edit the look in the same sheet as Create), the name,
+  five round quick actions (New chat, Computer, Pin, Look, More), then grey groups: switches, Routines,
+  Pages, Setup, Connected apps, Memory, Always allowed, Skills, Delete.
+- **Kept from KodeBots, on purpose:** its own name, icon and hand-drawn shapes; pairing with a Mac instead of
+  "Log in"; nothing that adds a connector from the phone. A black Bot is drawn white on the dark page.
+- **For the Mac pass:** black joins the colour picker there too; the reference's eyes sit higher and to the
+  right and move (they are animated), which neither app does yet; the Mac's dark theme, section labels and
+  floating message field follow the two dark screenshots.

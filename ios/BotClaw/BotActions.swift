@@ -6,6 +6,8 @@ final class BotDialogs: ObservableObject {
     @Published var renaming: Bot?
     @Published var sectioning: Bot?
     @Published var deleting: Bot?
+    /// The Bot whose conversation is about to be started over.
+    @Published var resetting: Bot?
     @Published var text = ""
 }
 
@@ -17,6 +19,7 @@ struct BotMenuItems: View {
 
     var body: some View {
         let sections = Set(model.bots.map(\.section).filter { !$0.isEmpty }).sorted()
+        Button("New chat", systemImage: "square.and.pencil") { dialogs.resetting = bot }
         Button(bot.pinned ? "Unpin" : "Pin", systemImage: bot.pinned ? "pin.slash" : "pin") { change(["pinned": !bot.pinned]) }
         if !bot.primary { Button("Make primary Bot", systemImage: "star") { Task { await model.makePrimary(bot) } } }
         Button("Rename", systemImage: "pencil") { dialogs.text = bot.name; dialogs.renaming = bot }
@@ -39,8 +42,8 @@ struct BotMenuItems: View {
 
 extension View {
     /// The dialogs behind the Bot menu. `onDeleted` runs after a Bot is gone, for a screen that was showing it.
-    func botDialogs(_ dialogs: BotDialogs, onDeleted: @escaping () -> Void = {}) -> some View {
-        modifier(BotDialogsModifier(dialogs: dialogs, onDeleted: onDeleted))
+    func botDialogs(_ dialogs: BotDialogs, onDeleted: @escaping () -> Void = {}, onReset: @escaping () -> Void = {}) -> some View {
+        modifier(BotDialogsModifier(dialogs: dialogs, onDeleted: onDeleted, onReset: onReset))
     }
 }
 
@@ -48,9 +51,21 @@ private struct BotDialogsModifier: ViewModifier {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var dialogs: BotDialogs
     let onDeleted: () -> Void
+    let onReset: () -> Void
 
     func body(content: Content) -> some View {
         content
+            .alert("Start a new chat?", isPresented: Binding(get: { dialogs.resetting != nil }, set: { if !$0 { dialogs.resetting = nil } }), presenting: dialogs.resetting) { bot in
+                Button("New chat") {
+                    Task {
+                        // Starting over cannot be undone either, so it gets the same check as deleting.
+                        guard await Auth.confirm("Confirm starting a new chat with \(bot.name).") else { return }
+                        await model.newChat(bot.id)
+                        onReset()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { bot in Text("\(bot.name) keeps its memory but starts fresh, without this conversation in mind. What is written here stays.") }
             .alert("Rename", isPresented: Binding(get: { dialogs.renaming != nil }, set: { if !$0 { dialogs.renaming = nil } }), presenting: dialogs.renaming) { bot in
                 TextField("Bot name", text: $dialogs.text)
                 Button("Save") {

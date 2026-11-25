@@ -192,7 +192,9 @@ by voice. A sign-in form is answered on the phone, for that one sign-in. A Bot's
 its browser shows and lets you look through the workspace. A Bot can be given a picture. Face ID is asked
 before deleting a Bot or a group, before starting a new chat, before creating a Bot or copying one that has
 Auto Review on (new Bots start with it on), before giving a Bot more reach, and before a login is sent. Its look
-follows the real phone app (see DESIGN.md). `scripts/install-iphone.sh` builds it signed and installs it on
+follows the reference screenshots in `design/reference/` (see DESIGN.md, and `phone-comparison.png` there
+for the app beside the reference). The microphone in the message field dictates into the field; the black
+button beside it starts voice chat. `scripts/install-iphone.sh` builds it signed and installs it on
 a connected, unlocked iPhone. Then on the Mac: Settings, Phone, switch phone access on, Pair a phone.
 
 Photos leave the phone as JPEG, scaled down and without their location data, because the Mac does not read

@@ -27,8 +27,8 @@ struct ComputerView: View {
                                 .font(.small).foregroundStyle(Theme.muted).lineLimit(2).textSelection(.enabled)
                             if let shot {
                                 Image(uiImage: shot).resizable().scaledToFit()
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
+                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.line))
                                     .accessibilityLabel("What \(bot?.name ?? "the Bot")'s browser shows")
                             }
                             Text("To take control of the browser or teach a task, use KodeBots on the Mac.").font(.tiny).foregroundStyle(Theme.faint)

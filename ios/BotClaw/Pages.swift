@@ -22,8 +22,7 @@ struct PageView: View {
                     TextField("Page title", text: $title).font(.system(.title3, weight: .semibold)).fieldBox()
                     TextEditor(text: $content).font(.system(.callout, design: .monospaced)).scrollContentBackground(.hidden)
                         .frame(minHeight: 420).padding(8)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 } else if let page {
                     // A Page that opens with its own "# Title" already shows it.
                     if page.content.range(of: #"^\s*# "#, options: .regularExpression) == nil {

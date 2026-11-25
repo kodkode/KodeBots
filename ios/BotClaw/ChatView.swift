@@ -26,12 +26,13 @@ struct ChatView: View {
     let botId: String
     @State private var draft = ""
     @State private var typing = false
-    @State private var confirmNewChat = false
     @State private var loadingEarlier = false
     @State private var overflows = false
     @State private var attached: [Attachment] = []
     @State private var uploading = 0
     @StateObject private var voice = VoiceSession()
+    @StateObject private var dictation = Dictation()
+    @State private var dictationBase = ""
     @State private var voiceOn = false
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var dialogs = BotDialogs()
@@ -102,7 +103,7 @@ struct ChatView: View {
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 // Scrolling to the end is only asked for once the conversation is taller than the screen. Asked of a
@@ -141,58 +142,44 @@ struct ChatView: View {
                      above: attached.isEmpty && uploading == 0 ? nil : AnyView(AttachmentStrip(attached: $attached, uploading: uploading)),
                      leading: AnyView(AttachButton(room: 10 - attached.count - uploading) { name, data, thumb in await attach(name, data, thumb) }),
                      hasAttachments: !attached.isEmpty, busy: uploading > 0,
-                     voice: { startVoice() })
+                     voice: { dictation.stop(); startVoice() },
+                     dictate: { toggleDictation() }, dictating: dictation.on)
             }
         }
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .principal) {
+            // As in the reference: the Bot's name sits right after the back button and opens its profile,
+            // where everything the old "…" menu held now lives. Touch and hold it for the same list.
+            ToolbarItem(placement: .topBarLeading) {
                 if let bot {
-                    // The name opens the Bot's details, as on the Mac.
                     NavigationLink(value: Route.details(botId)) {
-                        HStack(spacing: 7) {
-                            BotAvatar(bot: bot, size: 22)
-                            Text(bot.name).font(.system(.subheadline, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                        HStack(spacing: 8) {
+                            BotAvatar(bot: bot, size: 26)
+                            Text(bot.name).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                         }
-                        .padding(.leading, 8).padding(.trailing, 13).padding(.vertical, 6)
-                        .background(Theme.surface, in: Capsule())
+                        .padding(.leading, 2).padding(.trailing, 8)
+                        .frame(maxWidth: 230, alignment: .leading).fixedSize()
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(bot.name), details")
+                    .contextMenu { BotMenuItems(bot: bot, dialogs: dialogs) }
+                    .accessibilityLabel("\(bot.name), profile")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                if let bot {
-                    Menu {
-                        Button("New chat", systemImage: "square.and.pencil") { confirmNewChat = true }
-                        NavigationLink(value: Route.details(botId)) { Label("Details", systemImage: "slider.horizontal.3") }
-                        NavigationLink(value: Route.computer(botId)) { Label("Computer", systemImage: "desktopcomputer") }
-                        Divider()
-                        BotMenuItems(bot: bot, dialogs: dialogs)
-                    } label: { Image(systemName: "ellipsis") }
-                        .accessibilityLabel("More")
-                }
+                NavigationLink(value: Route.computer(botId)) { Image(systemName: "display").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text) }
+                    .accessibilityLabel("Computer")
             }
         }
         .toolbarBackground(Theme.bg, for: .navigationBar)
-        .botDialogs(dialogs) { nav.home() }
+        .botDialogs(dialogs, onDeleted: { nav.home() })
         // Voice chat follows the conversation: when the Bot has answered, the answer is read aloud.
         .onChange(of: voicePulse) { if voiceOn { voice.advance(running: bot?.running == true, items: items, waitingOnCard: waitingOnCard) } }
+        .onChange(of: dictation.problem) { if let problem = dictation.problem { model.error = problem; dictation.problem = nil } }
         .onChange(of: voice.problem) { if let problem = voice.problem { model.error = problem; voice.problem = nil; hangUp() } }
         // Leaving the app ends voice chat. A Face ID prompt or a glance at Control Centre does not.
         .onChange(of: scenePhase) { if scenePhase == .background { hangUp() } }
-        .onDisappear { hangUp() }
-        .alert("Start a new chat?", isPresented: $confirmNewChat) {
-            Button("New chat") {
-                Task {
-                    // Starting over cannot be undone either, so it gets the same check as deleting.
-                    guard await Auth.confirm("Confirm starting a new chat with \(bot?.name ?? "this Bot").") else { return }
-                    await model.newChat(botId)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("\(bot?.name ?? "The Bot") keeps its memory but starts fresh, without this conversation in mind. What is written here stays.") }
+        .onDisappear { hangUp(); dictation.stop() }
     }
 }
 
@@ -205,6 +192,14 @@ extension ChatView {
         voice.newestItem = { model.items[botId]?.last?.id }
         voiceOn = true
         Task { await voice.start() }
+    }
+
+    /// The microphone in the message field: what you say is written into the field, for you to read and send.
+    fileprivate func toggleDictation() {
+        if dictation.on { dictation.stop(); return }
+        dictationBase = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        dictation.heard = { text in draft = dictationBase.isEmpty ? text : dictationBase + " " + text }
+        Task { await dictation.start() }
     }
 
     fileprivate func hangUp() {
@@ -222,8 +217,10 @@ extension ChatView {
     }
 }
 
-/// The message field: one rounded box with the send button inside its right end. The button turns into
-/// Stop while the Bot works and nothing is typed.
+/// The message field, as in the reference: a round "+" floating at the left, then a white pill that floats on a
+/// faint shadow. Inside its right end: a grey microphone that writes what you say into the field, and a black
+/// button that is voice chat while the field is empty, Send once there is something to send, and Stop while
+/// the Bot works.
 struct Composer: View {
     let placeholder: String
     @Binding var draft: String
@@ -231,44 +228,63 @@ struct Composer: View {
     let send: (String) -> Void
     let stop: () -> Void
     var focused: (Bool) -> Void = { _ in }
-    /// A Bot's own chat can send photos and files: what is attached sits above the field, the "+" before it.
+    /// A Bot's own chat can send photos and files: what is attached sits above the text, the "+" beside the field.
     var above: AnyView? = nil
     var leading: AnyView? = nil
     /// True when there is something to send besides text, and while that something is still on its way to the Mac.
     var hasAttachments = false
     var busy = false
-    /// Starts voice chat. Shown in place of the send arrow while there is nothing to send.
+    /// Starts voice chat. Offered while there is nothing to send.
     var voice: (() -> Void)? = nil
+    /// Starts or stops dictation into the field.
+    var dictate: (() -> Void)? = nil
+    var dictating = false
     @FocusState private var typing: Bool
 
     var body: some View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let ready = (!text.isEmpty || hasAttachments) && !busy
-        VStack(alignment: .leading, spacing: 0) {
-            if let above { above }
-            HStack(alignment: .bottom, spacing: 0) {
-                if let leading { leading.padding(.leading, 4) }
-                TextField(placeholder, text: $draft, axis: .vertical)
-                    .lineLimit(1...6).focused($typing).font(.system(.callout)).foregroundStyle(Theme.text)
-                    .padding(.leading, leading == nil ? 16 : 2).padding(.trailing, 6).padding(.vertical, 12)
-                Group {
-                    if running && !ready {
-                        Button(action: stop) { RoundIcon(symbol: "stop.fill", kind: .solid, size: 34) }.accessibilityLabel("Stop")
-                    } else if !ready, !busy, let voice {
-                        Button(action: voice) { RoundIcon(symbol: "waveform", kind: .solid, size: 34) }.accessibilityLabel("Start voice chat")
-                    } else {
-                        Button { draft = ""; send(text) } label: { RoundIcon(symbol: "arrow.up", kind: ready ? .solid : .quiet, size: 34).opacity(ready ? 1 : 0.35) }
-                            .disabled(!ready).accessibilityLabel("Send")
+        HStack(alignment: .bottom, spacing: 8) {
+            if let leading { leading }
+            VStack(alignment: .leading, spacing: 0) {
+                if let above { above }
+                HStack(alignment: .bottom, spacing: 2) {
+                    TextField(placeholder, text: $draft, axis: .vertical)
+                        .lineLimit(1...6).focused($typing).font(.callout).foregroundStyle(Theme.text)
+                        .padding(.leading, 18).padding(.trailing, 4).padding(.vertical, 14)
+                    if let dictate, dictating || !ready || text.isEmpty {
+                        Button(action: dictate) {
+                            Image(systemName: dictating ? "stop.fill" : "mic.fill").font(.system(size: dictating ? 12 : 15, weight: .medium))
+                                .foregroundStyle(dictating ? Theme.onSolid : Theme.muted)
+                                .frame(width: 34, height: 34).background(dictating ? Theme.danger : Theme.raised, in: Circle())
+                                .frame(width: 40, height: 50).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(dictating ? "Stop dictation" : "Start dictation")
                     }
+                    Group {
+                        if running && !ready {
+                            Button(action: stop) { face("stop.fill") }.accessibilityLabel("Stop")
+                        } else if ready {
+                            Button { draft = ""; send(text) } label: { face("arrow.up") }.accessibilityLabel("Send")
+                        } else if !busy, !dictating, let voice {
+                            Button(action: voice) { face("waveform") }.accessibilityLabel("Start voice chat")
+                        }
+                    }
+                    .padding(.trailing, 6)
                 }
-                .frame(width: 44, height: 44)
             }
+            .frame(minHeight: 50)
+            .background(RoundedRectangle(cornerRadius: 25, style: .continuous).fill(Theme.float).floatShadow())
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 23, style: .continuous).strokeBorder(typing ? Theme.faint : Theme.line))
-        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8)
+        .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 8)
         .background(Theme.bg)
         .onChange(of: typing) { focused(typing) }
+    }
+
+    private func face(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.onSolid)
+            .frame(width: 36, height: 36).background(Theme.solid, in: Circle())
+            .frame(width: 40, height: 50).contentShape(Rectangle())
     }
 }
 
@@ -280,11 +296,11 @@ struct Bubble<Content: View>: View {
         content
             .font(.reading)
             .foregroundStyle(mine ? Theme.onBubbleUser : Theme.text)
-            .padding(.horizontal, 13).padding(.vertical, 9)
-            .background(mine ? Theme.bubbleUser : Theme.bubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.horizontal, 16).padding(.vertical, 11)
+            .background(mine ? Theme.bubbleUser : Theme.bubble, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-            .padding(mine ? .leading : .trailing, 44)
+            .padding(mine ? .leading : .trailing, 52)
     }
 }
 
@@ -314,7 +330,7 @@ struct ItemRow: View {
                     Text(item.text ?? "").font(.reading).foregroundStyle(Theme.text)
                 }
                 .padding(.horizontal, 13).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.faint.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             }
         case "assistant":
             Bubble(mine: false) { MarkdownText(item.text ?? "") }
@@ -351,8 +367,8 @@ struct ItemRow: View {
             Text(item.text ?? "").font(.tiny).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 4)
         case "error":
             Text(item.text ?? "").font(.reading).foregroundStyle(Theme.danger)
-                .padding(.horizontal, 13).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.danger.opacity(0.55)))
+                .padding(.horizontal, 16).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.danger.opacity(0.09), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         default:
             EmptyView()
         }
@@ -388,7 +404,7 @@ struct ApprovalCard: View {
             .padding(.top, 2)
             Text("To always allow this, answer on the Mac.").font(.caption2).foregroundStyle(Theme.faint)
         }
-        .card()
+        .chatCard()
     }
 }
 
@@ -421,7 +437,7 @@ struct SecureFormCard: View {
             .padding(.top, 2)
             Text("Used for this sign-in only. To save the login for next time, answer on the Mac.").font(.caption2).foregroundStyle(Theme.faint)
         }
-        .card()
+        .chatCard()
     }
 
     private func fill() {
