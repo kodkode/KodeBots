@@ -1,0 +1,33 @@
+name: KodeBots
+options:
+  bundleIdPrefix: app.botclaw
+  deploymentTarget:
+    macOS: "14.0"
+targets:
+  KodeBots:
+    type: application
+    platform: macOS
+    sources: [KodeBots]
+    info:
+      path: KodeBots/Info.plist
+      properties:
+        CFBundleDisplayName: KodeBots
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        LSApplicationCategoryType: public.app-category.productivity
+        NSPrincipalClass: NSApplication
+        NSHighResolutionCapable: true
+        # Voice input in the chat box, where the web view offers it.
+        NSMicrophoneUsageDescription: Used when you talk to a Bot instead of typing.
+        NSSpeechRecognitionUsageDescription: Used to turn what you say to a Bot into text.
+        # The window shows the KodeBots that runs on this Mac, at a plain http://localhost address.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.mac
+        PRODUCT_NAME: KodeBots
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: L5774582ZK

@@ -151,6 +151,23 @@ unofficial one risks a ban).
 Long conversations: past a set size (Settings → Usage, default 150,000 tokens) the Bot writes handover notes
 and continues in a fresh conversation. The old conversation is never edited.
 
+## Mac app
+
+`mac/` holds a small native app: one window showing the KodeBots that runs on this Mac (`http://localhost:8787`),
+with its own Dock icon. `scripts/install-mac-app.sh` builds it signed and puts it in `/Applications`. It keeps no
+data: closing the window hides it (the Dock icon brings it back), and quitting it does not stop the Bots.
+
+It adds what a bare web view lacks: confirm and prompt dialogs, the file picker, links that open in your browser
+(web and mail links only), a title bar that follows the theme, a "KodeBots isn't running" screen that keeps
+retrying, and the page's `Notification` backed by macOS notifications. Its page storage is separate from your
+browser's, so one-time hints show once more. `KodeBots -Diagnose YES` prints what the web view offers the page.
+
+Tested on macOS 27.2: the window on the real Bots, the dialogs (both answers), the file picker opening, a link
+arriving in Safari, the title bar following a light and dark switch, the not-running screen, closing and
+reopening the window, and zooming from the View menu. Not tested:
+notifications (macOS asks the first time), voice input (the web view offers it, but the microphone was not
+tried), actually choosing a file, and the copy buttons.
+
 ## iPhone app
 
 `ios/` holds a SwiftUI app: pair with the Mac, see your Bots, chat with live updates, stop a Bot, and allow

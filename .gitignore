@@ -9,3 +9,5 @@ ios/build
 ios/*.xcodeproj
 ios/build-device
 .DS_Store
+mac/build
+mac/*.xcodeproj

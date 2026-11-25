@@ -60,3 +60,31 @@ shell above, so the shell stays. Taken from them:
 - **Composer:** rounded box, grey "+" on the left, grey microphone and a solid round send button on the right.
 - **In chat:** user bubbles solid (black in light theme), Bot bubbles grey, centred system notes and time
   stamps, file cards with an icon tile, the Bot's small avatar as the working indicator.
+
+## Phone app reference (viewed 2026-11-25)
+
+From the six screenshots on the real iPhone app's App Store page (apps.apple.com/app/id6794501026) and xAI's
+mobile guide (docs.x.ai/grok-bot/mobile.md). Seen: the welcome screen and five chat screens, all in the light
+theme. Not seen: the home screen (Bot list), search, a Bot's profile, routines, settings, the new Bot screen,
+the computer view, and anything in the dark theme. Those are built from the guide's wording and the desktop look.
+
+- **Welcome:** off-white page; Bot avatars floating at the edges, some cut off by the screen edge; the app name
+  large and centred, one grey line under it; then two full-width pills: black with white text, and light grey.
+- **Chat header:** a round white back button at the left, a round "…" button at the right, and between them a
+  pill holding the Bot's small avatar and its name. No large navigation title.
+- **Messages:** a small centred grey time stamp ("Today 8:00 AM"). Bot messages are light grey bubbles on the
+  left, wide, with bold lead-ins and numbered lists. The user's are black bubbles with white text on the right.
+  Corners about 18pt. Short confirmations ("Approved.", "Send it") are small black pills on the right.
+- **Cards in chat:** white, hairline border, about 16pt corners. A connected app row (icon, name, tick,
+  "Connected", black "Manage" pill). A choice list with lettered chips (A, B, C). Link cards side by side with a
+  picture, title, two grey lines and the site. An email draft (app icon and name, bold subject, From and To rows,
+  body, then quiet text buttons and a black "Send" pill). A file card (icon, name, size).
+- **Composer:** a separate round "+" button at the left; a pill field "Ask <Bot>" with a microphone inside its
+  right end.
+- **From the guide:** the home screen has a "+" for New Bot or New Group Chat and a search over Messages, Bots,
+  Group Chats, Files and Routines. Tapping the Bot's name opens its profile: notifications switch, routines
+  (Active switch, schedule, next run, run history, swipe to delete, "Add routine"), Library (pages, images,
+  files, links, grouped Today / This week / Older). A conversation can pin, hide, delete. Messages: text,
+  dictation, voice chat, photo, file, @mentions in groups, touch and hold to select text. Drafts are kept per
+  conversation. The computer view: watch, take over, "I'm done". Settings include notifications, usage and
+  connected apps.
