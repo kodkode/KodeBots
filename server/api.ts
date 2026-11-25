@@ -27,7 +27,7 @@ export const PORT = Number(process.env.PORT ?? 8787);
 // Claude model ids; other providers take whatever model name the user types.
 const CLAUDE_MODELS = ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"];
 const COLORS = ["#5f8df0", "#8b5cf6", "#6fc16d", "#e07f2e", "#de5598", "#6cb3a4", "#e3a637", "#d5534a", "#8a6a3c", "#777777"];
-const SHAPE_NAMES = ["circle", "blob", "square", "pill", "triangle", "hex", "cloud", "drop"] as const;
+const SHAPE_NAMES = ["circle", "blob", "square", "pill", "triangle", "hex", "cloud", "drop", "sparkle", "clover", "bloom", "splat", "pentagon"] as const;
 
 export class HttpError extends Error {
   status: number;

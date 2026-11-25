@@ -45,16 +45,16 @@ struct RoundIcon: View {
     enum Kind { case surface, solid, quiet, soft }
     let symbol: String
     var kind: Kind = .surface
-    var size: CGFloat = 44
+    var size: CGFloat = 46
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * (kind == .surface ? 0.40 : 0.42), weight: .medium))
+            .font(.system(size: size * (kind == .surface ? 0.42 : 0.42), weight: kind == .surface ? .regular : .medium))
             .foregroundStyle(kind == .solid ? Theme.onSolid : kind == .soft ? Theme.muted : Theme.text)
             .frame(width: size, height: size)
             .background {
                 switch kind {
-                case .surface: Circle().fill(Theme.float).floatShadow()
+                case .surface: Circle().fill(Theme.float).floatShadow().overlay(Circle().strokeBorder(Theme.line.opacity(0.9), lineWidth: 0.75))
                 case .solid: Circle().fill(Theme.solid)
                 case .soft: Circle().fill(Theme.raised)
                 case .quiet: Color.clear

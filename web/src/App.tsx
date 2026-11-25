@@ -202,7 +202,7 @@ export function App() {
     b.attention ? <span className="badge" title="Needs your OK">!</span>
       : b.unread && b.id !== selected ? <span className="dot unread" title="Unread" /> : null;
   const face = (b: Bot, size: number) => (
-    <span className="face"><Avatar bot={b} size={size} />{b.running && <span className="dot working" title="Working" />}</span>
+    <span className={"face" + (b.running ? " busy" : "")}><Avatar bot={b} size={size} />{b.running && <span className="dot working" title="Working" />}</span>
   );
   const row = (b: Bot) => (
     <button key={b.id} className={"bot-row" + (b.id === selected && !group ? " active" : "")} onClick={() => openBot(b.id)} onContextMenu={(e) => botMenu(b, e)} title={compact ? b.name : undefined}>

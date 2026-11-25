@@ -88,7 +88,7 @@ struct NewBotSheet: View {
         guard !ready else { return }
         ready = true
         color = botColors[(model.bots.count + 7) % botColors.count]
-        shape = botShapes[model.bots.count % botShapes.count]
+        shape = botShapes[(model.bots.count * 3 + 1) % botShapes.count]
         let claude = model.providers.first { $0.id == "anthropic" && $0.hasKey }
         let first = claude ?? model.providers.first { $0.hasKey } ?? model.providers.first { $0.kind == "mock" } ?? model.providers.first
         values.providerId = first?.id ?? ""

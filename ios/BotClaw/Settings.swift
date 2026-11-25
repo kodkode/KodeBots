@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// Settings, in the sheet style: a front page of rows, each opening a page inside the same sheet.
 /// What lives on the Mac (about you, usage limits, Auto Review rules) is changed there from here; how the app
@@ -12,6 +13,8 @@ struct SettingsSheet: View {
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
     @AppStorage(Notifier.key) private var notify = false
     @State private var confirm = false
+    @State private var photo: PhotosPickerItem?
+    @AppStorage(ProfilePicture.key) private var stamp = 0.0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,6 +33,14 @@ struct SettingsSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .onChange(of: photo) {
+            guard let item = photo else { return }
+            photo = nil
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data), let jpeg = Media.avatarJPEG(image) { ProfilePicture.save(jpeg) }
+                else { model.error = "That picture could not be read." }
+            }
+        }
         .alert("Unpair this phone?", isPresented: $confirm) {
             Button("Unpair", role: .destructive) { model.unpair(); dismiss() }
             Button("Cancel", role: .cancel) {}
@@ -40,8 +51,14 @@ struct SettingsSheet: View {
     private var front: some View {
         VStack(alignment: .leading, spacing: 26) {
             VStack(spacing: 10) {
-                Image("Mascot").resizable().scaledToFill().frame(width: 84, height: 84).clipShape(Circle())
+                PhotosPicker(selection: $photo, matching: .images) { ProfileFace(online: true, size: 92) }
+                    .accessibilityLabel("Choose your picture")
                 Text("KodeBots").font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text)
+                HStack(spacing: 14) {
+                    PhotosPicker(selection: $photo, matching: .images) { Text(stamp > 0 ? "Change picture" : "Add your picture") }
+                    if stamp > 0 { Button("Remove") { ProfilePicture.clear() } }
+                }
+                .font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.muted)
                 StatusPill(text: model.online ? "Connected to your Mac" : "Looking for your Mac", tone: model.online ? .ok : .warn)
             }
             .frame(maxWidth: .infinity).padding(.top, 6)

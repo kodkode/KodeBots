@@ -379,7 +379,11 @@ label.check.small { font-size: 12.500px; margin: 0; }
 .msg.user { border-bottom-right-radius: 19px; }
 /* A black Bot would vanish on the dark theme, so there it is drawn white with dark eyes. */
 :root:not([data-theme="light"]) .avatar.inky .face-fill { fill: #f2f2f2; }
-:root:not([data-theme="light"]) .avatar.inky .eyes { fill: #111111; }
+:root:not([data-theme="light"]) .avatar.inky .eyes-move { fill: #111111; }
+/* A working Bot looks around, as the reference's faces do. */
+@keyframes glance { from { translate: -6px 8px; } to { translate: -20px 14px; } }
+@media (prefers-reduced-motion: no-preference) { .face.busy .avatar .eyes-move { animation: glance 1.6s ease-in-out infinite alternate; } }
+.shape-row.shapes { max-width: 250px; }
 /* Create New Bot: a large face, the name in a centred field, shapes in two rows of four, colours in two rows. */
 .identity { gap: 16px; padding: 6px 0 4px; }
 .identity-name { text-align: center; font-size: 15px; font-weight: 550; padding: 10px 12px; border-radius: 12px; max-width: 330px; }

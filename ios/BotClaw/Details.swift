@@ -3,7 +3,7 @@ import PhotosUI
 
 /// Black first, as in the reference's picker, then the ten the Mac offers.
 let botColors = ["#111111", "#8a6a3c", "#d5534a", "#e07f2e", "#e3a637", "#6fc16d", "#6cb3a4", "#5f8df0", "#8b5cf6", "#de5598", "#777777"]
-let botShapes = ["circle", "blob", "square", "pill", "triangle", "hex", "cloud", "drop"]
+let botShapes = BotShapes.names
 
 /// The part of a Bot that the setup form edits.
 struct BotValues: Equatable {
@@ -47,11 +47,12 @@ struct AvatarPicker: View {
                     .background(onSheet ? Theme.sheetField : Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             VStack(spacing: 14) {
-                ForEach(0..<2, id: \.self) { row in
-                    HStack(spacing: 18) {
-                        ForEach(botShapes[(row * 4)..<(row * 4 + 4)], id: \.self) { s in
+                // Thirteen shapes in rows of five, five and three, as in the reference's picker.
+                ForEach(Array(stride(from: 0, to: botShapes.count, by: 5)), id: \.self) { start in
+                    HStack(spacing: 8) {
+                        ForEach(botShapes[start..<min(start + 5, botShapes.count)], id: \.self) { s in
                             Button { change(nil, s) } label: {
-                                AvatarView(color: color, shape: s, size: 40, eyes: false)
+                                AvatarView(color: color, shape: s, size: 40)
                                     .overlay { if shape == s && picture == nil { BotShape(name: s).stroke(Theme.faint.opacity(0.7), lineWidth: 2).scaleEffect(1.32) } }
                                     .frame(width: 54, height: 54).contentShape(Rectangle())
                             }

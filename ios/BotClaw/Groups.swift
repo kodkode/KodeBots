@@ -96,7 +96,7 @@ struct GroupChatView: View {
                 if let group {
                     HStack(spacing: 8) {
                         HStack(spacing: -8) { ForEach(members.prefix(3)) { BotAvatar(bot: $0, size: 24) } }
-                        Text(group.name).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(group.name).font(.system(.callout, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                     }
                     .padding(.leading, 2).padding(.trailing, 8)
                     .frame(maxWidth: 230, alignment: .leading).fixedSize()

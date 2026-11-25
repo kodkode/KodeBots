@@ -13,7 +13,7 @@ enum Theme {
     static let line = pair(0xe9e9e9, 0x2e2e2e)
     static let text = pair(0x0f0f0f, 0xececec)
     static let muted = pair(0x8a8a8a, 0x8e8e8e)
-    static let faint = pair(0xb4b4b4, 0x5e5e5e)
+    static let faint = pair(0xb8b8b8, 0x5e5e5e)
     /// Primary pill and send button.
     static let solid = pair(0x0a0a0a, 0xf2f2f2)
     static let onSolid = pair(0xffffff, 0x161616)
@@ -28,7 +28,9 @@ enum Theme {
     static let sheet = pair(0xf1f1f1, 0x1d1d1d)
     /// The field inside a sheet, a step darker than the sheet.
     static let sheetField = pair(0xe4e4e4, 0x2c2c2c)
-    static let unread = pair(0x4f6bdd, 0x7f97ff)
+    static let unread = pair(0x5a6fe0, 0x7f97ff)
+    /// The dot on a Bot's face while it works: the reference's soft sage green.
+    static let working = pair(0x6fa46c, 0x7dbb79)
     static let star = pair(0xf5a524, 0xf5a524)
     static let warn = pair(0x9a6a00, 0xe6b65c)
     static let warnBg = pair(0xfbf2dc, 0x2f281a)

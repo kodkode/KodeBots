@@ -156,7 +156,7 @@ struct ChatView: View {
                     NavigationLink(value: Route.details(botId)) {
                         HStack(spacing: 8) {
                             BotAvatar(bot: bot, size: 26)
-                            Text(bot.name).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                            Text(bot.name).font(.system(.callout, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                         }
                         .padding(.leading, 2).padding(.trailing, 8)
                         .frame(maxWidth: 230, alignment: .leading).fixedSize()

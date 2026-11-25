@@ -5,6 +5,8 @@ func shortTime(_ ts: Double) -> String {
     let date = Date(timeIntervalSince1970: ts / 1000), calendar = Calendar.current
     if calendar.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
     if calendar.isDateInYesterday(date) { return "Yesterday" }
+    // Within the last week the day's name, as in the reference ("Tuesday"); older than that, the date.
+    if date > calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: .now)) ?? .now { return date.formatted(.dateTime.weekday(.wide)) }
     return date.formatted(.dateTime.month(.defaultDigits).day())
 }
 
@@ -44,16 +46,12 @@ struct BotsView: View {
                         if matches.isEmpty { emptyNote }
                     } else {
                         if !pinned.isEmpty { tiles }
-                        if !model.groups.isEmpty {
-                            SectionLabel("Group chats").padding(.horizontal, 22).padding(.top, pinned.isEmpty ? 4 : 10).padding(.bottom, 2)
-                            ForEach(model.groups) { group in
-                                NavigationLink(value: Route.group(group.id)) { GroupRow(group: group) }.buttonStyle(RowButtonStyle())
-                            }
-                            if !loose.isEmpty { SectionLabel("Bots").padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 2) }
+                        ForEach(model.groups) { group in
+                            NavigationLink(value: Route.group(group.id)) { GroupRow(group: group) }.buttonStyle(RowButtonStyle())
                         }
                         ForEach(loose) { row($0) }
                         ForEach(sections, id: \.name) { section in
-                            SectionLabel(section.name).padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 2)
+                            SectionLabel(section.name).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 2)
                             ForEach(section.bots) { row($0) }
                         }
                         if !hidden.isEmpty {
@@ -63,7 +61,7 @@ struct BotsView: View {
                                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
                                         .rotationEffect(.degrees(showHidden ? 90 : 0))
                                 }
-                                .padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 2).contentShape(Rectangle())
+                                .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 2).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             if showHidden { ForEach(hidden) { row($0) } }
@@ -120,7 +118,7 @@ struct BotsView: View {
             ForEach(pinned) { bot in
                 NavigationLink(value: Route.chat(bot.id)) {
                     VStack(spacing: 10) {
-                        BotAvatar(bot: bot, size: 86).overlay(alignment: .bottomTrailing) { BotMark(bot: bot, large: true) }
+                        BotAvatar(bot: bot, size: 96).overlay(alignment: .bottomTrailing) { BotMark(bot: bot, large: true) }
                         Text(bot.name).font(.system(.subheadline, weight: bot.unread ? .semibold : .regular))
                             .foregroundStyle(bot.unread ? Theme.text : Theme.muted).lineLimit(1).frame(maxWidth: .infinity)
                     }
@@ -131,13 +129,13 @@ struct BotsView: View {
                 .accessibilityLabel(bot.name)
             }
         }
-        .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 14)
+        .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 12)
     }
 
     /// No title: a round button for you and your Mac at the left, search and "+" floating at the right.
     private var header: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button { showSettings = true } label: { ProfileFace(online: model.online) }
                     .accessibilityLabel(model.online ? "Settings. Connected to your Mac" : "Settings. Looking for your Mac")
                 Spacer(minLength: 8)
@@ -163,7 +161,7 @@ struct BotsView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 12)
+        .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 10)
         .background(Theme.bg)
     }
 
@@ -176,18 +174,54 @@ struct BotsView: View {
     }
 }
 
-/// The round button at the top left: the team's mascot, with a dot that says whether your Mac is reachable.
+/// The round button at the top left, as in the reference: your picture in a white ring. With no picture chosen
+/// (Settings) it is a plain grey person. A small amber dot appears only while your Mac cannot be reached.
 struct ProfileFace: View {
     let online: Bool
+    var size: CGFloat = 46
+    @AppStorage(ProfilePicture.key) private var stamp = 0.0
+
     var body: some View {
-        Image("Mascot").resizable().scaledToFill().frame(width: 44, height: 44).clipShape(Circle())
-            .background(Circle().fill(Theme.float).floatShadow())
-            .overlay(alignment: .bottomTrailing) {
-                Circle().fill(online ? Theme.ok : Color(hex: "#e6a23c")).frame(width: 12, height: 12)
-                    .overlay(Circle().stroke(Theme.bg, lineWidth: 2.5)).offset(x: 1, y: 1)
+        Group {
+            if let picture = ProfilePicture.load(stamp) {
+                Image(uiImage: picture).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Theme.raised
+                    Image(systemName: "person.fill").font(.system(size: size * 0.46)).foregroundStyle(Theme.faint).offset(y: size * 0.05)
+                }
             }
-            .frame(minWidth: 44, minHeight: 44)
+        }
+        .frame(width: size - 5, height: size - 5).clipShape(Circle())
+        .frame(width: size, height: size).background(Circle().fill(Theme.float).floatShadow())
+        .overlay(alignment: .bottomTrailing) {
+            if !online {
+                Circle().fill(Color(hex: "#e6a23c")).frame(width: 12, height: 12).overlay(Circle().stroke(Theme.bg, lineWidth: 2.5))
+            }
+        }
+        .frame(minWidth: 46, minHeight: 46)
     }
+}
+
+/// Your own picture for the corner of the home screen. It stays on this phone.
+enum ProfilePicture {
+    static let key = "profilePictureStamp"
+    private static var file: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("profile.jpg") }
+    private static var cache: (stamp: Double, image: UIImage?)?
+
+    static func load(_ stamp: Double) -> UIImage? {
+        guard stamp > 0 else { return nil }
+        if let cache, cache.stamp == stamp { return cache.image }
+        let image = UIImage(contentsOfFile: file.path)
+        cache = (stamp, image)
+        return image
+    }
+    static func save(_ jpeg: Data) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? jpeg.write(to: file, options: .atomic)
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
+    }
+    static func clear() { try? FileManager.default.removeItem(at: file); UserDefaults.standard.set(0.0, forKey: key) }
 }
 
 /// The mark at the corner of a Bot's face: needs your answer, working, or the primary Bot's star.
@@ -203,7 +237,7 @@ struct BotMark: View {
                 .frame(width: size, height: size).background(Color(hex: "#f2b84b"), in: Circle())
                 .overlay(Circle().stroke(Theme.bg, lineWidth: large ? 3 : 2.5)).accessibilityLabel("Needs your OK")
         } else if bot.running {
-            Circle().fill(Theme.ok).frame(width: size - (large ? 6 : 1), height: size - (large ? 6 : 1))
+            Circle().fill(Theme.working).frame(width: size - (large ? 6 : 2), height: size - (large ? 6 : 2))
                 .overlay(Circle().stroke(Theme.bg, lineWidth: large ? 3 : 2.5)).accessibilityLabel("Working")
         } else if bot.primary {
             Image(systemName: "star.fill").font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(.white)
@@ -214,6 +248,7 @@ struct BotMark: View {
 }
 
 /// The text side of a row on home: name and time on one line, the latest message and a dot on the next.
+/// Sizes are measured from the reference (see DESIGN.md).
 private struct RowText: View {
     let name: String
     var label = ""
@@ -223,22 +258,22 @@ private struct RowText: View {
     let attention: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(name).font(.system(.title3, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 if !label.isEmpty { LabelChip(text: label) }
                 Spacer(minLength: 6)
-                Text(shortTime(time)).font(.subheadline).foregroundStyle(Theme.faint).lineLimit(1).layoutPriority(1)
+                Text(shortTime(time)).font(.callout).foregroundStyle(Theme.faint).lineLimit(1).layoutPriority(1)
             }
-            HStack(spacing: 8) {
-                Text(preview).font(.callout).foregroundStyle(Theme.muted).lineLimit(1)
+            HStack(spacing: 10) {
+                Text(preview).font(.body).foregroundStyle(Theme.muted).lineLimit(1)
                 Spacer(minLength: 0)
                 if attention {
                     Text("!").font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: "#1a1a1a"))
                         .frame(width: 17, height: 17).background(Color(hex: "#f2b84b"), in: Circle())
                         .accessibilityLabel("Needs your OK")
                 } else if unread {
-                    Circle().fill(Theme.unread).frame(width: 9, height: 9).accessibilityLabel("Unread")
+                    Circle().fill(Theme.unread).frame(width: 10, height: 10).accessibilityLabel("Unread")
                 }
             }
         }
@@ -255,16 +290,16 @@ struct GroupRow: View {
         HStack(spacing: 16) {
             ZStack {
                 ForEach(Array(faces.enumerated()), id: \.element.id) { index, bot in
-                    BotAvatar(bot: bot, size: 31)
+                    BotAvatar(bot: bot, size: 30)
                         .offset(x: index == 0 ? -8 : 8, y: index == 0 ? -7 : 7)
                 }
             }
-            .frame(width: 46, height: 46)
+            .frame(width: 48, height: 48)
             RowText(name: group.name, time: group.lastTs,
                     preview: group.running ? "Working…" : (group.preview.isEmpty ? "\(group.memberIds.count) Bots" : group.preview),
                     unread: group.unread, attention: false)
         }
-        .padding(.horizontal, 22).padding(.vertical, 15)
+        .padding(.horizontal, 22).padding(.vertical, 18)
         .contentShape(Rectangle())
     }
 }
@@ -273,14 +308,14 @@ struct BotRow: View {
     let bot: Bot
 
     var body: some View {
-        HStack(spacing: 16) {
-            BotAvatar(bot: bot, size: 46)
+        HStack(spacing: 17) {
+            BotAvatar(bot: bot, size: 48)
                 .overlay(alignment: .bottomTrailing) { BotMark(bot: bot, showAttention: false).offset(x: 2, y: 2) }
             RowText(name: bot.name, label: bot.label, time: bot.lastTs,
                     preview: bot.running ? "Working…" : (bot.preview.isEmpty ? "No messages yet" : bot.preview),
                     unread: bot.unread, attention: bot.attention)
         }
-        .padding(.horizontal, 22).padding(.vertical, 15)
+        .padding(.horizontal, 22).padding(.vertical, 18)
         .contentShape(Rectangle())
     }
 }
