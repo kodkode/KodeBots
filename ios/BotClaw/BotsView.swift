@@ -11,9 +11,10 @@ func shortTime(_ ts: Double) -> String {
 struct BotsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showSettings = false
+    @State private var path: [String] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 ForEach(model.bots.filter { !$0.hidden }) { bot in
                     NavigationLink(value: bot.id) { BotRow(bot: bot) }
@@ -36,6 +37,13 @@ struct BotsView: View {
             }
             .refreshable { await model.refresh() }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
+            #if DEBUG
+            // For automated checks: "-openBot <name>" opens that Bot's chat, "-openSettings 1" the settings sheet.
+            .onChange(of: model.bots.count) {
+                if path.isEmpty, let name = UserDefaults.standard.string(forKey: "openBot"), let bot = model.bots.first(where: { $0.name == name }) { path = [bot.id] }
+                if UserDefaults.standard.bool(forKey: "openSettings") { showSettings = true }
+            }
+            #endif
         }
     }
 }

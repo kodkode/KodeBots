@@ -27,4 +27,5 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.ios
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: L5774582ZK
         TARGETED_DEVICE_FAMILY: "1"

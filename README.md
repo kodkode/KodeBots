@@ -151,15 +151,14 @@ and continues in a fresh conversation. The old conversation is never edited.
 ## iPhone app
 
 `ios/` holds a SwiftUI app: pair with the Mac, see your Bots, chat with live updates, stop a Bot, and allow
-or deny approval cards. Generate the Xcode project with `xcodegen generate` in `ios/`, open
-`BotClaw.xcodeproj`, choose your Team under Signing, and run it on your iPhone. On the Mac: Settings, Phone,
-switch phone access on, Pair a phone.
+or deny approval cards. `scripts/install-iphone.sh` builds it signed and installs it on a connected, unlocked
+iPhone. Then on the Mac: Settings, Phone, switch phone access on, Pair a phone.
 
-Tested: the project builds for the simulator, and its connection code (pairing, certificate pinning, live
-stream, cards) passes against a development copy when run natively on the Mac. Not tested: the screens
-themselves, QR scanning, the local-network permission prompt, and a real iPhone. No push notifications: the
-app shows changes while it is open. It works on the same Wi-Fi as the Mac; away from home it needs a VPN
-into your network.
+Tested in the simulator (iPhone 17, iOS 27.2): the pairing screen, pairing, the Bot list, a chat with an
+approval card in light and dark mode, and staying paired after a relaunch. The connection code also passes
+its checks run natively. A signed build for a real iPhone succeeds. Not tested: tapping through the screens
+(they were opened by launch options), QR scanning, the local-network permission prompt, and a real iPhone.
+No push notifications: the app shows changes while it is open. It works on the same Wi-Fi as the Mac.
 
 ## Running it for real
 

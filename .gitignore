@@ -7,3 +7,4 @@ web/dist
 .release.old
 ios/build
 ios/*.xcodeproj
+ios/build-device

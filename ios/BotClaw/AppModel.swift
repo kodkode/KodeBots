@@ -20,6 +20,14 @@ final class AppModel: ObservableObject {
            let saved = try? JSONDecoder().decode(Connection.self, from: data), let token = TokenStore.load() {
             connect(saved, token: token)
         }
+        #if DEBUG
+        // For automated checks in the simulator: pair from launch arguments instead of the pairing screen.
+        //   -pairHost 127.0.0.1 -pairPort 8800 -pairCode ABC -pairFP <fingerprint>
+        let d = UserDefaults.standard
+        if connection == nil, let host = d.string(forKey: "pairHost"), let code = d.string(forKey: "pairCode"), let fp = d.string(forKey: "pairFP") {
+            Task { do { try await pair(host: host, port: d.integer(forKey: "pairPort"), fingerprint: fp, code: code) } catch { self.error = error.localizedDescription } }
+        }
+        #endif
     }
 
     var isPaired: Bool { connection != nil }
@@ -37,7 +45,10 @@ final class AppModel: ObservableObject {
         let probe = Client(connection: connection, token: nil)
         defer { probe.invalidate() }
         let answer = try await probe.send("POST", "/m/pair", body: ["code": code, "name": UIDevice.current.name], as: PairResponse.self)
-        TokenStore.save(answer.token)
+        // If the token cannot be stored, the phone would silently forget the pairing at the next launch. Say so now.
+        guard TokenStore.save(answer.token) else {
+            throw ClientError.message("Paired, but this phone could not store the pairing securely, so it would be forgotten. Remove this phone on the Mac and try again.")
+        }
         UserDefaults.standard.set(try JSONEncoder().encode(connection), forKey: "connection")
         connect(connection, token: answer.token)
     }

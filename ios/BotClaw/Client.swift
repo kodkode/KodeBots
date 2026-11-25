@@ -131,12 +131,13 @@ enum TokenStore {
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
-    static func save(_ token: String) {
+    @discardableResult
+    static func save(_ token: String) -> Bool {
         SecItemDelete(query as CFDictionary)
         var q = query
         q[kSecValueData as String] = Data(token.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
     static func clear() { SecItemDelete(query as CFDictionary) }
 }

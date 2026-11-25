@@ -35,9 +35,15 @@ struct PairingView: View {
                 }
 
                 Section(canScan ? "Or type the details in" : "Details shown on the Mac") {
-                    TextField("Mac address", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.numbersAndPunctuation)
-                    TextField("Port", text: $port).keyboardType(.numberPad)
-                    TextField("Pairing code", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().font(.body.monospaced())
+                    LabeledContent("Mac address") {
+                        TextField("192.168.1.20", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("Port") {
+                        TextField("8797", text: $port).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("Pairing code") {
+                        TextField("From the Mac", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().font(.body.monospaced()).multilineTextAlignment(.trailing)
+                    }
                 }
 
                 Section {
