@@ -22,6 +22,8 @@ final class AppModel: ObservableObject {
     @Published var activity: [String: String] = [:]
     @Published var online = false
     @Published var error: String?
+    /// Bots' pictures, by Bot and by when the picture was set, so a new picture is fetched and an old one is not.
+    @Published var pictures: [String: UIImage] = [:]
 
     private var client: Client?
     private var eventTask: Task<Void, Never>?
@@ -131,7 +133,42 @@ final class AppModel: ObservableObject {
     private func keep(_ answer: BotResponse) {
         if let i = bots.firstIndex(where: { $0.id == answer.bot.id }) { bots[i] = answer.bot }
         extras[answer.bot.id] = BotExtras(pages: answer.pages?.values ?? [], memory: answer.memory?.values ?? [], rules: answer.rules?.values ?? [],
-                                         routines: answer.routines?.values ?? [], connectorIds: answer.connectorIds ?? [])
+                                         routines: answer.routines?.values ?? [], connectorIds: answer.connectorIds ?? [],
+                                         browser: answer.browser ?? BrowserStatus())
+    }
+
+    // MARK: Pictures and files
+
+    static func pictureKey(_ bot: Bot) -> String { "\(bot.id)-\(Int(bot.avatar))" }
+
+    /// Fetch a Bot's picture once. It comes over the paired connection like everything else, not as a web image.
+    func loadPicture(_ bot: Bot) async {
+        let key = Self.pictureKey(bot)
+        guard bot.avatar > 0, pictures[key] == nil, let client else { return }
+        if let data = try? await client.bytes("/m/api/bots/\(bot.id)/avatar?v=\(Int(bot.avatar))"), let image = UIImage(data: data) { pictures[key] = image }
+    }
+
+    /// Give a Bot a picture. The Mac takes PNG or JPEG up to 2 MB, so the caller sends a small JPEG.
+    func setPicture(_ bot: Bot, jpeg: Data) async {
+        guard let client else { return }
+        do {
+            _ = try await client.upload("PUT", "/m/api/bots/\(bot.id)/avatar", data: jpeg)
+            await refresh()
+        } catch { report(error) }
+    }
+
+    /// Send one photo or file to the Mac, to go out with the next message. It lands in the workspace's uploads folder.
+    func attach(_ botId: String, name: String, data: Data) async -> Uploaded? {
+        guard let client else { return nil }
+        let safe = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "file"
+        do { return try await client.upload("POST", "/m/api/bots/\(botId)/upload?name=\(safe)", data: data, as: Uploaded.self) }
+        catch { report(error); return nil }
+    }
+
+    /// The latest picture of what a Bot's browser shows, or nil when there is none.
+    func browserShot(_ botId: String) async -> UIImage? {
+        guard let client, let data = try? await client.bytes("/m/api/bots/\(botId)/browser/shot") else { return nil }
+        return UIImage(data: data)
     }
 
     /// A Bot's details again, after something under Details changed. The chat itself is left as it is.
@@ -213,9 +250,21 @@ final class AppModel: ObservableObject {
         } catch { report(error) }
     }
 
-    func send(_ text: String, to botId: String) async {
-        guard let client else { return }
-        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/messages", body: ["text": text]) } catch { report(error) }
+    /// Returns false, having shown the error, if the message did not go out, so the composer can keep what was typed.
+    @discardableResult
+    func send(_ text: String, files: [String] = [], to botId: String) async -> Bool {
+        guard let client else { return false }
+        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/messages", body: ["text": text, "files": files]); return true }
+        catch { report(error); return false }
+    }
+
+    /// Answer a Bot's sign-in form, or close it. The login goes straight to the Mac, which types it into the page;
+    /// it is not kept on this phone, and saving it to the vault is something only the Mac may do.
+    func answerForm(_ itemId: String, username: String = "", password: String = "", cancel: Bool = false) async -> Bool {
+        guard let client else { return false }
+        let body: [String: Any] = cancel ? ["cancel": true] : ["username": username, "password": password]
+        do { _ = try await client.send("POST", "/m/api/secure-forms/\(itemId)", body: body); return true }
+        catch { report(error); return false }
     }
 
     func stop(_ botId: String) async {
@@ -273,7 +322,7 @@ final class AppModel: ObservableObject {
             if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
             if items[botId] != nil { items[botId] = list }
             if item.kind == "assistant" { streaming[botId] = nil }
-            if ["assistant", "user", "approval", "error"].contains(item.kind) { Task { await refresh() } }
+            if ["assistant", "user", "approval", "secure_form", "error"].contains(item.kind) { Task { await refresh() } }
         case "delta":
             if event.kind == "clear" { streaming[botId] = nil }
             else if event.kind == "text", let text = event.text { streaming[botId, default: ""] += text }

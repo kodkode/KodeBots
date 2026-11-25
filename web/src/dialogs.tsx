@@ -346,8 +346,8 @@ function Phone({ onError }: { onError: (m: string) => void }) {
         <h3>Phone</h3>
         <p className="muted small">
           Lets the KodeBots iPhone app talk to this Mac while both are on the same network. It is a separate, encrypted door that only paired phones can use,
-          and a phone can chat with your Bots and groups, answer approval cards (allow once or deny), and create, set up or delete Bots, routines and Pages.
-          The phone app asks for Face ID before it deletes a Bot or lets one reach more. Your keys, the vault, adding connectors or channels, and these settings stay on the Mac.
+          and a phone can chat with your Bots and groups, send them photos and files, answer approval cards (allow once or deny) and sign-in forms, look at a Bot's browser and the workspace, and create, set up or delete Bots, routines and Pages.
+          The phone app asks for Face ID before it deletes a Bot, lets one reach more, or sends a login. Your keys, the vault, adding connectors or channels, and these settings stay on the Mac.
         </p>
         <div className="setting">
           <span>Phone access<br /><span className="muted small">{st.listening ? `On. Listening at ${st.address || "this Mac"}, port ${st.port}.` : "Off. Nothing outside this Mac can reach KodeBots."}</span></span>

@@ -206,6 +206,39 @@ console.log("-- Bot behaviour (mock model)");
         check("a phone cannot point a Bot at a provider that does not exist", (await phone("PATCH", `/m/api/bots/${c}`, token, { provider_id: "made-up" })).status === 400);
         const made = await phone("POST", `/m/api/bots/${c}/routines`, token, { name: "phone routine", prompt: "remember the phone routine", kind: "schedule", schedule: { type: "daily", time: "08:00" } });
         check("a phone can add a routine", made.status === 200 && (await call("GET", `/api/bots/${c}`)).json.routines.some((r: any) => r.name === "phone routine"));
+        // Files and pictures, the workspace view and sign-in forms.
+        const up = await phone("POST", `/m/api/bots/${c}/upload?name=${encodeURIComponent("../../escape.txt")}`, token, { hello: "phone" });
+        const upPath = String(JSON.parse(up.text || "{}").path ?? "");
+        check("a file sent from a phone lands in the uploads folder, whatever it is called", up.status === 200 && upPath.startsWith("uploads/") && !upPath.includes(".."), `${up.status} ${upPath}`);
+        check("a phone cannot set a Bot's picture to something that is not an image", (await phone("PUT", `/m/api/bots/${c}/avatar`, token, { not: "an image" })).status === 400);
+        const link = `${DATA_DIR}/workspace/phone-check-link`;
+        try { fsMod.symlinkSync("/etc", link); } catch {}
+        const leaks: string[] = [];
+        for (const p of ["../../botclaw.db", "/etc/passwd", "uploads/../../", "phone-check-link/passwd"]) {
+          const r = await phone("GET", `/m/api/files?path=${encodeURIComponent(p)}`, token);
+          if (r.status !== 400) leaks.push(`${p} ${r.status}`);
+        }
+        try { fsMod.unlinkSync(link); } catch {}
+        check("a phone can look inside the workspace and nowhere else", leaks.length === 0 && (await phone("GET", "/m/api/files?path=.", token)).status === 200, leaks.join(", "));
+        // The workspace is the home folder of the Bots' shell: its hidden files can hold a tool's sign-in token.
+        const hiddenDir = `${DATA_DIR}/workspace/.phone-check`;
+        fsMod.mkdirSync(hiddenDir, { recursive: true });
+        fsMod.writeFileSync(`${hiddenDir}/token`, "phone-check-token");
+        try { fsMod.symlinkSync(hiddenDir, `${DATA_DIR}/workspace/phone-check-alias`); } catch {}
+        const rootList = JSON.parse((await phone("GET", "/m/api/files?path=.", token)).text || "{}").entries ?? [];
+        const hiddenOpen: string[] = [];
+        for (const p of [".phone-check", ".phone-check/token", "phone-check-alias/token", "Library", ".tmp"]) {
+          const r = await phone("GET", `/m/api/files?path=${encodeURIComponent(p)}`, token);
+          if (r.status !== 400 || r.text.includes("phone-check-token")) hiddenOpen.push(`${p} ${r.status}`);
+        }
+        const onMac = await status("/api/files?path=.phone-check/token");
+        try { fsMod.unlinkSync(`${DATA_DIR}/workspace/phone-check-alias`); } catch {}
+        fsMod.rmSync(hiddenDir, { recursive: true, force: true });
+        check("a phone is not shown the hidden files of the Bots' home folder", hiddenOpen.length === 0 && onMac === 200
+          && !rootList.some((e: any) => e.name.startsWith(".") || e.name === "Library"), `${hiddenOpen.join(", ")} mac:${onMac}`);
+        const login = { username: "phone-check-user", password: "phone-check-password-1" };
+        check("a phone cannot save a login to the vault", (await phone("POST", "/m/api/secure-forms/none", token, { ...login, save: true })).status === 403
+          && (await phone("POST", "/m/api/secure-forms/none", token, login)).status === 410);
         await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();
         check("a message from a phone is marked as such", sent?.data.via === "iPhone");

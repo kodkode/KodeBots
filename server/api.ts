@@ -135,6 +135,12 @@ function botSummary(b: BotRow) {
   };
 }
 
+/** True for a path inside the workspace that a phone is not shown: anything hidden (".config", ".ssh") and the shell's Library. */
+function keptFromPhone(rel: string) {
+  const parts = rel.split(path.sep).filter((x) => x && x !== ".");
+  return parts.some((x) => x.startsWith(".")) || parts[0] === "Library";
+}
+
 /** Who is asking: this Mac's own browser tab, or a paired phone. A few routes answer a phone more narrowly. */
 export type Caller = { via: "web" } | { via: "phone"; device: { id: string; name: string } };
 /** A route may answer with bytes (a picture) instead of JSON. */
@@ -359,8 +365,10 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     return {};
   }],
   // What the user typed into a Secure Form. It goes to the waiting tool and nowhere else.
-  ["secureForms.answer", "POST", /^\/api\/secure-forms\/([\w-]+)$/, async (m, req) => {
+  ["secureForms.answer", "POST", /^\/api\/secure-forms\/([\w-]+)$/, async (m, req, _url, who) => {
     const a = parse(z.object({ cancel: z.boolean().default(false), username: z.string().max(300).default(""), password: z.string().max(1000).default(""), save: z.boolean().default(false) }), await body(req));
+    // A phone can type a login for one sign-in. Keeping it is a vault change, and the vault stays on the Mac.
+    if (who.via === "phone" && a.save) throw new HttpError(403, "To save this login, answer in KodeBots on the Mac.");
     if (!a.cancel && (!a.username || !a.password)) throw new HttpError(400, "Enter both the username and the password.");
     if (!a.cancel) rememberTransient(a.password);
     if (!resolveSecureForm(m[1], a.cancel ? null : { username: a.username, password: a.password, save: a.save })) throw new HttpError(410, "This form is no longer waiting.");
@@ -523,11 +531,18 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     return {};
   }],
 
-  ["files.get", "GET", /^\/api\/files$/, (_m, _req, url) => {
+  ["files.get", "GET", /^\/api\/files$/, (_m, _req, url, who) => {
     const rel = url.searchParams.get("path") || ".";
     try {
       const p = resolveInWorkspace(rel);
-      if (fs.statSync(p).isDirectory()) return { dir: true, entries: listDir(rel) };
+      // The workspace is also the home folder of the Bots' shell, so tools keep their own settings and sign-in
+      // tokens there in hidden files and under Library. A phone is shown the work, not those.
+      const phone = who.via === "phone";
+      if (phone && keptFromPhone(path.relative(fs.realpathSync(WORKSPACE), p))) throw new Error("That part of the workspace can only be opened on the Mac.");
+      if (fs.statSync(p).isDirectory()) {
+        const entries = listDir(rel);
+        return { dir: true, entries: phone ? entries.filter((e) => !keptFromPhone(path.join(path.relative(fs.realpathSync(WORKSPACE), p), e.name))) : entries };
+      }
       const size = fs.statSync(p).size;
       const buf = fs.readFileSync(p).subarray(0, 100_000);
       const binary = buf.includes(0);

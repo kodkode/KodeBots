@@ -26,11 +26,15 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Used to scan the pairing code shown on your Mac.</string>
+	<string>Used to scan the pairing code shown on your Mac, and to take a photo to send to a Bot.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Used to check it is you before a Bot is deleted or its conversation is started over.</string>
+	<string>Used to check it is you before a Bot is deleted, given more access or sent a login.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>KodeBots connects to the KodeBots app on your Mac over your local network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used in voice chat, to hear what you say to a Bot.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Used in voice chat, to turn what you say into the message sent to a Bot.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

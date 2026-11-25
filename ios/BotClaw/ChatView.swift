@@ -29,12 +29,17 @@ struct ChatView: View {
     @State private var confirmNewChat = false
     @State private var loadingEarlier = false
     @State private var overflows = false
+    @State private var attached: [Attachment] = []
+    @State private var uploading = 0
+    @StateObject private var voice = VoiceSession()
+    @State private var voiceOn = false
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var dialogs = BotDialogs()
     @EnvironmentObject private var nav: Nav
 
     private var bot: Bot? { model.bots.first { $0.id == botId } }
     private var items: [ChatItem] { model.items[botId] ?? [] }
-    private var waitingOnCard: Bool { items.contains { $0.kind == "approval" && $0.status == "pending" } }
+    private var waitingOnCard: Bool { items.contains { ($0.kind == "approval" || $0.kind == "secure_form") && $0.status == "pending" } }
 
     private enum Row: Identifiable {
         case stamp(Double), item(ChatItem)
@@ -66,7 +71,7 @@ struct ChatView: View {
                         }
                         if items.isEmpty, let bot {
                             VStack(spacing: 10) {
-                                AvatarView(color: bot.color, shape: bot.shape, size: 72)
+                                BotAvatar(bot: bot, size: 72)
                                 Text(bot.name).font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text)
                                 Text("Give \(bot.name) one job: what you want back, where to look, and when to check with you.")
                                     .font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
@@ -86,7 +91,7 @@ struct ChatView: View {
                             Bubble(mine: false) { MarkdownText(text) }
                         } else if bot?.running == true, !waitingOnCard, let bot {
                             HStack(spacing: 8) {
-                                AvatarView(color: bot.color, shape: bot.shape, size: 22)
+                                BotAvatar(bot: bot, size: 22)
                                 Text(model.activity[botId] ?? "Working").font(.small).foregroundStyle(Theme.muted)
                             }
                             .padding(.leading, 4).padding(.top, 2)
@@ -108,17 +113,36 @@ struct ChatView: View {
                 }
                 .onChange(of: items.last?.id) { if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
                 .onChange(of: model.streaming[botId]) { if overflows { proxy.scrollTo("end", anchor: .bottom) } }
-                // Keep the latest message in view when the keyboard comes up.
-                .onChange(of: typing) {
-                    guard typing else { return }
-                    Task { try? await Task.sleep(for: .milliseconds(300)); if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+                // Keep the latest in view when the keyboard comes up, whether for a message or for a sign-in form,
+                // and when photos or files are added above the message field.
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                }
+                .onChange(of: "\(attached.count + uploading)-\(voiceOn)") {
+                    // Also when voice chat opens or closes: its bar is taller than the message field.
+                    Task { try? await Task.sleep(for: .milliseconds(150)); if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
                 }
                 .task { await model.open(botId) }
             }
+            if voiceOn, let bot {
+                VoiceBar(voice: voice, bot: bot) { hangUp() }
+            } else {
             Composer(placeholder: "Ask \(bot?.name ?? "")", draft: $draft, running: bot?.running == true,
-                     send: { text in Task { await model.send(text, to: botId) } },
+                     send: { text in
+                         let going = attached
+                         attached = []
+                         Task {
+                             // If it did not go out, put the message back so nothing typed or attached is lost.
+                             if !(await model.send(text, files: going.map(\.file.path), to: botId)) { attached = going; if draft.isEmpty { draft = text } }
+                         }
+                     },
                      stop: { Task { await model.stop(botId) } },
-                     focused: { typing = $0 })
+                     focused: { typing = $0 },
+                     above: attached.isEmpty && uploading == 0 ? nil : AnyView(AttachmentStrip(attached: $attached, uploading: uploading)),
+                     leading: AnyView(AttachButton(room: 10 - attached.count - uploading) { name, data, thumb in await attach(name, data, thumb) }),
+                     hasAttachments: !attached.isEmpty, busy: uploading > 0,
+                     voice: { startVoice() })
+            }
         }
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
@@ -128,7 +152,7 @@ struct ChatView: View {
                     // The name opens the Bot's details, as on the Mac.
                     NavigationLink(value: Route.details(botId)) {
                         HStack(spacing: 7) {
-                            AvatarView(color: bot.color, shape: bot.shape, size: 22)
+                            BotAvatar(bot: bot, size: 22)
                             Text(bot.name).font(.system(.subheadline, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                         }
                         .padding(.leading, 8).padding(.trailing, 13).padding(.vertical, 6)
@@ -143,6 +167,7 @@ struct ChatView: View {
                     Menu {
                         Button("New chat", systemImage: "square.and.pencil") { confirmNewChat = true }
                         NavigationLink(value: Route.details(botId)) { Label("Details", systemImage: "slider.horizontal.3") }
+                        NavigationLink(value: Route.computer(botId)) { Label("Computer", systemImage: "desktopcomputer") }
                         Divider()
                         BotMenuItems(bot: bot, dialogs: dialogs)
                     } label: { Image(systemName: "ellipsis") }
@@ -152,6 +177,12 @@ struct ChatView: View {
         }
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .botDialogs(dialogs) { nav.home() }
+        // Voice chat follows the conversation: when the Bot has answered, the answer is read aloud.
+        .onChange(of: voicePulse) { if voiceOn { voice.advance(running: bot?.running == true, items: items, waitingOnCard: waitingOnCard) } }
+        .onChange(of: voice.problem) { if let problem = voice.problem { model.error = problem; voice.problem = nil; hangUp() } }
+        // Leaving the app ends voice chat. A Face ID prompt or a glance at Control Centre does not.
+        .onChange(of: scenePhase) { if scenePhase == .background { hangUp() } }
+        .onDisappear { hangUp() }
         .alert("Start a new chat?", isPresented: $confirmNewChat) {
             Button("New chat") {
                 Task {
@@ -165,6 +196,32 @@ struct ChatView: View {
     }
 }
 
+extension ChatView {
+    /// Everything voice chat reacts to, as one value.
+    fileprivate var voicePulse: String { "\(voice.phase)-\(bot?.running == true)-\(items.count)-\(items.last?.id ?? "")-\(waitingOnCard)" }
+
+    fileprivate func startVoice() {
+        voice.send = { text in await model.send(text, to: botId) }
+        voice.newestItem = { model.items[botId]?.last?.id }
+        voiceOn = true
+        Task { await voice.start() }
+    }
+
+    fileprivate func hangUp() {
+        guard voiceOn else { return }
+        voice.stop()
+        voiceOn = false
+    }
+
+    /// Send one photo or file to the Mac now, so it is ready when the message goes out.
+    fileprivate func attach(_ name: String, _ data: Data, _ thumb: UIImage?) async {
+        guard attached.count + uploading < 10 else { return }
+        uploading += 1
+        defer { uploading -= 1 }
+        if let file = await model.attach(botId, name: name, data: data) { attached.append(Attachment(file: file, thumb: thumb)) }
+    }
+}
+
 /// The message field: one rounded box with the send button inside its right end. The button turns into
 /// Stop while the Bot works and nothing is typed.
 struct Composer: View {
@@ -174,23 +231,38 @@ struct Composer: View {
     let send: (String) -> Void
     let stop: () -> Void
     var focused: (Bool) -> Void = { _ in }
+    /// A Bot's own chat can send photos and files: what is attached sits above the field, the "+" before it.
+    var above: AnyView? = nil
+    var leading: AnyView? = nil
+    /// True when there is something to send besides text, and while that something is still on its way to the Mac.
+    var hasAttachments = false
+    var busy = false
+    /// Starts voice chat. Shown in place of the send arrow while there is nothing to send.
+    var voice: (() -> Void)? = nil
     @FocusState private var typing: Bool
 
     var body: some View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        HStack(alignment: .bottom, spacing: 6) {
-            TextField(placeholder, text: $draft, axis: .vertical)
-                .lineLimit(1...6).focused($typing).font(.system(.callout)).foregroundStyle(Theme.text)
-                .padding(.leading, 16).padding(.vertical, 12)
-            Group {
-                if running && text.isEmpty {
-                    Button(action: stop) { RoundIcon(symbol: "stop.fill", kind: .solid, size: 34) }.accessibilityLabel("Stop")
-                } else {
-                    Button { draft = ""; send(text) } label: { RoundIcon(symbol: "arrow.up", kind: text.isEmpty ? .quiet : .solid, size: 34).opacity(text.isEmpty ? 0.35 : 1) }
-                        .disabled(text.isEmpty).accessibilityLabel("Send")
+        let ready = (!text.isEmpty || hasAttachments) && !busy
+        VStack(alignment: .leading, spacing: 0) {
+            if let above { above }
+            HStack(alignment: .bottom, spacing: 0) {
+                if let leading { leading.padding(.leading, 4) }
+                TextField(placeholder, text: $draft, axis: .vertical)
+                    .lineLimit(1...6).focused($typing).font(.system(.callout)).foregroundStyle(Theme.text)
+                    .padding(.leading, leading == nil ? 16 : 2).padding(.trailing, 6).padding(.vertical, 12)
+                Group {
+                    if running && !ready {
+                        Button(action: stop) { RoundIcon(symbol: "stop.fill", kind: .solid, size: 34) }.accessibilityLabel("Stop")
+                    } else if !ready, !busy, let voice {
+                        Button(action: voice) { RoundIcon(symbol: "waveform", kind: .solid, size: 34) }.accessibilityLabel("Start voice chat")
+                    } else {
+                        Button { draft = ""; send(text) } label: { RoundIcon(symbol: "arrow.up", kind: ready ? .solid : .quiet, size: 34).opacity(ready ? 1 : 0.35) }
+                            .disabled(!ready).accessibilityLabel("Send")
+                    }
                 }
+                .frame(width: 44, height: 44)
             }
-            .frame(width: 44, height: 44)
         }
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 23, style: .continuous).strokeBorder(typing ? Theme.faint : Theme.line))
@@ -229,7 +301,9 @@ struct ItemRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         if let via = item.via { Text("via \(via)").font(.caption2).opacity(0.6) }
                         Text(item.text ?? "")
-                        ForEach(item.files, id: \.self) { FileChip(path: $0) }
+                        ForEach(item.files, id: \.self) { path in
+                            NavigationLink(value: Route.file(path)) { FileChip(path: path) }.buttonStyle(.plain)
+                        }
                     }
                 }
             } else {
@@ -266,8 +340,13 @@ struct ItemRow: View {
                 .font(.small).padding(.leading, 4)
             }
         case "secure_form":
-            Text(item.status == "pending" ? "\(bot?.name ?? "The Bot") is asking you to sign in to \(item.site ?? "a site"). Answer that form in KodeBots on your Mac." : "Sign-in form \(item.status == "filled" ? "filled on the Mac" : "closed")")
-                .font(.small).foregroundStyle(Theme.muted).padding(.leading, 4)
+            if item.status == "pending" { SecureFormCard(item: item) } else {
+                HStack(spacing: 5) {
+                    Text(item.status == "filled" ? "Filled into the page" : "Sign-in form closed").foregroundStyle(item.status == "filled" ? Theme.text : Theme.danger)
+                    Text("· \(item.site ?? "")").foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                .font(.small).padding(.leading, 4)
+            }
         case "divider":
             Text(item.text ?? "").font(.tiny).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 4)
         case "error":
@@ -310,6 +389,52 @@ struct ApprovalCard: View {
             Text("To always allow this, answer on the Mac.").font(.caption2).foregroundStyle(Theme.faint)
         }
         .card()
+    }
+}
+
+/// A Bot's browser has reached a sign-in page and asks for the login. What is typed here goes to the Mac, which
+/// types it into the page: the Bot is never shown it, and this app does not keep it. The phone's own password
+/// filler may still offer a saved login above the keyboard, which is the safest way to enter one.
+struct SecureFormCard: View {
+    @EnvironmentObject private var model: AppModel
+    let item: ChatItem
+    @State private var username = ""
+    @State private var password = ""
+    @State private var busy = false
+
+    var body: some View {
+        let site = item.site ?? "the site"
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.origin == "chat" || item.origin == nil ? "Secure form" : "Secure form · started without you, expires in 30 minutes").font(.tiny).foregroundStyle(Theme.muted)
+                Text("Sign in to \(site)").font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("Never shown to your Bot. Filled directly to \(site).").font(.small).foregroundStyle(Theme.muted)
+            }
+            TextField("Username or email", text: $username)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress).font(.callout).fieldBox()
+            SecureField("Password", text: $password).font(.callout).fieldBox()
+            HStack(spacing: 8) {
+                Button(busy ? "Filling…" : "Fill") { fill() }.buttonStyle(PillButtonStyle(kind: .primary))
+                    .disabled(busy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
+                Button("Cancel") { Task { busy = true; _ = await model.answerForm(item.id, cancel: true); busy = false } }.buttonStyle(PillButtonStyle()).disabled(busy)
+            }
+            .padding(.top, 2)
+            Text("Used for this sign-in only. To save the login for next time, answer on the Mac.").font(.caption2).foregroundStyle(Theme.faint)
+        }
+        .card()
+    }
+
+    private func fill() {
+        Task {
+            guard await Auth.confirm("Confirm sending this login to your Mac.") else { return }
+            busy = true
+            // The password leaves the field before it is sent, so it is never still on screen when the card
+            // goes away, and the phone has nothing left to offer to save.
+            let secret = password
+            password = ""
+            if await model.answerForm(item.id, username: username.trimmingCharacters(in: .whitespaces), password: secret) { username = "" }
+            busy = false
+        }
     }
 }
 

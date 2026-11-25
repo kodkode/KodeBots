@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 let botColors = ["#8a6a3c", "#d5534a", "#e07f2e", "#e3a637", "#6fc16d", "#6cb3a4", "#5f8df0", "#8b5cf6", "#de5598", "#777777"]
 let botShapes = ["circle", "blob", "square", "pill", "triangle", "hex", "cloud", "drop"]
@@ -28,11 +29,12 @@ struct BotValues: Equatable {
 struct AvatarPicker: View {
     let color: String
     let shape: String
+    var picture: UIImage? = nil
     let change: (_ color: String?, _ shape: String?) -> Void
 
     var body: some View {
         VStack(spacing: 16) {
-            AvatarView(color: color, shape: shape, size: 92)
+            AvatarView(color: color, shape: shape, size: 92, picture: picture)
             HStack(spacing: 0) {
                 ForEach(botColors, id: \.self) { c in
                     Button { change(c, nil) } label: {
@@ -142,6 +144,8 @@ struct BotDetailsView: View {
     @State private var label = ""
     @State private var saving = false
     @State private var filled = false
+    @State private var photo: PhotosPickerItem?
+    @State private var settingPicture = false
     @FocusState private var labelFocused: Bool
     @State private var openSkill: String?
     @StateObject private var dialogs = BotDialogs()
@@ -157,6 +161,8 @@ struct BotDetailsView: View {
                     look(bot)
                     switches(bot)
                     setup(bot)
+                    NavigationLink(value: Route.computer(bot.id)) { LinkRow(symbol: "desktopcomputer", title: "Computer", detail: "browser and files") }
+                        .buttonStyle(RowButtonStyle()).card(padding: 0)
                     apps(bot)
                     routines
                     pages(bot)
@@ -194,8 +200,29 @@ struct BotDetailsView: View {
 
     private func look(_ bot: Bot) -> some View {
         VStack(spacing: 18) {
-            AvatarPicker(color: bot.color, shape: bot.shape) { color, shape in
+            AvatarPicker(color: bot.color, shape: bot.shape, picture: model.pictures[AppModel.pictureKey(bot)]) { color, shape in
                 patch(bot, color.map { ["color": $0] } ?? ["shape": shape ?? bot.shape])
+            }
+            .task(id: AppModel.pictureKey(bot)) { await model.loadPicture(bot) }
+            // A photo fills the Bot's shape. It is cut to a small square on the phone before it is sent.
+            PhotosPicker(selection: $photo, matching: .images) {
+                Text(settingPicture ? "Sending…" : bot.avatar > 0 ? "Change picture" : "Choose a picture").font(.system(.footnote, weight: .medium))
+                    .foregroundStyle(Theme.text).padding(.horizontal, 14).padding(.vertical, 8)
+                    .overlay(Capsule().strokeBorder(Theme.line))
+            }
+            .disabled(settingPicture)
+            .onChange(of: photo) {
+                guard let item = photo else { return }
+                photo = nil
+                settingPicture = true
+                Task {
+                    defer { settingPicture = false }
+                    guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data), let jpeg = Media.avatarJPEG(image) else {
+                        model.error = "That picture could not be read."
+                        return
+                    }
+                    await model.setPicture(bot, jpeg: jpeg)
+                }
             }
             FormField(label: "Label") {
                 // Saved when you leave the field, as on the Mac.

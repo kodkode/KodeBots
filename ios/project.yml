@@ -17,8 +17,10 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSLocalNetworkUsageDescription: KodeBots connects to the KodeBots app on your Mac over your local network.
-        NSCameraUsageDescription: Used to scan the pairing code shown on your Mac.
-        NSFaceIDUsageDescription: Used to check it is you before a Bot is deleted or its conversation is started over.
+        NSCameraUsageDescription: Used to scan the pairing code shown on your Mac, and to take a photo to send to a Bot.
+        NSFaceIDUsageDescription: Used to check it is you before a Bot is deleted, given more access or sent a login.
+        NSMicrophoneUsageDescription: Used in voice chat, to hear what you say to a Bot.
+        NSSpeechRecognitionUsageDescription: Used in voice chat, to turn what you say into the message sent to a Bot.
         # The Mac is reached by its local address with a certificate it made itself. The app checks that
         # certificate's fingerprint itself (see Client.swift), so the usual checks are relaxed for local addresses only.
         NSAppTransportSecurity:

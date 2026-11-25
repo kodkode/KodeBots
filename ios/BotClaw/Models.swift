@@ -51,12 +51,14 @@ struct Bot: Identifiable, Hashable {
     var browser = false
     var notifications = true
     var autoReview = false
+    /// When its picture was last set, or 0 when it has none and shows its coloured shape.
+    var avatar: Double = 0
 }
 
 extension Bot: Decodable {
     enum CodingKeys: String, CodingKey {
         case id, name, color, shape, label, section, pinned, hidden, running, queued, attention, preview, lastTs, unread
-        case job, model, effort, network, browser, notifications
+        case job, model, effort, network, browser, notifications, avatar
         case primary = "is_primary", providerId = "provider_id", autoReview = "auto_review"
     }
     init(from decoder: Decoder) throws {
@@ -70,6 +72,7 @@ extension Bot: Decodable {
         job = c.text(.job); providerId = c.text(.providerId); model = c.text(.model)
         effort = c.text(.effort).isEmpty ? "medium" : c.text(.effort)
         network = c.flag(.network); browser = c.flag(.browser); notifications = c.flag(.notifications); autoReview = c.flag(.autoReview)
+        avatar = c.number(.avatar)
     }
 }
 
@@ -217,6 +220,58 @@ struct Page: Decodable, Identifiable, Hashable { let id: String; let title: Stri
 struct MemoryNote: Decodable, Identifiable, Hashable { let id: String; let text: String }
 struct Rule: Decodable, Identifiable, Hashable { let id: String; let kind: String; let pattern: String }
 
+/// What a Bot's own browser is doing: whether a page is open, its address, and whether there is a picture of it.
+struct BrowserStatus: Decodable, Hashable {
+    var open = false
+    var url = ""
+    var headed = false
+    var hasShot = false
+    enum CodingKeys: String, CodingKey { case open, url, headed, hasShot }
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        open = c.flag(.open); url = c.text(.url); headed = c.flag(.headed); hasShot = c.flag(.hasShot)
+    }
+}
+/// A file the phone sent to the Mac, waiting to go out with a message.
+struct Uploaded: Decodable, Hashable, Identifiable {
+    let path: String
+    let name: String
+    let image: Bool
+    var id: String { path }
+    enum CodingKeys: String, CodingKey { case path, name, image }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path); name = c.text(.name); image = c.flag(.image)
+    }
+}
+/// A folder of the Bots' workspace, or the start of one of its files.
+struct FileListing: Decodable {
+    struct Entry: Decodable, Hashable, Identifiable {
+        let name: String
+        let dir: Bool
+        let size: Double
+        var id: String { name }
+        enum CodingKeys: String, CodingKey { case name, dir, size }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name); dir = c.flag(.dir); size = c.number(.size)
+        }
+    }
+    let dir: Bool
+    let entries: [Entry]
+    let size: Double
+    let binary: Bool
+    let truncated: Bool
+    let content: String
+    enum CodingKeys: String, CodingKey { case dir, entries, size, binary, truncated, content }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dir = c.flag(.dir); entries = (try? c.decode(LenientList<Entry>.self, forKey: .entries))?.values ?? []
+        size = c.number(.size); binary = c.flag(.binary); truncated = c.flag(.truncated); content = c.text(.content)
+    }
+}
+
 struct StateResponse: Decodable {
     let bots: LenientList<Bot>
     let groups: LenientList<GroupChat>?
@@ -236,6 +291,7 @@ struct BotResponse: Decodable {
     let rules: LenientList<Rule>?
     let routines: LenientList<Routine>?
     let connectorIds: [String]?
+    let browser: BrowserStatus?
 }
 /// Everything about one Bot besides its conversation: what Details shows.
 struct BotExtras: Hashable {
@@ -244,6 +300,7 @@ struct BotExtras: Hashable {
     var rules: [Rule] = []
     var routines: [Routine] = []
     var connectorIds: [String] = []
+    var browser = BrowserStatus()
 }
 struct GroupResponse: Decodable { let group: GroupChat; let items: LenientList<ChatItem> }
 struct Created: Decodable { let id: String; let hookKey: String? }

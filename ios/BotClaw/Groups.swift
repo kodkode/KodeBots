@@ -44,7 +44,7 @@ struct GroupChatView: View {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         if items.isEmpty, let group {
                             VStack(spacing: 10) {
-                                HStack(spacing: -10) { ForEach(members) { AvatarView(color: $0.color, shape: $0.shape, size: 48) } }
+                                HStack(spacing: -10) { ForEach(members) { BotAvatar(bot: $0, size: 48) } }
                                 Text(group.name).font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text)
                                 Text("Write to the group. \(members.first?.name ?? "The first Bot") answers unless you mention someone with @Name, or @everyone. Approval cards appear in each Bot's own chat.")
                                     .font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
@@ -57,7 +57,7 @@ struct GroupChatView: View {
                             }
                             if let speaker = row.speaker {
                                 HStack(spacing: 6) {
-                                    AvatarView(color: speaker.color, shape: speaker.shape, size: 18)
+                                    BotAvatar(bot: speaker, size: 18)
                                     Text(speaker.name).font(.system(.caption, weight: .medium)).foregroundStyle(Theme.muted)
                                 }
                                 .padding(.leading, 4).padding(.top, 4)
@@ -67,7 +67,7 @@ struct GroupChatView: View {
                         let working = members.filter(\.running)
                         if !working.isEmpty {
                             HStack(spacing: 8) {
-                                HStack(spacing: -6) { ForEach(working) { AvatarView(color: $0.color, shape: $0.shape, size: 20) } }
+                                HStack(spacing: -6) { ForEach(working) { BotAvatar(bot: $0, size: 20) } }
                                 Text("\(working.map(\.name).joined(separator: ", ")) working").font(.small).foregroundStyle(Theme.muted)
                             }
                             .padding(.leading, 4).padding(.top, 2)
@@ -95,7 +95,7 @@ struct GroupChatView: View {
             ToolbarItem(placement: .principal) {
                 if let group {
                     HStack(spacing: 7) {
-                        HStack(spacing: -7) { ForEach(members.prefix(4)) { AvatarView(color: $0.color, shape: $0.shape, size: 20) } }
+                        HStack(spacing: -7) { ForEach(members.prefix(4)) { BotAvatar(bot: $0, size: 20) } }
                         Text(group.name).font(.system(.subheadline, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                     }
                     .padding(.leading, 8).padding(.trailing, 13).padding(.vertical, 6)
@@ -159,7 +159,7 @@ struct NewGroupSheet: View {
                                     HStack(spacing: 10) {
                                         Image(systemName: picked.contains(bot.id) ? "checkmark.circle.fill" : "circle")
                                             .font(.system(size: 20)).foregroundStyle(picked.contains(bot.id) ? Theme.text : Theme.faint)
-                                        AvatarView(color: bot.color, shape: bot.shape, size: 28)
+                                        BotAvatar(bot: bot, size: 28)
                                         Text(bot.name).font(.reading).foregroundStyle(Theme.text)
                                         if picked.first == bot.id { LabelChip(text: "answers first") }
                                         Spacer()

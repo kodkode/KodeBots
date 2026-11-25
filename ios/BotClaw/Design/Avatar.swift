@@ -47,14 +47,32 @@ struct AvatarView: View {
     let color: String
     let shape: String
     var size: CGFloat = 36
+    /// A picture chosen for the Bot. It fills the Bot's shape in place of the face, as on the Mac.
+    var picture: UIImage? = nil
 
     var body: some View {
         ZStack {
-            BotShape(name: shape).fill(Color(hex: color))
-            BotEyes(name: shape).fill(.white)
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFill().frame(width: size, height: size).clipShape(BotShape(name: shape))
+            } else {
+                BotShape(name: shape).fill(Color(hex: color))
+                BotEyes(name: shape).fill(.white)
+            }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+/// A Bot's face wherever it appears: its picture if it has one, else its coloured shape.
+struct BotAvatar: View {
+    @EnvironmentObject private var model: AppModel
+    let bot: Bot
+    var size: CGFloat = 36
+
+    var body: some View {
+        AvatarView(color: bot.color, shape: bot.shape, size: size, picture: model.pictures[AppModel.pictureKey(bot)])
+            .task(id: AppModel.pictureKey(bot)) { await model.loadPicture(bot) }
     }
 }
 

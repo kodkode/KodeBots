@@ -67,9 +67,11 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   from pairing; each phone has its own token (only a hash is stored) and can be removed. It serves
   `/m/api/...`, the same routes as the Mac's interface, but only those named in `server/phone-policy.ts`:
   today Bots (list, chat, create, set up, delete), group chats, routines, Pages, memory, saved permissions
-  and skills, stop, new chat, and allow once or deny. Keys, the vault, connector and channel setup, phone
-  pairing and anything that wipes data or needs the Mac's screen are listed there as Mac-only for good.
-  A phone cannot give an "always allow". By the owner's choice it can change what a Bot may do (browser,
+  and skills, stop, new chat, allow once or deny, photos and files sent with a message, Bot pictures,
+  sign-in forms, and a read-only look at a Bot's browser and the workspace. Keys, the vault, connector and
+  channel setup, phone pairing and anything that wipes data or needs the Mac's screen are listed there as
+  Mac-only for good. A phone cannot give an "always allow", and cannot save a login to the vault: it can
+  type one for a single sign-in. By the owner's choice it can change what a Bot may do (browser,
   network, Auto Review, which connected apps it uses); the phone app asks for Face ID first, which stops
   a slip or a borrowed phone, not a stolen pairing token.
 - `server/team-tools.ts`: Bot-to-Bot messages (one hop only: a Bot woken by a Bot cannot hand work on) and Pages.
@@ -183,14 +185,25 @@ tiles, groups, sections, hidden Bots, search), chat with live updates and format
 see what it returned, load earlier messages, stop a Bot, and allow once or deny approval cards. A Bot's
 details hold its look, label, switches, setup (job, model, browser, network), connected apps, routines,
 Pages, memory, saved permissions and skills. You can create a Bot (with the Mac's suggestions) or a group
-chat, add, edit, pause, test-run and delete routines, and read, edit and delete Pages. Face ID is asked
+chat, add, edit, pause, test-run and delete routines, and read, edit and delete Pages. In a Bot's chat the "+"
+attaches photos (from the library or the camera) and files, and the wave button starts voice chat: what you
+say is sent as a message, the answer is read aloud, and an approval card or a sign-in form is never answered
+by voice. A sign-in form is answered on the phone, for that one sign-in. A Bot's Computer screen shows what
+its browser shows and lets you look through the workspace. A Bot can be given a picture. Face ID is asked
 before deleting a Bot or a group, before starting a new chat, before creating a Bot or copying one that has
-Auto Review on (new Bots start with it on), and before giving a Bot more reach. Its look
+Auto Review on (new Bots start with it on), before giving a Bot more reach, and before a login is sent. Its look
 follows the real phone app (see DESIGN.md). `scripts/install-iphone.sh` builds it signed and installs it on
 a connected, unlocked iPhone. Then on the Mac: Settings, Phone, switch phone access on, Pair a phone.
 
-Not on the phone yet: attachments and Bot pictures, voice, password forms, the Bot's computer view, and
-app settings. No push notifications: the app shows changes while it is open. It works on the same Wi-Fi as
+Photos leave the phone as JPEG, scaled down and without their location data, because the Mac does not read
+an iPhone's own photo format as a picture; a picture chosen through Files in a format the Mac reads is sent
+as it is. The workspace is also the home folder of the Bots' shell, so the phone's file view leaves out its
+hidden files and `Library`, where command-line tools keep settings and sign-in tokens. Speech is turned into text on the phone where the phone can do
+that itself; where it cannot, the voice bar says the audio goes to Apple. Attachments are for a Bot's own
+chat, not for groups, as on the Mac.
+
+Not on the phone yet: app settings and usage. Taking control of the browser, teaching a task and saving a
+login stay on the Mac. No push notifications: the app shows changes while it is open. It works on the same Wi-Fi as
 the Mac.
 
 Tested in the simulator (iPhone 18 Pro, iOS 27.2) against a test copy: the welcome screen, pairing by typing
@@ -200,11 +213,19 @@ menu (pin, duplicate, rename), delete held back by a refused face and done with 
 loading earlier messages, a Bot's details (colour change, new routine, test run), a Page read and edited,
 a routine and a Page deleted, a group chat created, read, written to, renamed and deleted, a Bot hidden and
 shown again from the Hidden Bots row, a Bot created after Face ID, a copy and Auto Review each held back by
-a refused face, and a Bot deleted from its chat and from its details. A signed build for a real iPhone
-succeeds. Not tested: QR scanning, move to section, make primary, webhook routines, the model and provider
+a refused face, a Bot deleted from its chat and from its details, two photos (one in the iPhone's own
+format, which arrived as a JPEG) and a text file attached and sent, a Bot given a picture, a sign-in form
+filled after Face ID with nothing saved to the vault, the Computer screen with the browser's picture and a
+file opened from the workspace, and voice chat with a scripted line in place of the microphone: sent,
+answered, read aloud, and held at an approval card until it was allowed on screen. Voice chat was also
+started for real in the simulator (both permission prompts, listening, mute, unmute, hang up, start again)
+without anything being said to it. A signed build for a real iPhone succeeds. Not tested: speech actually
+recognised from a microphone, voice chat over Bluetooth audio, the camera, dictation from the keyboard,
+photos kept only in iCloud, the phone's password filler on the sign-in form, QR scanning, move to section, make primary, webhook routines, the model and provider
 pickers with real keys, connected-app switches (the test copy has none), large text sizes, VoiceOver, and
 the local-network prompt. `-demoChat 1` adds one of every kind of row to an opened chat, `-pageSize 5` makes
-paging easy to try, and `-openBot <name> -openDetails 1` opens a Bot's details.
+paging easy to try, `-openBot <name> -openDetails 1` opens a Bot's details, and `-voiceSay "<text>"` makes
+voice chat act as if that was heard.
 
 ## Running it for real
 

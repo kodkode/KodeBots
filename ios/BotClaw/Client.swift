@@ -91,10 +91,31 @@ final class Client {
     }
 
     func send<T: Decodable>(_ method: String, _ path: String, body: [String: Any]? = nil, as type: T.Type = EmptyResponse.self) async throws -> T {
-        let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: try request(method, path, body: body)) }
-        catch let error as ClientError { throw error }
-        catch {
+        try decode(try await perform(try request(method, path, body: body)), as: type)
+    }
+
+    /// Bytes to the Mac (a photo, a file, a Bot's picture), over the same pinned connection as everything else.
+    func upload<T: Decodable>(_ method: String, _ path: String, data: Data, as type: T.Type = EmptyResponse.self) async throws -> T {
+        var request = try request(method, path)
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        return try decode(try await perform(request, sending: data), as: type)
+    }
+
+    /// Bytes from the Mac: a Bot's picture, or the picture of what its browser shows.
+    func bytes(_ path: String) async throws -> Data { try await perform(try request("GET", path)) }
+
+    private func decode<T: Decodable>(_ data: Data, as type: T.Type) throws -> T {
+        if T.self == EmptyResponse.self { return EmptyResponse() as! T }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// One request, with whatever went wrong put in plain words. Returns what the Mac answered.
+    private func perform(_ request: URLRequest, sending data: Data? = nil) async throws -> Data {
+        let answer: Data, response: URLResponse
+        do {
+            if let data { (answer, response) = try await session.upload(for: request, from: data) }
+            else { (answer, response) = try await session.data(for: request) }
+        } catch {
             if (error as? URLError)?.code == .cancelled {
                 // A refused certificate and a request the app itself gave up on (a screen closed) both arrive as
                 // "cancelled". Only the first is worth telling anyone about.
@@ -105,12 +126,11 @@ final class Client {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            let message = (try? JSONDecoder().decode(ErrorResponse.self, from: data))?.error
+            let message = (try? JSONDecoder().decode(ErrorResponse.self, from: answer))?.error
             if status == 401 { throw ClientError.message(message ?? "This phone is no longer paired.") }
             throw ClientError.message(message ?? "The Mac answered with an error (\(status)).")
         }
-        if T.self == EmptyResponse.self { return EmptyResponse() as! T }
-        return try JSONDecoder().decode(T.self, from: data)
+        return answer
     }
 
     /// The Mac's live stream of changes. Ends when the connection drops; the caller reconnects.

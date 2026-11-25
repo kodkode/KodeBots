@@ -85,6 +85,9 @@ struct BotsView: View {
                 case .routine(let bot, let id): RoutineView(botId: bot, routineId: id)
                 case .page(let bot, let id): PageView(botId: bot, pageId: id)
                 case .group(let id): GroupChatView(groupId: id)
+                case .computer(let id): ComputerView(botId: id)
+                case .folder(let path): FolderView(path: path)
+                case .file(let path): FileView(path: path)
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
@@ -117,7 +120,7 @@ struct BotsView: View {
             ForEach(pinned) { bot in
                 NavigationLink(value: Route.chat(bot.id)) {
                     VStack(spacing: 6) {
-                        AvatarView(color: bot.color, shape: bot.shape, size: 60).overlay(alignment: .bottomTrailing) { BotMark(bot: bot) }
+                        BotAvatar(bot: bot, size: 60).overlay(alignment: .bottomTrailing) { BotMark(bot: bot) }
                         Text(bot.name).font(.system(.caption, weight: bot.unread ? .semibold : .regular)).foregroundStyle(Theme.text)
                             .lineLimit(2).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 30, alignment: .top)
                     }
@@ -200,7 +203,7 @@ struct GroupRow: View {
         HStack(spacing: 13) {
             ZStack {
                 ForEach(Array(faces.enumerated()), id: \.element.id) { index, bot in
-                    AvatarView(color: bot.color, shape: bot.shape, size: 32)
+                    BotAvatar(bot: bot, size: 32)
                         .offset(x: index == 0 ? -8 : 8, y: index == 0 ? -6 : 6)
                 }
             }
@@ -229,7 +232,7 @@ struct BotRow: View {
 
     var body: some View {
         HStack(spacing: 13) {
-            AvatarView(color: bot.color, shape: bot.shape, size: 48)
+            BotAvatar(bot: bot, size: 48)
                 .overlay(alignment: .bottomTrailing) {
                     if bot.running {
                         Circle().fill(Theme.ok).frame(width: 12, height: 12)
