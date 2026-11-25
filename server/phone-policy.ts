@@ -1,0 +1,61 @@
+// What a paired phone may ask for. This file imports nothing, so the security check can read it as plain data.
+//
+// The phone door serves a route only if its name is in PHONE_ALLOW. Every other route in api.ts must be
+// named in PHONE_DENY with its reason, so a new route is a decision somebody made, not something that
+// slipped through: scripts/security-check.ts fails if a route is in neither list or in both.
+
+/** Routes a paired phone can use. A few answer a phone more narrowly than the Mac (see `who` in api.ts). */
+export const PHONE_ALLOW = new Set([
+  "state",            // Bots, groups and settings to show. Connectors are cut down to name and status.
+  "bots.get",         // one chat, newest part first, with long tool output cut
+  "bots.read",
+  "bots.messages",    // marked "via iPhone"
+  "bots.stop",
+  "bots.reset",       // start a new conversation
+  "bots.patch",       // name, pinned, hidden and section only
+  "bots.primary",
+  "bots.duplicate",
+  "bots.delete",
+  "approvals.decide", // allow once or deny; "always" is refused
+]);
+
+/** Routes that stay on the Mac for good, and why. */
+const MAC_ONLY: Record<string, string> = {
+  "providers.create": "a new provider address would send conversations and a key to whatever host it names",
+  "providers.key.put": "model keys",
+  "vault.list": "saved logins", "vault.create": "saved logins", "vault.patch": "saved logins", "vault.delete": "saved logins",
+  "connectors.create": "a command connector runs a program on the Mac, outside the sandbox",
+  "connectors.delete": "connector setup", "connectors.test": "starts a sign-in that finishes in the Mac's browser",
+  "channels.get": "channel setup", "channels.put": "channel tokens and mailbox passwords", "channels.pair": "channel setup", "channels.delete": "channel setup",
+  "phone.get": "a phone must not manage phones", "phone.put": "a phone must not manage phones",
+  "phone.pair": "a leaked token must not be able to pair more phones", "phone.devices.delete": "a phone must not remove other phones",
+  "computer.reset": "wipes the Bots' workspace", "browser.signout": "signs the Bots' browser out everywhere",
+  "browser.mode": "shows a window on the Mac's screen", "teach.start": "records on the Mac's screen", "teach.stop": "records on the Mac's screen",
+};
+
+/** Routes the phone app does not use yet. Each moves to PHONE_ALLOW with the screen that needs it. */
+const NOT_YET = [
+  "bots.create", "usage", "settings.put", "importMemory",
+  "groups.create", "groups.get", "groups.patch", "groups.delete", "groups.messages", "groups.read", "groups.stop",
+  "pages.get", "pages.put", "pages.delete",
+  "secureForms.answer",
+  "memory.delete", "rules.delete", "skills.delete",
+  "bots.routines.create", "routines.patch", "routines.run", "routines.delete",
+  "bots.connectors.put",
+  "files.get", "bots.avatar.get", "bots.avatar.put", "bots.upload", "bots.browser.shot",
+];
+
+export const PHONE_DENY = new Set([...Object.keys(MAC_ONLY), ...NOT_YET]);
+
+/** Live events a phone is sent. Others (phone pairing, connector sign-ins, the Mac's browser) are not its business. */
+export const PHONE_EVENTS = new Set(["item", "status", "delta", "activity"]);
+
+/** A chat item as a phone gets it: the same shape as on the Mac, with very long text cut so a chat stays light. */
+export function trimForPhone<T extends { data: any }>(item: T): T {
+  const d = item.data;
+  if (!d || typeof d !== "object") return item;
+  const data = { ...d };
+  if (typeof data.output === "string" && data.output.length > 20_000) { data.output = data.output.slice(0, 20_000); data.outputTruncated = true; }
+  if (typeof data.text === "string" && data.text.length > 50_000) data.text = data.text.slice(0, 50_000);
+  return { ...item, data };
+}

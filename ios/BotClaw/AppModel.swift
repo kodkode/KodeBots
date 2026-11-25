@@ -6,7 +6,10 @@ import UIKit
 final class AppModel: ObservableObject {
     @Published var connection: Connection?
     @Published var bots: [Bot] = []
+    @Published var groups: [GroupChat] = []
     @Published var items: [String: [ChatItem]] = [:]
+    /// Chats that have older messages than the ones loaded.
+    @Published var more: [String: Bool] = [:]
     @Published var streaming: [String: String] = [:]
     @Published var activity: [String: String] = [:]
     @Published var online = false
@@ -66,7 +69,9 @@ final class AppModel: ObservableObject {
     func refresh() async {
         guard let client else { return }
         do {
-            bots = try await client.send("GET", "/m/state", as: StateResponse.self).bots
+            let state = try await client.send("GET", "/m/api/state", as: StateResponse.self)
+            bots = state.bots.values
+            groups = state.groups?.values ?? []
             online = true
         } catch { report(error) }
     }
@@ -74,9 +79,11 @@ final class AppModel: ObservableObject {
     func open(_ botId: String) async {
         guard let client else { return }
         do {
-            let answer = try await client.send("GET", "/m/bots/\(botId)", as: BotResponse.self)
-            items[botId] = answer.items
+            let answer = try await client.send("GET", "/m/api/bots/\(botId)?limit=\(pageSize)", as: BotResponse.self)
+            items[botId] = answer.items.values
+            more[botId] = answer.more ?? false
             if let i = bots.firstIndex(where: { $0.id == botId }) { bots[i] = answer.bot }
+            _ = try? await client.send("POST", "/m/api/bots/\(botId)/read", body: [:])   // opening a chat reads it
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "demoChat") { items[botId, default: []] += Self.demoItems(botId) }
             #endif
@@ -90,7 +97,7 @@ final class AppModel: ObservableObject {
         let now = Date().timeIntervalSince1970 * 1000
         func item(_ n: Double, _ kind: String, text: String? = nil, origin: String? = nil, label: String? = nil, tool: String? = nil,
                   summary: String? = nil, status: String? = nil, title: String? = nil, reason: String? = nil, warning: String? = nil, site: String? = nil) -> ChatItem {
-            ChatItem(id: "demo-\(Int(n))", botId: botId, ts: now + n, kind: kind, text: text, origin: origin, label: label, via: nil, tool: tool,
+            ChatItem(id: "demo-\(Int(n))", botId: botId, ts: now + n, kind: kind, text: text, origin: origin, routineName: label, tool: tool,
                      summary: summary, status: status, title: title, reason: reason, warning: warning, site: site)
         }
         return [
@@ -108,22 +115,64 @@ final class AppModel: ObservableObject {
     }
     #endif
 
+    /// How much of a chat is fetched at a time. "-pageSize 5" makes it small, to try paging on a short chat.
+    private var pageSize: Int {
+        #if DEBUG
+        let chosen = UserDefaults.standard.integer(forKey: "pageSize")
+        if chosen > 0 { return chosen }
+        #endif
+        return 200
+    }
+
+    /// The part of a long chat before what is loaded, a page at a time.
+    func loadEarlier(_ botId: String) async {
+        guard let client, let first = items[botId]?.first else { return }
+        do {
+            let answer = try await client.send("GET", "/m/api/bots/\(botId)?limit=\(pageSize)&before=\(Int(first.ts))&beforeId=\(first.id)", as: BotResponse.self)
+            items[botId] = answer.items.values + (items[botId] ?? [])
+            more[botId] = answer.more ?? false
+        } catch { report(error) }
+    }
+
+    /// Change how a Bot is listed: its name, whether it is pinned or hidden, its section.
+    func update(_ bot: Bot, _ changes: [String: Any]) async { await act("PATCH", "/m/api/bots/\(bot.id)", changes) }
+    func makePrimary(_ bot: Bot) async { await act("POST", "/m/api/bots/\(bot.id)/primary") }
+    func duplicate(_ bot: Bot) async { await act("POST", "/m/api/bots/\(bot.id)/duplicate") }
+    func delete(_ bot: Bot) async {
+        await act("DELETE", "/m/api/bots/\(bot.id)")
+        items[bot.id] = nil
+    }
+    /// Start a new conversation with a Bot. Its memory carries over; the Mac refuses while the Bot is working.
+    func newChat(_ botId: String) async {
+        await act("POST", "/m/api/bots/\(botId)/reset")
+        await open(botId)
+    }
+
+    private func act(_ method: String, _ path: String, _ body: [String: Any] = [:]) async {
+        guard let client else { return }
+        do {
+            _ = try await client.send(method, path, body: method == "DELETE" ? nil : body)
+            await refresh()
+        } catch { report(error) }
+    }
+
     func send(_ text: String, to botId: String) async {
         guard let client else { return }
-        do { _ = try await client.send("POST", "/m/bots/\(botId)/messages", body: ["text": text]) } catch { report(error) }
+        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/messages", body: ["text": text]) } catch { report(error) }
     }
 
     func stop(_ botId: String) async {
         guard let client else { return }
-        do { _ = try await client.send("POST", "/m/bots/\(botId)/stop", body: [:]) } catch { report(error) }
+        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/stop", body: [:]) } catch { report(error) }
     }
 
     func decide(_ itemId: String, allow: Bool) async {
         guard let client else { return }
-        do { _ = try await client.send("POST", "/m/approvals/\(itemId)", body: ["decision": allow ? "once" : "deny"]) } catch { report(error) }
+        do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: ["decision": allow ? "once" : "deny"]) } catch { report(error) }
     }
 
     private func report(_ error: Error) {
+        if error is CancellationError { return }   // a request the app dropped itself, for example when a screen closed
         online = false
         let message = error.localizedDescription
         if message.contains("no longer paired") || message.contains("not paired") { unpair() }
@@ -150,9 +199,12 @@ final class AppModel: ObservableObject {
     private func apply(_ event: LiveEvent) {
         online = true
         guard let botId = event.botId else { return }
+        // Group chats arrive on the same stream. Their turns do not belong in a Bot's own chat.
+        if let group = event.groupId, !group.isEmpty { if event.type == "status" { Task { await refresh() } }; return }
         switch event.type {
         case "item":
             guard let item = event.item else { return }
+            guard item.groupId.isEmpty else { Task { await refresh() }; return }
             var list = items[botId] ?? []
             if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
             if items[botId] != nil { items[botId] = list }

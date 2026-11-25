@@ -13,6 +13,8 @@ enum ClientError: LocalizedError {
 final class Pinner: NSObject, URLSessionDelegate {
     private let expected: String?      // nil while pairing by hand: look at the certificate, trust nothing yet
     private(set) var seen: String?
+    /// True once a server at the Mac's address showed a different certificate from the paired one.
+    private(set) var mismatch = false
 
     init(expected: String?) { self.expected = expected?.lowercased() }
 
@@ -31,6 +33,7 @@ final class Pinner: NSObject, URLSessionDelegate {
         if let expected, expected == fingerprint {
             completionHandler(.useCredential, URLCredential(trust: trust))
         } else {
+            if expected != nil { mismatch = true }
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }
@@ -41,15 +44,17 @@ final class Client {
     let connection: Connection
     private let token: String?
     private let session: URLSession
+    private let pinner: Pinner
 
     init(connection: Connection, token: String?) {
         self.connection = connection
         self.token = token
+        pinner = Pinner(expected: connection.fingerprint)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 60 * 60 * 24
         config.waitsForConnectivity = false
-        session = URLSession(configuration: config, delegate: Pinner(expected: connection.fingerprint), delegateQueue: nil)
+        session = URLSession(configuration: config, delegate: pinner, delegateQueue: nil)
     }
 
     /// The fingerprint of whatever answers at this address, without trusting it. Used when pairing by hand,
@@ -58,7 +63,7 @@ final class Client {
         let pinner = Pinner(expected: nil)
         let session = URLSession(configuration: .ephemeral, delegate: pinner, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        guard let url = URL(string: "https://\(host):\(port)/m/state") else { throw ClientError.message("That address is not valid.") }
+        guard let url = URL(string: "https://\(host):\(port)/m/api/state") else { throw ClientError.message("That address is not valid.") }
         var request = URLRequest(url: url)
         request.timeoutInterval = 10
         _ = try? await session.data(for: request)   // always refused: we only want to see the certificate
@@ -86,6 +91,9 @@ final class Client {
         catch let error as ClientError { throw error }
         catch {
             if (error as? URLError)?.code == .cancelled {
+                // A refused certificate and a request the app itself gave up on (a screen closed) both arrive as
+                // "cancelled". Only the first is worth telling anyone about.
+                guard pinner.mismatch else { throw CancellationError() }
                 throw ClientError.message("The Mac's identity did not match the one this phone was paired with. Pair again from Settings on the Mac.")
             }
             throw ClientError.message("Could not reach your Mac. Check that it is awake, KodeBots is running, and this phone is on the same Wi-Fi.")

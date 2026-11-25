@@ -6,9 +6,9 @@ import path from "node:path";
 import { createHash, randomBytes, timingSafeEqual, X509Certificate } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import QRCode from "qrcode";
-import { DATA_DIR, all, get, getSetting, run, setSetting, uid } from "./db.ts";
-import { bus, isRunning, queued, resolveApproval, stopBot, submit } from "./agent.ts";
-import type { BotRow } from "./tool-types.ts";
+import { DATA_DIR, all, getSetting, run, setSetting, uid } from "./db.ts";
+import { bus } from "./agent.ts";
+import { PHONE_EVENTS, trimForPhone } from "./phone-policy.ts";
 
 // Phone access. This is a second, separate door into the app, for a paired phone on the same network:
 //  - off until the user switches it on in Settings;
@@ -16,8 +16,9 @@ import type { BotRow } from "./tool-types.ts";
 //  - encrypted, with a certificate made on this Mac whose fingerprint the phone learns when pairing and
 //    insists on afterwards;
 //  - each phone gets its own token at pairing (only a hash is stored) and can be removed;
-//  - a short list of things a phone can do: see Bots, read and send chat, stop a Bot, answer a card.
-//    No keys, vault, connectors, settings, files, browser control or reset.
+//  - it serves "/m/api/...", the same routes as the Mac's interface, but only the ones named in
+//    phone-policy.ts. Keys, the vault, connector and channel setup, phone pairing, wiping the workspace
+//    and anything that needs the Mac's screen are not among them, and never will be.
 
 const CERT = path.join(DATA_DIR, "phone-cert.pem");
 const KEY = path.join(DATA_DIR, "phone-key.pem");
@@ -65,39 +66,25 @@ export function phoneStatus() {
 }
 export function removeDevice(id: string) { run("DELETE FROM phone_devices WHERE id = ?", id); }
 
-function deviceFor(req: http.IncomingMessage): { id: string } | null {
+type Device = { id: string; name: string };
+/** The paired phone a request comes from, by its token, or null. */
+function deviceFor(req: http.IncomingMessage): Device | null {
   const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
   if (token.length < 20) return null;
   const want = Buffer.from(hash(token));
-  for (const d of all<{ id: string; token_hash: string }>("SELECT id, token_hash FROM phone_devices")) {
+  for (const d of all<{ id: string; name: string; token_hash: string }>("SELECT id, name, token_hash FROM phone_devices")) {
     const have = Buffer.from(d.token_hash);
-    if (have.length === want.length && timingSafeEqual(have, want)) { run("UPDATE phone_devices SET last_seen = ? WHERE id = ?", Date.now(), d.id); return d; }
+    if (have.length === want.length && timingSafeEqual(have, want)) { run("UPDATE phone_devices SET last_seen = ? WHERE id = ?", Date.now(), d.id); return { id: d.id, name: d.name }; }
   }
   return null;
 }
 
 // --- What a phone can see and do -----------------------------------------------------------
-function botView(b: BotRow) {
-  const last = get("SELECT ts, kind, data FROM items WHERE bot_id = ? AND group_id = '' AND kind IN ('assistant', 'user', 'handoff', 'error') ORDER BY ts DESC, rowid DESC LIMIT 1", b.id);
-  const d = last ? JSON.parse(last.data) : null;
-  return {
-    id: b.id, name: b.name.trim(), color: b.color, shape: b.shape, label: b.label, primary: !!b.is_primary, hidden: !!b.hidden,
-    running: isRunning(b.id), queued: queued(b.id),
-    attention: !!get("SELECT 1 FROM items WHERE bot_id = ? AND kind = 'approval' AND json_extract(data, '$.status') = 'pending'", b.id),
-    preview: d ? String(d.text ?? "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim().slice(0, 90) : "",
-    lastTs: last?.ts ?? 0, unread: !!last && last.ts > b.read_at && !(last.kind === "user" && d.origin === "chat"),
-  };
-}
-// Chat items as the phone shows them. Tool output is trimmed; nothing here carries secrets.
-function itemView(i: any) {
-  const d = typeof i.data === "string" ? JSON.parse(i.data) : i.data;
-  const text = (s: unknown, n: number) => (typeof s === "string" ? s.slice(0, n) : undefined);
-  return {
-    id: i.id, botId: i.bot_id, ts: i.ts, kind: i.kind,
-    text: text(d.text, 20_000), origin: d.origin, label: d.routineName ?? d.from ?? d.to, via: d.via,
-    tool: d.tool, summary: text(d.summary, 2000), status: d.status, title: d.title, reason: d.reason, warning: d.warning, site: d.site,
-  };
-}
+// The routes themselves are in api.ts. index.ts hands the phone's part of them over at startup, which keeps
+// this file free of the app's inner workings.
+type PhoneApi = (req: http.IncomingMessage, res: http.ServerResponse, url: URL, device: Device) => Promise<void>;
+let phoneApi: PhoneApi | null = null;
+export function attachPhoneApi(api: PhoneApi) { phoneApi = api; }
 
 async function readJson(req: http.IncomingMessage): Promise<any> {
   let raw = "";
@@ -123,47 +110,22 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
       bus.emit("event", { botId: "*", type: "phone" });
       return send(200, { token });
     }
-    if (!deviceFor(req)) return send(401, { error: "This phone is not paired, or was removed on the Mac." });
+    const device = deviceFor(req);
+    if (!device) return send(401, { error: "This phone is not paired, or was removed on the Mac." });
 
-    const m = (re: RegExp) => url.pathname.match(re);
-    let x: RegExpMatchArray | null;
-    if (req.method === "GET" && url.pathname === "/m/state") {
-      return send(200, { bots: all<BotRow>("SELECT * FROM bots ORDER BY is_primary DESC, created").map(botView) });
-    }
-    if (req.method === "GET" && (x = m(/^\/m\/bots\/([\w-]+)$/))) {
-      const b = get<BotRow>("SELECT * FROM bots WHERE id = ?", x[1]);
-      if (!b) return send(404, { error: "no such bot" });
-      run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), b.id);
-      const rows = all("SELECT * FROM (SELECT *, rowid AS r FROM items WHERE bot_id = ? AND group_id = '' ORDER BY ts DESC, rowid DESC LIMIT 200) ORDER BY ts, r", b.id);
-      return send(200, { bot: botView(b), items: rows.map(itemView) });
-    }
-    if (req.method === "POST" && (x = m(/^\/m\/bots\/([\w-]+)\/messages$/))) {
-      const b = get<BotRow>("SELECT * FROM bots WHERE id = ?", x[1]);
-      const text = String((await readJson(req)).text ?? "").trim().slice(0, 100_000);
-      if (!b || !text) return send(400, { error: "Write a message first." });
-      run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), b.id);
-      void submit(b.id, { text, origin: "chat", via: "iPhone" });
-      return send(200, {});
-    }
-    if (req.method === "POST" && (x = m(/^\/m\/bots\/([\w-]+)\/stop$/))) { stopBot(x[1]); return send(200, {}); }
-    if (req.method === "POST" && (x = m(/^\/m\/approvals\/([\w-]+)$/))) {
-      // A phone can allow once or deny. Saving an "always allow" rule stays on the Mac.
-      const decision = (await readJson(req)).decision;
-      if (decision !== "once" && decision !== "deny") return send(400, { error: "bad decision" });
-      return resolveApproval(x[1], decision) ? send(200, {}) : send(410, { error: "This card is no longer waiting." });
-    }
     if (req.method === "GET" && url.pathname === "/m/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
       const onEvent = (e: any) => {
-        // Only what the phone shows: chat items from one-to-one chats, status and streaming text.
-        if (e.type === "item") { if (!e.item.group_id) res.write(`data: ${JSON.stringify({ type: "item", botId: e.botId, item: itemView(e.item) })}\n\n`); }
-        else if (e.type === "status" || e.type === "delta" || e.type === "activity") { if (!e.groupId) res.write(`data: ${JSON.stringify(e)}\n\n`); }
+        // Only the kinds of event a phone shows, with chat items cut the same way as when it asks for a chat.
+        if (!PHONE_EVENTS.has(e.type)) return;
+        res.write(`data: ${JSON.stringify(e.type === "item" && e.item ? { ...e, item: trimForPhone(e.item) } : e)}\n\n`);
       };
       const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
       bus.on("event", onEvent);
       req.on("close", () => { bus.off("event", onEvent); clearInterval(ping); });
       return;
     }
+    if (url.pathname.startsWith("/m/api/") && phoneApi) return await phoneApi(req, res, url, device);
     send(404, { error: "not found" });
   } catch (e) {
     send(400, { error: e instanceof Error ? e.message : "error" });

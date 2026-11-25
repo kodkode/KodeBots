@@ -26,9 +26,13 @@ struct ChatView: View {
     let botId: String
     @State private var draft = ""
     @FocusState private var typing: Bool
+    @State private var confirmNewChat = false
+    @State private var loadingEarlier = false
+    @StateObject private var dialogs = BotDialogs()
+    @Environment(\.dismiss) private var dismiss
 
     private var bot: Bot? { model.bots.first { $0.id == botId } }
-    private var items: [ChatItem] { (model.items[botId] ?? []).filter { $0.kind != "thinking" } }
+    private var items: [ChatItem] { model.items[botId] ?? [] }
     private var waitingOnCard: Bool { items.contains { $0.kind == "approval" && $0.status == "pending" } }
 
     private enum Row: Identifiable {
@@ -51,6 +55,14 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
+                        if model.more[botId] == true {
+                            Button {
+                                loadingEarlier = true
+                                Task { await model.loadEarlier(botId); loadingEarlier = false }
+                            } label: { Text(loadingEarlier ? "Loading…" : "Load earlier messages") }
+                                .buttonStyle(PillButtonStyle(kind: .quiet)).disabled(loadingEarlier)
+                                .frame(maxWidth: .infinity).padding(.bottom, 6)
+                        }
                         if items.isEmpty, let bot {
                             VStack(spacing: 10) {
                                 AvatarView(color: bot.color, shape: bot.shape, size: 72)
@@ -87,7 +99,7 @@ struct ChatView: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: items.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+                .onChange(of: items.last?.id) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: model.streaming[botId]) { proxy.scrollTo("end", anchor: .bottom) }
                 // Keep the latest message in view when the keyboard comes up.
                 .onChange(of: typing) {
@@ -112,8 +124,28 @@ struct ChatView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                if let bot {
+                    Menu {
+                        Button("New chat", systemImage: "square.and.pencil") { confirmNewChat = true }
+                        Divider()
+                        BotMenuItems(bot: bot, dialogs: dialogs)
+                    } label: { Image(systemName: "ellipsis") }
+                        .accessibilityLabel("More")
+                }
+            }
         }
         .toolbarBackground(Theme.bg, for: .navigationBar)
+        .botDialogs(dialogs) { dismiss() }
+        .confirmationDialog("Start a new chat?", isPresented: $confirmNewChat, titleVisibility: .visible) {
+            Button("New chat") {
+                Task {
+                    // Starting over cannot be undone either, so it gets the same check as deleting.
+                    guard await Auth.confirm("Confirm starting a new chat with \(bot?.name ?? "this Bot").") else { return }
+                    await model.newChat(botId)
+                }
+            }
+        } message: { Text("\(bot?.name ?? "The Bot") keeps its memory but starts fresh, without this conversation in mind. What is written here stays.") }
     }
 
     /// One rounded field with the send button inside its right end; the button turns into Stop while the Bot works.
@@ -173,12 +205,13 @@ struct ItemRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         if let via = item.via { Text("via \(via)").font(.caption2).opacity(0.6) }
                         Text(item.text ?? "")
+                        ForEach(item.files, id: \.self) { FileChip(path: $0) }
                     }
                 }
             } else {
                 // Work that started without you: a routine, a webhook, or another Bot asking.
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.origin == "bot" ? "From \(item.label ?? "a Bot")" : "\(item.origin == "webhook" ? "Webhook" : "Routine") · \(item.label ?? "")")
+                    Text(item.origin == "bot" ? "From \(item.from ?? "a Bot")" : "\(item.origin == "webhook" ? "Webhook" : "Routine") · \(item.routineName ?? "")")
                         .font(.tiny).foregroundStyle(Theme.muted)
                     Text(item.text ?? "").font(.reading).foregroundStyle(Theme.text)
                 }
@@ -190,25 +223,21 @@ struct ItemRow: View {
         case "handoff":
             Bubble(mine: false) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.label.map { "Bot message · \($0)" } ?? "Bot message").font(.caption2).foregroundStyle(Theme.muted)
+                    Text(item.to.map { "Sent to \($0)" } ?? item.from.map { "Answer from \($0)" } ?? "Bot message").font(.caption2).foregroundStyle(Theme.muted)
                     Text(item.text ?? "")
                 }
             }
+        case "thinking":
+            TraceRow(label: "Thought", detail: nil, failed: false, body: item.text, cut: false)
         case "tool":
-            HStack(spacing: 7) {
-                Text(item.status == "running" ? "Working" : item.status == "error" ? "Did not finish" : (toolLabels[item.tool ?? ""] ?? item.tool ?? ""))
-                    .font(.small).foregroundStyle(item.status == "error" ? Theme.danger : Theme.muted)
-                if let summary = item.summary, !summary.isEmpty {
-                    Text(summary).font(.mono).foregroundStyle(Theme.faint).lineLimit(1).truncationMode(.tail)
-                }
-            }
-            .padding(.leading, 4)
+            TraceRow(label: item.status == "running" ? "Working" : item.status == "error" ? "Did not finish" : (toolLabels[item.tool ?? ""] ?? item.tool ?? ""),
+                     detail: item.summary, failed: item.status == "error", body: item.output, cut: item.outputTruncated)
         case "approval":
             if item.status == "pending" { ApprovalCard(item: item) } else {
                 HStack(spacing: 5) {
                     Text(decided[item.status ?? ""] ?? item.status ?? "")
                         .foregroundStyle(item.status == "deny" || item.status == "expired" ? Theme.danger : Theme.text)
-                    Text("· \(item.title ?? "")").foregroundStyle(Theme.muted).lineLimit(1)
+                    Text("· \(item.title ?? toolLabels[item.tool ?? ""]?.lowercased() ?? item.tool ?? "")").foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 .font(.small).padding(.leading, 4)
             }
@@ -232,7 +261,7 @@ struct ApprovalCard: View {
     let item: ChatItem
 
     var body: some View {
-        let title = item.title ?? ""
+        let title = item.title ?? toolLabels[item.tool ?? ""] ?? item.tool ?? ""   // older cards have no title of their own
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.origin == "chat" ? "Needs your OK" : "Needs your OK · started without you").font(.tiny).foregroundStyle(Theme.muted)
@@ -257,5 +286,66 @@ struct ApprovalCard: View {
             Text("To always allow this, answer on the Mac.").font(.caption2).foregroundStyle(Theme.faint)
         }
         .card()
+    }
+}
+
+/// One step the Bot took: a short label, what it was about, and, on a tap, what came back.
+struct TraceRow: View {
+    let label: String
+    let detail: String?
+    let failed: Bool
+    let body_: String?
+    let cut: Bool
+    @State private var open = false
+
+    init(label: String, detail: String?, failed: Bool, body: String?, cut: Bool) {
+        self.label = label; self.detail = detail; self.failed = failed; self.body_ = body; self.cut = cut
+    }
+    private var hasMore: Bool { !(body_ ?? "").isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(.snappy(duration: 0.18)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    if hasMore {
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.faint)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                    Text(label).font(.small).foregroundStyle(failed ? Theme.danger : Theme.muted)
+                    if let detail, !detail.isEmpty {
+                        Text(detail).font(.mono).foregroundStyle(Theme.faint).lineLimit(1).truncationMode(.tail)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(!hasMore)
+            .accessibilityHint(hasMore ? (open ? "Hides the details" : "Shows the details") : "")
+            if open, let text = body_ {
+                ScrollView {
+                    Text(text + (cut ? "\n\n[The rest is cut on the phone. See it all on the Mac.]" : ""))
+                        .font(.mono).foregroundStyle(Theme.text).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                }
+                .frame(maxHeight: 280)
+                .background(Theme.side, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding(.leading, 4)
+    }
+}
+
+/// A file sent with a message: its name, as a small card.
+struct FileChip: View {
+    let path: String
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc").font(.system(size: 12, weight: .medium))
+            // Uploads are stored as "uploads/<id>-<name>"; show the name.
+            Text(path.replacingOccurrences(of: #"^uploads/[a-z0-9]+-"#, with: "", options: .regularExpression)).font(.small).lineLimit(1)
+        }
+        .padding(.horizontal, 9).padding(.vertical, 6)
+        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.top, 3)
     }
 }

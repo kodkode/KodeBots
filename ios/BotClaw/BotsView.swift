@@ -8,7 +8,8 @@ func shortTime(_ ts: Double) -> String {
     return date.formatted(.dateTime.month(.defaultDigits).day())
 }
 
-/// Home: the app name, search and settings, then your Bots in the order the Mac sends them.
+/// Home: the app name, search and settings, then your Bots arranged as on the Mac: pinned ones as tiles,
+/// the rest by most recent, then named sections, with hidden Bots tucked away at the end.
 struct BotsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showSettings = false
@@ -16,22 +17,50 @@ struct BotsView: View {
     @State private var searching = false
     @State private var query = ""
     @FocusState private var searchFocused: Bool
+    @State private var showHidden = false
+    @StateObject private var dialogs = BotDialogs()
 
-    private var bots: [Bot] {
-        let visible = model.bots.filter { !$0.hidden }
-        let wanted = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !wanted.isEmpty else { return visible }
-        return visible.filter { $0.name.lowercased().contains(wanted) || $0.label.lowercased().contains(wanted) || $0.preview.lowercased().contains(wanted) }
+    private var wanted: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
+    /// What a search finds, hidden Bots included: looking for one by name is how you get it back.
+    private var matches: [Bot] {
+        model.bots.filter { $0.name.lowercased().contains(wanted) || $0.label.lowercased().contains(wanted) || $0.section.lowercased().contains(wanted) || $0.preview.lowercased().contains(wanted) }
     }
+    private var pinned: [Bot] { model.bots.filter { !$0.hidden && $0.pinned } }
+    private var loose: [Bot] { model.bots.filter { !$0.hidden && !$0.pinned && $0.section.isEmpty }.sorted { $0.lastTs > $1.lastTs } }
+    private var sections: [(name: String, bots: [Bot])] {
+        let rest = model.bots.filter { !$0.hidden && !$0.pinned && !$0.section.isEmpty }
+        return Set(rest.map(\.section)).sorted().map { name in (name, rest.filter { $0.section == name }) }
+    }
+    private var hidden: [Bot] { model.bots.filter(\.hidden) }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    ForEach(bots) { bot in
-                        NavigationLink(value: bot.id) { BotRow(bot: bot) }.buttonStyle(RowButtonStyle())
+                    if !wanted.isEmpty {
+                        ForEach(matches) { row($0) }
+                        if matches.isEmpty { emptyNote }
+                    } else {
+                        if !pinned.isEmpty { tiles }
+                        ForEach(loose) { row($0) }
+                        ForEach(sections, id: \.name) { section in
+                            SectionLabel(section.name).padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 4)
+                            ForEach(section.bots) { row($0) }
+                        }
+                        if !hidden.isEmpty {
+                            Button { withAnimation(.snappy(duration: 0.2)) { showHidden.toggle() } } label: {
+                                HStack(spacing: 6) {
+                                    SectionLabel("Hidden Bots · \(hidden.count)")
+                                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
+                                        .rotationEffect(.degrees(showHidden ? 90 : 0))
+                                }
+                                .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 4).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if showHidden { ForEach(hidden) { row($0) } }
+                        }
+                        if model.bots.isEmpty { emptyNote }
                     }
-                    if bots.isEmpty { emptyNote }
                 }
                 .padding(.horizontal, 8).padding(.bottom, 24)
             }
@@ -42,6 +71,7 @@ struct BotsView: View {
             .refreshable { await model.refresh() }
             .navigationDestination(for: String.self) { ChatView(botId: $0) }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
+            .botDialogs(dialogs)
             #if DEBUG
             // For automated checks: "-openBot <name>" opens that Bot's chat, "-openSettings 1" the settings sheet.
             .onChange(of: model.bots.count) {
@@ -50,6 +80,32 @@ struct BotsView: View {
             }
             #endif
         }
+    }
+
+    private func row(_ bot: Bot) -> some View {
+        NavigationLink(value: bot.id) { BotRow(bot: bot) }
+            .buttonStyle(RowButtonStyle())
+            .contextMenu { BotMenuItems(bot: bot, dialogs: dialogs) }
+    }
+
+    /// Pinned Bots: large faces, four to a row, the name underneath.
+    private var tiles: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 6) {
+            ForEach(pinned) { bot in
+                NavigationLink(value: bot.id) {
+                    VStack(spacing: 6) {
+                        AvatarView(color: bot.color, shape: bot.shape, size: 60).overlay(alignment: .bottomTrailing) { BotMark(bot: bot) }
+                        Text(bot.name).font(.system(.caption, weight: bot.unread ? .semibold : .regular)).foregroundStyle(Theme.text)
+                            .lineLimit(2).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 30, alignment: .top)
+                    }
+                    .padding(.top, 10).padding(.horizontal, 2).contentShape(Rectangle())
+                }
+                .buttonStyle(RowButtonStyle())
+                .contextMenu { BotMenuItems(bot: bot, dialogs: dialogs) }
+                .accessibilityLabel(bot.name)
+            }
+        }
+        .padding(.horizontal, 4).padding(.bottom, 8)
     }
 
     private var header: some View {
@@ -82,11 +138,27 @@ struct BotsView: View {
     }
 
     @ViewBuilder private var emptyNote: some View {
-        let text = !query.isEmpty ? "No Bot matches “\(query)”."
+        let text = !wanted.isEmpty ? "No Bot matches “\(query)”."
             : model.online ? "No Bots yet. Create one in KodeBots on your Mac."
             : "Looking for your Mac…"
         Text(text).font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(.top, 60).padding(.horizontal, 30)
+    }
+}
+
+/// The mark at the corner of a tile's face: needs your answer, working, or unread.
+struct BotMark: View {
+    let bot: Bot
+    var body: some View {
+        if bot.attention {
+            Text("!").font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: "#1a1a1a"))
+                .frame(width: 18, height: 18).background(Color(hex: "#e6b65c"), in: Circle())
+                .overlay(Circle().stroke(Theme.bg, lineWidth: 2)).accessibilityLabel("Needs your OK")
+        } else if bot.running {
+            Circle().fill(Theme.ok).frame(width: 13, height: 13).overlay(Circle().stroke(Theme.bg, lineWidth: 2.5)).accessibilityLabel("Working")
+        } else if bot.unread {
+            Circle().fill(Theme.text).frame(width: 11, height: 11).overlay(Circle().stroke(Theme.bg, lineWidth: 2.5)).accessibilityLabel("Unread")
+        }
     }
 }
 
@@ -151,7 +223,7 @@ struct SettingsSheet: View {
                     }
                     VStack(alignment: .leading, spacing: 10) {
                         SectionLabel("This phone").padding(.leading, 4)
-                        Text("This phone can see your Bots, chat with them, stop them and answer approval cards. Everything else, including keys, saved logins and settings, stays on the Mac. It works while both are on the same Wi-Fi and KodeBots is running.")
+                        Text("This phone can chat with your Bots, stop them, answer approval cards, and arrange, rename or delete them. What a Bot is allowed to do, your keys, saved logins and connected apps stay on the Mac. It works while both are on the same Wi-Fi and KodeBots is running.")
                             .font(.small).foregroundStyle(Theme.muted).padding(.horizontal, 4)
                         Button("Unpair this phone") { confirm = true }.buttonStyle(PillButtonStyle(kind: .danger)).padding(.top, 2)
                     }

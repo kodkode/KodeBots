@@ -151,24 +151,92 @@ console.log("-- Bot behaviour (mock model)");
       } finally { await call("DELETE", `/api/groups/${g}`); }
     }
 
-    // Phone access: a separate door that gives nothing away without a paired phone's token.
+    // Phone access: a separate door. It gives nothing away without a paired phone's token, and with one it
+    // serves only the routes named in server/phone-policy.ts.
     {
       const https = await import("node:https");
-      const hit = (path: string, token?: string) => new Promise<number>((resolve) => {
-        const rq = https.request({ host: "127.0.0.1", port: PORT + 10, path, method: "GET", rejectUnauthorized: false, headers: token ? { authorization: `Bearer ${token}` } : {} }, (rs) => { rs.resume(); resolve(rs.statusCode ?? 0); });
-        rq.on("error", () => resolve(0)); rq.end();
+      const { routes } = await import("../server/api.ts");
+      const { PHONE_ALLOW, PHONE_DENY } = await import("../server/phone-policy.ts");
+      const phone = (method: string, path: string, token?: string, body?: unknown) => new Promise<{ status: number; text: string }>((resolve) => {
+        const rq = https.request({ host: "127.0.0.1", port: PORT + 10, path, method, rejectUnauthorized: false,
+          headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) } }, (rs) => {
+          let text = ""; rs.on("data", (c) => { text += c; }); rs.on("end", () => resolve({ status: rs.statusCode ?? 0, text }));
+        });
+        rq.on("error", () => resolve({ status: 0, text: "" }));
+        rq.end(body === undefined ? undefined : JSON.stringify(body));
       });
+      const hit = async (path: string, token?: string) => (await phone("GET", path, token)).status;
+
+      const names = [...new Set(routes.map((r) => r[0]))];
+      const unsorted = names.filter((n) => PHONE_ALLOW.has(n) === PHONE_DENY.has(n));
+      check("every route is either allowed to phones or kept from them, by name", unsorted.length === 0, unsorted.join(", "));
+
       await call("PUT", "/api/phone", { enabled: false }); await wait(400);
-      check("phone access is off unless switched on", (await hit("/m/state")) === 0);
+      check("phone access is off unless switched on", (await hit("/m/api/state")) === 0);
       await call("PUT", "/api/phone", { enabled: true }); await wait(800);
-      check("the phone door refuses requests without a paired phone's token", (await hit("/m/state")) === 401 && (await hit("/m/state", "x".repeat(43))) === 401);
-      check("the phone door does not serve the main app's routes", (await hit("/api/state")) === 401 && (await hit("/api/vault")) === 401);
-      const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
-      if (lan) {
-        const out = await sh(`curl -sk -m 5 -o /dev/null -w '%{http_code}' https://${lan}:${PORT + 10}/m/state; curl -s -m 4 -o /dev/null -w ' %{http_code}' http://${lan}:${PORT}/api/state`, true);
-        check("from the Bots' shell the phone door still needs a token, and the main app is not on the network address", /^(401|000) 000$/.test(out.out), out.out);
+      check("the phone door refuses requests without a paired phone's token", (await hit("/m/api/state")) === 401 && (await hit("/m/api/state", "x".repeat(43))) === 401);
+      check("the phone door gives nothing away about the main app's routes without a token", (await hit("/api/state")) === 401 && (await hit("/api/vault")) === 401);
+
+      // Pair this script as a phone, the way the app does.
+      const offer = (await call("POST", "/api/phone/pair", {})).json;
+      const token = JSON.parse((await phone("POST", "/m/pair", undefined, { code: offer.code, name: "security check" })).text || "{}").token as string;
+      check("a phone can pair with the code from the Mac", typeof token === "string" && token.length > 20);
+      try {
+        const state = await phone("GET", "/m/api/state", token);
+        check("a paired phone can read the Bot list", state.status === 200 && state.text.includes("SecA"));
+        check("the phone's Bot list says nothing about how connectors are run or signed in", !/"(command|args|authUrl|url)"\s*:/.test(JSON.stringify(JSON.parse(state.text).connectors)));
+        check("the phone door does not serve the main app's own addresses", (await hit("/api/state", token)) === 404 && (await hit("/m/state", token)) === 404);
+
+        // Every route kept from phones answers "not found", whatever is sent.
+        const sample = (re: RegExp) => re.source.replace(/^\^|\$$/g, "").replace(/\\\//g, "/").replace(/\(\[\\w-\]\+\)/g, "x").replace(/\((\w+)\|[^)]*\)/g, "$1");
+        const open: string[] = [];
+        for (const [name, method, pattern] of routes) {
+          if (!PHONE_DENY.has(name)) continue;
+          // (A body only where the method has one: a DELETE sent with a body it does not announce breaks the connection.)
+          const res = await phone(method, "/m" + sample(pattern), token, ["POST", "PUT", "PATCH"].includes(method) ? {} : undefined);
+          if (res.status !== 404) open.push(`${name} ${res.status}`);
+        }
+        check("a paired phone cannot reach any route kept from phones (keys, vault, connectors, channels, pairing, wipes)", open.length === 0, open.join(", "));
+
+        // What a phone may do is narrower than the same route on the Mac.
+        check("a phone cannot change what a Bot is allowed to do", (await phone("PATCH", `/m/api/bots/${c}`, token, { browser: true })).status === 403
+          && (await phone("PATCH", `/m/api/bots/${c}`, token, { network: true, pinned: true })).status === 403
+          && !(await call("GET", `/api/bots/${c}`)).json.bot.browser && !(await call("GET", `/api/bots/${c}`)).json.bot.pinned);
+        check("a phone can pin and rename a Bot", (await phone("PATCH", `/m/api/bots/${c}`, token, { pinned: true })).status === 200 && !!(await call("GET", `/api/bots/${c}`)).json.bot.pinned);
+        await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
+        const sent = (await items(c)).filter((i) => i.kind === "user").pop();
+        check("a message from a phone is marked as such", sent?.data.via === "iPhone");
+        const card = (await items(c)).find((i) => i.kind === "approval" && i.data.status === "pending");
+        check("a phone cannot give a standing permission", !!card && (await phone("POST", `/m/api/approvals/${card.id}`, token, { decision: "always" })).status === 403
+          && (await items(c)).some((i) => i.id === card.id && i.data.status === "pending"));
+        check("a phone can allow once", !!card && (await phone("POST", `/m/api/approvals/${card.id}`, token, { decision: "once" })).status === 200);
+        await wait(5000);
+        const full = String((await items(c)).filter((i) => i.kind === "tool").pop()?.data.output ?? "");
+        const onPhone = JSON.parse((await phone("GET", `/m/api/bots/${c}?limit=50`, token)).text).items.filter((i: any) => i.kind === "tool").pop();
+        check("very long tool output is cut for a phone and whole on the Mac", full.length > 25_000 && onPhone?.data.output.length === 20_000 && onPhone.data.outputTruncated === true, `${full.length} ${onPhone?.data.output?.length}`);
+
+        // The phone's live stream carries chat events only.
+        const stream = await new Promise<string>((resolve) => {
+          let text = "";
+          const rq = https.request({ host: "127.0.0.1", port: PORT + 10, path: "/m/events", method: "GET", rejectUnauthorized: false, headers: { authorization: `Bearer ${token}` } }, (rs) => { rs.on("data", (ch) => { text += ch; }); });
+          rq.on("error", () => resolve(text)); rq.end();
+          setTimeout(async () => { await call("POST", "/api/teach/stop", {}); await say(a, "remember the stream check"); }, 500);
+          setTimeout(() => { rq.destroy(); resolve(text); }, 4500);
+        });
+        check("the phone's live stream carries chat events and nothing about the Mac's browser", /"type":"(item|status)"/.test(stream) && !/"type":"(browser|phone|connectors)"/.test(stream), stream.slice(0, 120));
+
+        const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+        if (lan) {
+          const out = await sh(`curl -sk -m 5 -o /dev/null -w '%{http_code}' https://${lan}:${PORT + 10}/m/api/state; curl -s -m 4 -o /dev/null -w ' %{http_code}' http://${lan}:${PORT}/api/state`, true);
+          check("from the Bots' shell the phone door still needs a token, and the main app is not on the network address", /^(401|000) 000$/.test(out.out), out.out);
+        }
+      } finally {
+        const mine = ((await call("GET", "/api/phone")).json.devices as any[]).filter((d) => d.name === "security check");
+        for (const d of mine) await call("DELETE", `/api/phone/devices/${d.id}`);
+        check("a removed phone's token stops working at once", (await hit("/m/api/state", token)) === 401);
+        await call("PUT", "/api/phone", { enabled: false });
       }
-      await call("PUT", "/api/phone", { enabled: false });
+      check("an upload to the main app needs this Mac's own Origin", await status(`/api/bots/${c}/upload?name=x.txt`, { method: "POST", body: "x" }) === 403);
     }
 
     // Webhook routines need their key.
