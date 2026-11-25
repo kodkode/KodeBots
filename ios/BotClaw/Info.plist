@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>BotClaw</string>
+	<string>KodeBots</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -28,7 +28,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Used to scan the pairing code shown on your Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>BotClaw connects to the BotClaw app on your Mac over your local network.</string>
+	<string>KodeBots connects to the KodeBots app on your Mac over your local network.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

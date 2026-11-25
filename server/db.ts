@@ -151,17 +151,17 @@ function masterKey(): Buffer {
   const found = spawnSync("/usr/bin/security", ["find-generic-password", ...KEYCHAIN, "-w"], { encoding: "utf8" });
   if (found.status === 0 && found.stdout.trim()) return (master = Buffer.from(found.stdout.trim(), "base64"));
   if (found.status !== 44) { // 44 = no such item; anything else means the Keychain is locked or refused
-    throw new Error("Could not read BotClaw's encryption key from the macOS Keychain. Unlock the Keychain and try again.");
+    throw new Error("Could not read KodeBots's encryption key from the macOS Keychain. Unlock the Keychain and try again.");
   }
   if (fs.existsSync(SECRETS)) {
-    throw new Error("BotClaw's encryption key is missing from the macOS Keychain, so saved keys cannot be read. Delete data/secrets.enc and enter your keys again.");
+    throw new Error("KodeBots's encryption key is missing from the macOS Keychain, so saved keys cannot be read. Delete data/secrets.enc and enter your keys again.");
   }
   const key = randomBytes(32);
   // Passed on standard input, not as an argument, so it never shows in the process list.
   const added = spawnSync("/usr/bin/security", ["-i"], {
-    input: `add-generic-password -U ${KEYCHAIN.join(" ")} -j "Encrypts BotClaw saved keys" -w ${key.toString("base64")}\n`, encoding: "utf8",
+    input: `add-generic-password -U ${KEYCHAIN.join(" ")} -j "Encrypts KodeBots saved keys" -w ${key.toString("base64")}\n`, encoding: "utf8",
   });
-  if (added.status !== 0) throw new Error("Could not store BotClaw's encryption key in the macOS Keychain.");
+  if (added.status !== 0) throw new Error("Could not store KodeBots's encryption key in the macOS Keychain.");
   return (master = key);
 }
 

@@ -160,7 +160,7 @@ struct ItemRow: View {
                 .font(.caption).padding(.leading, 4)
             }
         case "secure_form":
-            Text(item.status == "pending" ? "\(bot?.name ?? "The Bot") is asking you to sign in to \(item.site ?? "a site"). Answer that form in BotClaw on your Mac." : "Sign-in form \(item.status == "filled" ? "filled on the Mac" : "closed")")
+            Text(item.status == "pending" ? "\(bot?.name ?? "The Bot") is asking you to sign in to \(item.site ?? "a site"). Answer that form in KodeBots on your Mac." : "Sign-in form \(item.status == "filled" ? "filled on the Mac" : "closed")")
                 .font(.caption).foregroundStyle(.secondary).padding(.leading, 4)
         case "divider":
             Text(item.text ?? "").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 4)

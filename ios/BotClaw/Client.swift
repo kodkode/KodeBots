@@ -63,7 +63,7 @@ final class Client {
         request.timeoutInterval = 10
         _ = try? await session.data(for: request)   // always refused: we only want to see the certificate
         guard let seen = pinner.seen else {
-            throw ClientError.message("Nothing answered at \(host), port \(port). Check that phone access is switched on in BotClaw on the Mac, and that this phone is on the same Wi-Fi.")
+            throw ClientError.message("Nothing answered at \(host), port \(port). Check that phone access is switched on in KodeBots on the Mac, and that this phone is on the same Wi-Fi.")
         }
         return seen
     }
@@ -88,7 +88,7 @@ final class Client {
             if (error as? URLError)?.code == .cancelled {
                 throw ClientError.message("The Mac's identity did not match the one this phone was paired with. Pair again from Settings on the Mac.")
             }
-            throw ClientError.message("Could not reach your Mac. Check that it is awake, BotClaw is running, and this phone is on the same Wi-Fi.")
+            throw ClientError.message("Could not reach your Mac. Check that it is awake, KodeBots is running, and this phone is on the same Wi-Fi.")
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {

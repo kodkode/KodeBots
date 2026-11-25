@@ -263,12 +263,12 @@ function Channels({ state, onError }: { state: State; onError: (m: string) => vo
         <p className="muted small">
           Talk to your Bots from outside this app. A message from a paired chat or an approved address counts as coming from you, so each channel only listens to one sender.
           Start a message with @Name to pick a Bot. Approvals and sign-ins are never done over a channel: the Bot tells you it is waiting and you answer in the app.
-          Channels work only while BotClaw is running. None of these has been tried against the real service yet.
+          Channels work only while KodeBots is running. None of these has been tried against the real service yet.
         </p>
       </section>
       <section className="card">
         {head("Telegram", st.telegram)}
-        <p className="muted small">Create a bot with Telegram's @BotFather and paste its token. BotClaw then pairs with your private chat using a one-time code.</p>
+        <p className="muted small">Create a bot with Telegram's @BotFather and paste its token. KodeBots then pairs with your private chat using a one-time code.</p>
         <form className="row" onSubmit={(e) => { e.preventDefault(); void put("telegram", { token: tg.token, enabled: true }).then(() => setTg({ token: "" })); }}>
           <input type="password" autoComplete="off" placeholder={st.telegram.configured ? "Replace bot token" : "Bot token"} value={tg.token} onChange={(e) => setTg({ token: e.target.value })} required aria-label="Telegram bot token" />
           <button className="primary">Save</button>
@@ -294,7 +294,7 @@ function Channels({ state, onError }: { state: State; onError: (m: string) => vo
       <section className="card">
         {head("Email", st.email)}
         <p className="muted small">
-          Give your Bots a mailbox of their own (not your personal one: BotClaw marks everything in it as read). Mail is accepted only from the addresses you list,
+          Give your Bots a mailbox of their own (not your personal one: KodeBots marks everything in it as read). Mail is accepted only from the addresses you list,
           and only when the mail provider confirms it really came from that address's domain. Replies go back to the same address. Checked once a minute.
         </p>
         <form className="form" onSubmit={(e) => { e.preventDefault(); void put("email", { ...em, imapPort: Number(em.imapPort), smtpPort: Number(em.smtpPort), enabled: true }).then(() => setEm({ ...em, password: "" })); }}>
@@ -345,11 +345,11 @@ function Phone({ onError }: { onError: (m: string) => void }) {
       <section>
         <h3>Phone</h3>
         <p className="muted small">
-          Lets the BotClaw iPhone app talk to this Mac while both are on the same network. It is a separate, encrypted door that only paired phones can use,
+          Lets the KodeBots iPhone app talk to this Mac while both are on the same network. It is a separate, encrypted door that only paired phones can use,
           and a phone can only see your Bots, chat with them, stop them and answer approval cards. Keys, the vault, connectors, files and settings stay on the Mac.
         </p>
         <div className="setting">
-          <span>Phone access<br /><span className="muted small">{st.listening ? `On. Listening at ${st.address || "this Mac"}, port ${st.port}.` : "Off. Nothing outside this Mac can reach BotClaw."}</span></span>
+          <span>Phone access<br /><span className="muted small">{st.listening ? `On. Listening at ${st.address || "this Mac"}, port ${st.port}.` : "Off. Nothing outside this Mac can reach KodeBots."}</span></span>
           <input type="checkbox" role="switch" checked={st.enabled} aria-label="Phone access" onChange={(e) => api("PUT", "/api/phone", { enabled: e.target.checked }).then(setSt).catch((er) => onError(er.message))} />
         </div>
       </section>
@@ -487,7 +487,7 @@ function Usage({ state, save }: { state: State; save: (p: Partial<Settings>) => 
   return (
     <section>
       <h3>Usage</h3>
-      <p className="muted small">Tokens your Bots sent to and received from models. Your provider bills you for these; BotClaw adds nothing. Cached input is not counted here.</p>
+      <p className="muted small">Tokens your Bots sent to and received from models. Your provider bills you for these; KodeBots adds nothing. Cached input is not counted here.</p>
       {data && <div className="setting"><span>Today</span><strong>{n(data.today)} tokens</strong></div>}
       <div className="setting">
         <span>Daily cap for unattended work<br /><span className="muted small">Routines, webhooks and Bot-to-Bot work stop for the day at this many tokens. Messages you send yourself are never blocked.</span></span>

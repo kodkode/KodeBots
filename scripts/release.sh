@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Publish the last git commit as the copy of BotClaw that actually runs.
+# Publish the last git commit as the copy of KodeBots that actually runs.
 # The released copy lives in .release/ and uses the real data folder; the working tree is never run.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -16,7 +16,7 @@ rm -rf "$REL.old"; [[ -d "$REL" ]] && mv "$REL" "$REL.old"
 mv "$NEXT" "$REL"
 if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
   launchctl kickstart -k "gui/$(id -u)/$LABEL"
-  echo "Released $(cat "$REL/RELEASE") and restarted BotClaw."
+  echo "Released $(cat "$REL/RELEASE") and restarted KodeBots."
 else
   echo "Released $(cat "$REL/RELEASE"). Start it with: scripts/login-item.sh on"
 fi

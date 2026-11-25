@@ -1,7 +1,7 @@
 import SwiftUI
 import VisionKit
 
-/// First screen: connect this phone to BotClaw on the Mac.
+/// First screen: connect this phone to KodeBots on the Mac.
 /// Scanning the Mac's QR code carries its identity. Typing the details in instead shows a short check
 /// code that the user compares with the Mac's screen before anything is trusted.
 struct PairingView: View {
@@ -23,7 +23,7 @@ struct PairingView: View {
                     VStack(spacing: 10) {
                         AvatarView(color: "#5f8df0", shape: "blob", size: 72)
                         Text("Connect to your Mac").font(.title2.weight(.semibold))
-                        Text("On the Mac, open BotClaw, go to Settings, then Phone. Switch phone access on and choose Pair a phone.")
+                        Text("On the Mac, open KodeBots, go to Settings, then Phone. Switch phone access on and choose Pair a phone.")
                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 8)
@@ -55,12 +55,12 @@ struct PairingView: View {
                     Text("Your phone and Mac must be on the same Wi-Fi. Nothing is sent anywhere else.")
                 }
             }
-            .navigationTitle("BotClaw")
+            .navigationTitle("KodeBots")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $scanning) {
                 QRScanner { text in
                     scanning = false
-                    guard let payload = try? JSONDecoder().decode(PairingPayload.self, from: Data(text.utf8)) else { model.error = "That is not a BotClaw pairing code."; return }
+                    guard let payload = try? JSONDecoder().decode(PairingPayload.self, from: Data(text.utf8)) else { model.error = "That is not a KodeBots pairing code."; return }
                     Task { await finish(host: payload.host, port: payload.port, fingerprint: payload.fp, code: payload.code) }
                 }
                 .ignoresSafeArea()

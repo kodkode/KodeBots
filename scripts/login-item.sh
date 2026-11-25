@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Start BotClaw when you log in (and keep it running), or stop doing that.
+# Start KodeBots when you log in (and keep it running), or stop doing that.
 #   scripts/login-item.sh on | off | status
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -32,11 +32,11 @@ case "${1:-status}" in
 PL
     launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
     launchctl bootstrap "$DOMAIN" "$PLIST"
-    echo "BotClaw now starts at login and is running at http://localhost:8787" ;;
+    echo "KodeBots now starts at login and is running at http://localhost:8787" ;;
   off)
     launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
     rm -f "$PLIST"
-    echo "BotClaw no longer starts at login, and has been stopped." ;;
+    echo "KodeBots no longer starts at login, and has been stopped." ;;
   status)
     if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then echo "on (release $(cat "$ROOT/.release/RELEASE" 2>/dev/null || echo unknown))"; else echo "off"; fi ;;
   *) echo "usage: $0 on|off|status"; exit 2 ;;

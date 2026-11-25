@@ -20,11 +20,11 @@ struct BotsView: View {
                     NavigationLink(value: bot.id) { BotRow(bot: bot) }
                 }
                 if model.bots.isEmpty {
-                    Text(model.online ? "No Bots yet. Create one in BotClaw on your Mac." : "Connecting to your Mac…").foregroundStyle(.secondary)
+                    Text(model.online ? "No Bots yet. Create one in KodeBots on your Mac." : "Connecting to your Mac…").foregroundStyle(.secondary)
                 }
             }
             .listStyle(.plain)
-            .navigationTitle("BotClaw")
+            .navigationTitle("KodeBots")
             .navigationDestination(for: String.self) { ChatView(botId: $0) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -92,7 +92,7 @@ struct SettingsSheet: View {
                 Section {
                     Button("Unpair this phone", role: .destructive) { confirm = true }
                 } footer: {
-                    Text("This phone can see your Bots, chat with them, stop them and answer approval cards. Everything else, including keys, saved logins and settings, stays on the Mac. It works while both are on the same Wi-Fi and BotClaw is running.")
+                    Text("This phone can see your Bots, chat with them, stop them and answer approval cards. Everything else, including keys, saved logins and settings, stays on the Mac. It works while both are on the same Wi-Fi and KodeBots is running.")
                 }
             }
             .navigationTitle("Settings")

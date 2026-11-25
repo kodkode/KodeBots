@@ -94,7 +94,7 @@ async function startProxy(): Promise<number> {
       upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
       req.pipe(upstream);
     } catch {
-      res.writeHead(403, { "content-type": "text/plain" }).end("Blocked by BotClaw: this address is not reachable from a Bot's browser.");
+      res.writeHead(403, { "content-type": "text/plain" }).end("Blocked by KodeBots: this address is not reachable from a Bot's browser.");
     }
   });
   server.on("connect", async (req, socket) => {

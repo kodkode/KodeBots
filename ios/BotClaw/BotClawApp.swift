@@ -10,7 +10,7 @@ struct BotClawApp: App {
                 if model.isPaired { BotsView() } else { PairingView() }
             }
             .environmentObject(model)
-            .alert("BotClaw", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+            .alert("KodeBots", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(model.error ?? "") }
         }

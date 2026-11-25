@@ -1,7 +1,10 @@
-# BotClaw
+# KodeBots
 
 Personal AI teammates ("Bots") that run on this Mac. Each Bot has a name, a job, a model you choose,
 its own memory, and a sandboxed workspace folder to do work in.
+
+Formerly called BotClaw. The project folder, the iPhone bundle identifier and the Keychain item keep the old
+name so that existing data and the installed app carry on working.
 
 ## Run
 
@@ -66,7 +69,7 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   through; everything else, and any failed or unclear check, still shows a card. Rules are under Settings.
 - `server/index.ts`: local web server. Listens on 127.0.0.1 only and rejects requests from other sites.
 - `data/`: database, saved keys and the workspace. Not for version control. Saved keys and connector
-  tokens are in `secrets.enc`, encrypted with a key held in the macOS Keychain (item "BotClaw"). Deleting
+  tokens are in `secrets.enc`, encrypted with a key held in the macOS Keychain (the item is still named "BotClaw", from before the rename). Deleting
   that Keychain item makes the file unreadable; you would then delete it and enter your keys again.
 
 ## Not built yet
@@ -97,7 +100,7 @@ OAuth sign-in without self-registration, so you need your own OAuth client first
 | Google Calendar | `https://calendarmcp.googleapis.com/mcp/v1` | The same Google OAuth client |
 | Slack | `https://mcp.slack.com/mcp` | A Slack app's client ID and secret |
 
-Set the client's redirect address to `http://localhost:8787/oauth/callback`. In BotClaw, add a Remote
+Set the client's redirect address to `http://localhost:8787/oauth/callback`. In KodeBots, add a Remote
 connector with the URL, open "Sign-in (OAuth) options" and paste the client ID and secret, then click
 "Connect and list tools" and follow the sign-in link. This path has not been run against the real services yet.
 

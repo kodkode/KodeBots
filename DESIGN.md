@@ -1,7 +1,7 @@
-# BotClaw design reference
+# KodeBots design reference
 
 Taken from the app window shown on xAI's public Grok Bot page (x.ai/bot, viewed 2026-11-24) and its docs.
-The real app was not seen. Match layout, structure and feel; keep BotClaw's own name, logo and avatar art
+The real app was not seen. Match layout, structure and feel; keep KodeBots's own name, logo and avatar art
 (their blob-with-eyes characters are xAI's artwork: use our own shapes).
 
 ## Look

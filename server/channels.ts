@@ -82,7 +82,7 @@ function tryPair(kind: "telegram" | "slack", text: string): boolean {
 const waiting = new Map<string, (text: string) => Promise<unknown>>(); // botId -> how to reach the user while it works
 bus.on("event", (e: any) => {
   if (e.type === "item" && (e.item.kind === "approval" || e.item.kind === "secure_form") && e.item.data.status === "pending") {
-    void waiting.get(e.botId)?.(`I need your OK in the BotClaw app to continue (${e.item.data.title ?? "sign in to " + e.item.data.site}).`).catch(() => {});
+    void waiting.get(e.botId)?.(`I need your OK in the KodeBots app to continue (${e.item.data.title ?? "sign in to " + e.item.data.site}).`).catch(() => {});
   }
 });
 
@@ -104,7 +104,7 @@ async function deliver(via: string, raw: string, fallbackBot: string | undefined
   if (recent.length >= 60) { await reply("Too many messages in the last hour. Try again later, or use the app."); return; }
   recent.push(now);
   const { bot, text } = pickBot(raw, fallbackBot);
-  if (!bot) { await reply("There are no Bots yet. Create one in the BotClaw app first."); return; }
+  if (!bot) { await reply("There are no Bots yet. Create one in the KodeBots app first."); return; }
   if (!text) return;
   waiting.set(bot.id, reply);
   try {
@@ -145,8 +145,8 @@ async function telegramLoop(run: number) {
         if (!msg?.text || msg.chat?.type !== "private") continue; // one-to-one chats only
         const reply = send(cfg.token, msg.chat.id);
         if (!cfg.chatId) {
-          if (tryPair("telegram", msg.text)) { const c = read(); c.telegram!.chatId = msg.chat.id; write(c); cfg.chatId = msg.chat.id; await reply("Paired with BotClaw. Send a message to talk to your Bots; start with @Name to pick one."); }
-          else await reply("This bot is not paired yet. Open BotClaw → Settings → Channels, start pairing, and send me the six-digit code.");
+          if (tryPair("telegram", msg.text)) { const c = read(); c.telegram!.chatId = msg.chat.id; write(c); cfg.chatId = msg.chat.id; await reply("Paired with KodeBots. Send a message to talk to your Bots; start with @Name to pick one."); }
+          else await reply("This bot is not paired yet. Open KodeBots → Settings → Channels, start pairing, and send me the six-digit code.");
           continue;
         }
         if (msg.chat.id !== cfg.chatId) continue; // anyone else is ignored without a reply
@@ -193,8 +193,8 @@ async function slackLoop(run: number) {
           const cur = read().slack!;
           const reply = (text: string) => api(cur.botToken, "chat.postMessage", { channel: e.channel, text: text.slice(0, 39_000) });
           if (!cur.userId) {
-            if (tryPair("slack", e.text)) { const c = read(); c.slack!.userId = e.user; c.slack!.channel = e.channel; write(c); void reply("Paired with BotClaw. Message me to talk to your Bots; start with @Name to pick one."); }
-            else void reply("This app is not paired yet. Open BotClaw → Settings → Channels, start pairing, and send me the six-digit code.");
+            if (tryPair("slack", e.text)) { const c = read(); c.slack!.userId = e.user; c.slack!.channel = e.channel; write(c); void reply("Paired with KodeBots. Message me to talk to your Bots; start with @Name to pick one."); }
+            else void reply("This app is not paired yet. Open KodeBots → Settings → Channels, start pairing, and send me the six-digit code.");
             return;
           }
           if (e.user !== cur.userId) return;

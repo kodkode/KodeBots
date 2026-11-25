@@ -11,12 +11,12 @@ targets:
     info:
       path: BotClaw/Info.plist
       properties:
-        CFBundleDisplayName: BotClaw
+        CFBundleDisplayName: KodeBots
         CFBundleShortVersionString: "0.1"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSLocalNetworkUsageDescription: BotClaw connects to the BotClaw app on your Mac over your local network.
+        NSLocalNetworkUsageDescription: KodeBots connects to the KodeBots app on your Mac over your local network.
         NSCameraUsageDescription: Used to scan the pairing code shown on your Mac.
         # The Mac is reached by its local address with a certificate it made itself. The app checks that
         # certificate's fingerprint itself (see Client.swift), so the usual checks are relaxed for local addresses only.

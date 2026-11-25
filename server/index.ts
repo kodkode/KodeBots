@@ -571,13 +571,13 @@ const server = http.createServer(async (req, res) => {
     // The text can come from the address bar, so it is set as text and "<" is escaped inside the script.
     const safe = (s: string) => JSON.stringify(s).replace(/</g, "\\u003c");
     const page = (title: string, text: string) => res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
-      .end(`<!doctype html><meta charset="utf-8"><title>BotClaw</title><body style="font: 16px system-ui; padding: 3rem; max-width: 32rem; margin: auto"><h1 style="font-size: 1.3rem"></h1><p></p><script>document.querySelector("h1").textContent=${safe(title)};document.querySelector("p").textContent=${safe(text)};</script>`);
+      .end(`<!doctype html><meta charset="utf-8"><title>KodeBots</title><body style="font: 16px system-ui; padding: 3rem; max-width: 32rem; margin: auto"><h1 style="font-size: 1.3rem"></h1><p></p><script>document.querySelector("h1").textContent=${safe(title)};document.querySelector("p").textContent=${safe(text)};</script>`);
     try {
       const code = url.searchParams.get("code"), state = url.searchParams.get("state");
       if (!code || !state) throw new Error(url.searchParams.get("error_description") || url.searchParams.get("error") || "The service did not complete the sign-in.");
       const name = await finishOAuth(state, code);
       bus.emit("event", { botId: "*", type: "connectors" });
-      page("Signed in", `${name} is connected. You can close this tab and go back to BotClaw.`);
+      page("Signed in", `${name} is connected. You can close this tab and go back to KodeBots.`);
     } catch (e) {
       page("Sign-in did not finish", e instanceof Error ? e.message : "Unknown error");
     }
@@ -673,5 +673,5 @@ server.listen(PORT, "127.0.0.1", () => {
   startScheduler();
   startChannels();
   applyPhoneAccess();
-  console.log(`BotClaw is running at http://localhost:${PORT}`);
+  console.log(`KodeBots is running at http://localhost:${PORT}`);
 });
