@@ -59,7 +59,7 @@ struct SettingsSheet: View {
                     if stamp > 0 { Button("Remove") { ProfilePicture.clear() } }
                 }
                 .font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.muted)
-                StatusPill(text: model.online ? "Connected to your Mac" : "Looking for your Mac", tone: model.online ? .ok : .warn)
+                StatusPill(text: !model.online ? "Looking for your Mac" : model.route == .away ? "Connected to your Mac from away" : "Connected to your Mac", tone: model.online ? .ok : .warn)
             }
             .frame(maxWidth: .infinity).padding(.top, 6)
 
@@ -116,10 +116,14 @@ struct SettingsSheet: View {
                 Hairline()
                 row("Port") { Text(verbatim: model.connection.map { String($0.port) } ?? "") }
                 Hairline()
-                row("Status") { Text(model.online ? "Connected" : "Not reachable") }
+                row("From away") { Text(verbatim: awayHost ?? "Not set up").lineLimit(1).minimumScaleFactor(0.7) }
+                Hairline()
+                row("Status") { Text(!model.online ? "Not reachable" : model.route == .away ? "Connected from away" : "Connected at home") }
             }
             .card(padding: 0)
-            Text("This phone talks only to your Mac, while both are on the same Wi-Fi and KodeBots is running there. Your keys, saved logins, and adding connected apps or channels stay on the Mac.")
+            Text(awayHost == nil
+                 ? "This phone talks only to your Mac, while both are on the same Wi-Fi and KodeBots is running there. Your keys, saved logins, and adding connected apps or channels stay on the Mac."
+                 : "This phone talks only to your Mac: straight to it on your Wi-Fi, and through your Mac's own tunnel address when you are away. KodeBots has to be running there. Your keys, saved logins, and adding connected apps or channels stay on the Mac.")
                 .font(.small).foregroundStyle(Theme.muted).padding(.horizontal, 6)
             Button("Unpair this phone") { confirm = true }
                 .font(.system(.callout, weight: .medium)).foregroundStyle(Theme.danger)
@@ -127,6 +131,9 @@ struct SettingsSheet: View {
         }
         .padding(.top, 8)
     }
+
+    /// The Mac's tunnel address without the "https://", or nil if it has none.
+    private var awayHost: String? { model.connection?.remote.flatMap { URL(string: $0)?.host } }
 
     private func row(_ label: String, @ViewBuilder value: () -> some View) -> some View {
         HStack(spacing: 12) {

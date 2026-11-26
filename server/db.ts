@@ -210,6 +210,7 @@ const DEFAULTS: Record<string, string> = {
   // Tokens (input + output, all Bots) per day after which unattended work pauses. Chat is never blocked.
   daily_cap: "2000000",
   phone_access: "0",   // the separate, paired-phone listener: off until switched on in Settings
+  phone_remote: "1",   // let paired phones in from away too, once a tunnel is set up (scripts/tunnel.sh); nothing without one
   about_you: "",       // facts about the user shared by every Bot
   // When a conversation's requests grow past this many tokens, the Bot writes itself handover notes and
   // a fresh conversation starts from them. Keeps cost per message from growing without limit. 0 = never.

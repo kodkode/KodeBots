@@ -7,7 +7,7 @@ import { DATA_DIR, WORKSPACE, all, get, getKey, getSetting, run, setKey, setSett
 import { TEMPLATES } from "./templates.ts";
 import { anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, stopBot, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, type Group } from "./groups.ts";
-import { phoneStatus, removeDevice, setPhoneAccess, startPhonePairing } from "./mobile.ts";
+import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
 import { channelStatus, configure, removeChannel, startPairing } from "./channels.ts";
 import { listLogins, rememberTransient, removeLogin, saveLogin, siteOf, updateLogin } from "./vault.ts";
 import type { ImageInput } from "./providers/types.ts";
@@ -150,6 +150,8 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       ? { id: c.id, name: c.name, description: c.description, kind: c.kind, status: { state: connectorStatus(c.id).state } }
       : { ...c, args: JSON.parse(c.args), status: connectorStatus(c.id) }),
     claudeModels: CLAUDE_MODELS,
+    // Where a paired phone can reach this Mac from away, so it need not be paired again to learn it.
+    ...(who.via === "phone" ? { remote: remoteAddress() } : {}),
   })],
 
   ["bots.create", "POST", /^\/api\/bots$/, async (_m, req) => {
@@ -367,9 +369,14 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   // Phone access (see mobile.ts). These routes only switch it on or off and manage paired phones;
   // the phone itself talks to the separate listener.
   ["phone.get", "GET", /^\/api\/phone$/, () => phoneStatus()],
-  ["phone.put", "PUT", /^\/api\/phone$/, async (_m, req) => { setPhoneAccess(parse(z.object({ enabled: z.boolean() }), await body(req)).enabled); return phoneStatus(); }],
+  ["phone.put", "PUT", /^\/api\/phone$/, async (_m, req) => {
+    const sent = parse(z.object({ enabled: z.boolean().optional(), remote: z.boolean().optional() }), await body(req));
+    if (sent.enabled !== undefined) setPhoneAccess(sent.enabled);
+    if (sent.remote !== undefined) setPhoneRemote(sent.remote);
+    return phoneStatus();
+  }],
   ["phone.pair", "POST", /^\/api\/phone\/pair$/, async () => {
-    if (!phoneStatus().listening) throw new HttpError(400, "Switch phone access on first.");
+    if (!(await phoneStatus()).listening) throw new HttpError(400, "Switch phone access on first.");
     return startPhonePairing();
   }],
   ["phone.devices.delete", "DELETE", /^\/api\/phone\/devices\/([\w-]+)$/, (m) => { removeDevice(m[1]); return phoneStatus(); }],

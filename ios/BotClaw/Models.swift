@@ -328,6 +328,8 @@ struct StateResponse: Decodable {
     let templates: LenientList<Template>?
     let claudeModels: [String]?
     let settings: MacSettings?
+    /// The Mac's tunnel address, "" if it has none, absent from a Mac that does not know about tunnels.
+    let remote: String?
 }
 struct BotResponse: Decodable {
     let bot: Bot
@@ -391,4 +393,7 @@ struct Connection: Codable, Equatable {
     var host: String
     var port: Int
     var fingerprint: String
+    /// The Mac's tunnel address ("https://..."), for when this phone is not on the Mac's network. The Mac
+    /// tells the phone this over the pinned connection at home; nil if the Mac has no tunnel.
+    var remote: String?
 }

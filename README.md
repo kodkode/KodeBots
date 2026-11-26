@@ -75,6 +75,17 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   type one for a single sign-in. By the owner's choice it can change what a Bot may do (browser,
   network, Auto Review, which connected apps it uses); the phone app asks for Face ID first, which stops
   a slip or a borrowed phone, not a stolen pairing token.
+  Away from home, the same door is reached through a Cloudflare tunnel of KodeBots' own
+  (`scripts/tunnel.sh setup bots.your-domain.com`; everything it makes is in `data/tunnel/`, plus one DNS
+  record, and other tunnels on the Mac are not touched). The tunnel's program hands requests to a third
+  listener on this Mac only (main port + 11), which exists while phone access and "Reachable from away"
+  (Settings, Phone) are on. It answers only for the tunnel's address, only over https and only to a paired
+  phone's token, serves the same named routes, and never pairs a phone: pairing stays at home, where the
+  phone can check the Mac's certificate. The phone learns the tunnel address from the Mac over that pinned
+  connection, tries the Mac directly first and uses the tunnel when it is not in reach. The trade: at home
+  nothing but the phone and the Mac can read the traffic; through the tunnel Cloudflare decrypts it at its
+  edge, so it could read chats and a login typed into a sign-in form. There is no rate limit on wrong
+  tokens (a token is 32 random bytes, and a limit strangers could fill would lock the owner out).
 - `server/pictures.ts`: pictures in a conversation. When a step saves or downloads an image into the workspace,
   or a reply names one that is there, its workspace path is stored on the chat item and the Mac and the phone
   show it. `/api/files/image` serves a workspace file only if its bytes are a PNG, JPEG, GIF or WebP, with
@@ -216,8 +227,17 @@ Raising the daily cap, adding an "allow" rule and removing an "ask" rule ask for
 cannot be changed from a phone. Notifications are best effort: with no push service between the Mac and the
 phone, one appears only while the app is still running, which is while it is open behind another app and
 for the short while iOS allows after you leave it. Taking control of the browser, teaching a task, saving a
-login, keys, the vault, channels and pairing stay on the Mac. No push notifications: the app shows changes while it is open. It works on the same Wi-Fi as
-the Mac.
+login, keys, the vault, channels and pairing stay on the Mac. No push notifications: the app shows changes while it is open
+(real push needs an Apple push key on the Mac, which has not been set up). It works on the same Wi-Fi as
+the Mac, and from anywhere once a tunnel is set up (see `server/mobile.ts` above): Settings, Your Mac on the
+phone shows the tunnel address and whether it is connected at home or from away. The app looks again for the
+best way when it comes to the front, when the phone changes network and when the live stream drops; a request
+that changes something is sent a second way only if the first never reached the Mac.
+
+Away access was tested in the simulator against a test copy and a temporary tunnel (home, then the direct
+line cut: "Connected from away"; line restored and the app reopened: "Connected at home"), and the door with
+curl through the real address: no token 401, pairing 403, a paired token 200, and the live stream. Not tested:
+a real iPhone on mobile data, and moving between Wi-Fi and mobile data with the app open.
 
 Tested in the simulator (iPhone 18 Pro, iOS 27.2) against a test copy: the welcome screen, pairing by typing
 the details in and its error message, home in light and dark with a pinned tile, a group and a section,
@@ -249,6 +269,8 @@ voice chat act as if that was heard.
 - `scripts/release.sh` copies the last git commit into `.release/`, installs its dependencies there, builds the
   interface and restarts the app from that copy. Your data stays in `data/`. Editing the source never changes
   the running app until you run this again.
+- `scripts/tunnel.sh setup <address>` makes the Cloudflare tunnel for phones that are away and starts it at
+  login; `on`, `off`, `status` and `remove` do what they say. `remove` leaves the DNS record for you to delete.
 - `scripts/login-item.sh on` makes that released copy start when you log in and restart if it stops;
   `scripts/login-item.sh off` undoes it. Logs go to `data/logs/`.
 - Routines and channels only work while the Mac is awake.

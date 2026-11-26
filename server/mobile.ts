@@ -19,10 +19,32 @@ import { PHONE_EVENTS, trimForPhone } from "./phone-policy.ts";
 //  - it serves "/m/api/...", the same routes as the Mac's interface, but only the ones named in
 //    phone-policy.ts. Keys, the vault, connector and channel setup, phone pairing, wiping the workspace
 //    and anything that needs the Mac's screen are not among them, and never will be.
+//
+// Away from home, an already paired phone reaches the same door through a Cloudflare tunnel
+// (scripts/tunnel.sh). The tunnel's program runs on this Mac and hands requests to a third listener that
+// only this Mac can connect to. That listener:
+//  - exists only while phone access is on, a tunnel address is set up and "away from home" is on;
+//  - answers only for the tunnel's own address, and only to a paired phone's token;
+//  - never pairs a phone. Pairing needs the Mac's certificate, which a phone can only check at home.
+// Cloudflare ends the encryption at its edge and starts it again to this Mac, so unlike at home, what
+// passes through is readable to Cloudflare. That is what using a tunnel means.
 
 const CERT = path.join(DATA_DIR, "phone-cert.pem");
 const KEY = path.join(DATA_DIR, "phone-key.pem");
 export const MOBILE_PORT = Number(process.env.PORT ?? 8787) + 10;
+export const REMOTE_PORT = MOBILE_PORT + 1;   // this Mac only: where the tunnel hands requests over
+const TUNNEL_READY = `http://127.0.0.1:${MOBILE_PORT + 2}/ready`; // the tunnel program's own "am I connected"
+
+/** The tunnel's address ("bots.example.com"), written by scripts/tunnel.sh, or "" when none is set up. */
+function remoteHost(): string {
+  try {
+    const host = fs.readFileSync(path.join(DATA_DIR, "tunnel", "hostname"), "utf8").trim().toLowerCase();
+    return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host) ? host : "";
+  } catch { return ""; }
+}
+const remoteWanted = () => getSetting("phone_access") === "1" && getSetting("phone_remote") === "1" && !!remoteHost();
+/** Where a paired phone can reach this Mac from away ("https://..."), or "" when it cannot. */
+export const remoteAddress = () => (remoteWanted() ? `https://${remoteHost()}` : "");
 
 function ensureCert(): { cert: Buffer; key: Buffer; fingerprint: string } {
   if (!fs.existsSync(CERT) || !fs.existsSync(KEY)) {
@@ -56,12 +78,19 @@ export async function startPhonePairing() {
   const payload = { host: lanAddress(), port: MOBILE_PORT, fp: fingerprint, code: pairing.code };
   return { ...payload, qr: await QRCode.toString(JSON.stringify(payload), { type: "svg", margin: 1 }) };
 }
-export function phoneStatus() {
+export async function phoneStatus() {
   const enabled = getSetting("phone_access") === "1";
+  // Whether the tunnel's program is up and connected to Cloudflare. It is a separate program (see
+  // scripts/tunnel.sh), so this asks it; no answer means it is not running.
+  let connected = false;
+  if (remoteServer) {
+    try { connected = (await fetch(TUNNEL_READY, { signal: AbortSignal.timeout(700) })).ok; } catch { /* not running */ }
+  }
   return {
     enabled, listening: !!server, address: lanAddress(), port: MOBILE_PORT,
     fingerprint: enabled && fs.existsSync(CERT) ? ensureCert().fingerprint : "",
     devices: all("SELECT id, name, created, last_seen FROM phone_devices ORDER BY created"),
+    remote: { host: remoteHost(), enabled: getSetting("phone_remote") === "1", listening: !!remoteServer, connected },
   };
 }
 export function removeDevice(id: string) { run("DELETE FROM phone_devices WHERE id = ?", id); }
@@ -92,10 +121,20 @@ async function readJson(req: http.IncomingMessage): Promise<any> {
   return raw ? JSON.parse(raw) : {};
 }
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, away = false) {
   const url = new URL(req.url ?? "/", "https://phone");
   const send = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
   try {
+    if (away) {
+      // Only what the tunnel passes on for its own address. Anything else that finds this port (a page open
+      // in a browser on this Mac, say) is not the tunnel.
+      if ((req.headers.host ?? "").toLowerCase() !== remoteHost()) return send(403, { error: "forbidden" });
+      // The tunnel says how the request reached Cloudflare. One that came unencrypted is not answered.
+      if (req.headers["x-forwarded-proto"] === "http") return send(403, { error: "Use https." });
+      if (url.pathname === "/m/pair") return send(403, { error: "Pairing works only at home: join the same Wi-Fi as your Mac and try again." });
+      // Nothing here slows down wrong tokens: a token is 32 random bytes, so guessing is not a way in, and a
+      // limit that strangers could fill up would only be a way to lock the owner out.
+    }
     if (req.method === "POST" && url.pathname === "/m/pair") {
       const now = Date.now();
       while (attempts.length && attempts[0] < now - 10 * 60_000) attempts.shift();
@@ -113,8 +152,12 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const device = deviceFor(req);
     if (!device) return send(401, { error: "This phone is not paired, or was removed on the Mac." });
 
+    // How the phone app finds out which way it can reach this Mac: any answer here means "this way works".
+    if (req.method === "GET" && url.pathname === "/m/ping") return send(200, { ok: true });
     if (req.method === "GET" && url.pathname === "/m/events") {
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      // "no-transform" and the accel header keep anything in between from holding the stream back to compress or batch it.
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
+      res.write(": connected\n\n");
       const onEvent = (e: any) => {
         // Only the kinds of event a phone shows, with chat items cut the same way as when it asks for a chat.
         if (!PHONE_EVENTS.has(e.type)) return;
@@ -133,6 +176,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
 }
 
 let server: https.Server | null = null;
+let remoteServer: http.Server | null = null;
 export function applyPhoneAccess() {
   const want = getSetting("phone_access") === "1";
   if (want && !server) {
@@ -146,5 +190,19 @@ export function applyPhoneAccess() {
     server = null;
     pairing = null;
   }
+  // The tunnel's side of the door. Plain HTTP, because it never leaves this Mac: the tunnel's program
+  // connects to it from this Mac, and carries it to Cloudflare encrypted.
+  const away = remoteWanted();
+  if (away && !remoteServer) {
+    const listener = http.createServer((req, res) => void handle(req, res, true));
+    remoteServer = listener;
+    listener.on("error", (e) => { console.error("phone access from away:", e.message); if (remoteServer === listener) remoteServer = null; });
+    listener.listen(REMOTE_PORT, "127.0.0.1");
+  } else if (!away && remoteServer) {
+    remoteServer.closeAllConnections();
+    remoteServer.close();
+    remoteServer = null;
+  }
 }
 export function setPhoneAccess(on: boolean) { setSetting("phone_access", on ? "1" : "0"); applyPhoneAccess(); }
+export function setPhoneRemote(on: boolean) { setSetting("phone_remote", on ? "1" : "0"); applyPhoneAccess(); }

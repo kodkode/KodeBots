@@ -347,7 +347,7 @@ function Phone({ onError }: { onError: (m: string) => void }) {
       <section>
         <h3>Phone</h3>
         <p className="muted small">
-          Lets the KodeBots iPhone app talk to this Mac while both are on the same network. It is a separate, encrypted door that only paired phones can use,
+          Lets the KodeBots iPhone app talk to this Mac: at home over your own network, and from away if you set that up below. It is a separate, encrypted door that only paired phones can use,
           and a phone can chat with your Bots and groups, send them photos and files, answer approval cards (allow once or deny) and sign-in forms, look at a Bot's browser and the workspace, and create, set up or delete Bots, routines and Pages.
           The phone app asks for Face ID before it deletes a Bot, lets one reach more, or sends a login. It can also read usage and change what Bots are told about you, the daily cap and your Auto Review rules. Your keys, the vault, adding connectors or channels, pairing and this Mac's appearance stay on the Mac.
         </p>
@@ -356,6 +356,27 @@ function Phone({ onError }: { onError: (m: string) => void }) {
           <input type="checkbox" role="switch" checked={st.enabled} aria-label="Phone access" onChange={(e) => api("PUT", "/api/phone", { enabled: e.target.checked }).then(setSt).catch((er) => onError(er.message))} />
         </div>
       </section>
+      {st.listening && (
+        <section>
+          <h3>Away from home</h3>
+          {st.remote.host ? (
+            <>
+              <p className="muted small">
+                A phone that was paired at home can also reach this Mac from anywhere, through your Cloudflare tunnel at <code>{st.remote.host}</code>. It needs that phone's own key, exactly as at home, and a phone can never be paired this way.
+                Unlike at home, Cloudflare carries the traffic and could read it.
+              </p>
+              <div className="setting">
+                <span>Reachable from away<br /><span className="muted small">{!st.remote.enabled ? "Off. Phones reach this Mac at home only."
+                  : !st.remote.listening ? "On, but this Mac's side could not start. Look in the log." : st.remote.connected ? "On. The tunnel is connected."
+                  : "On, but the tunnel is not running. In Terminal: scripts/tunnel.sh on"}</span></span>
+                <input type="checkbox" role="switch" checked={st.remote.enabled} aria-label="Reachable from away" onChange={(e) => api("PUT", "/api/phone", { remote: e.target.checked }).then(setSt).catch((er) => onError(er.message))} />
+              </div>
+            </>
+          ) : (
+            <p className="muted small">Not set up: phones reach this Mac on your own network only. To open it through a Cloudflare tunnel on a domain of yours, run <code>scripts/tunnel.sh setup bots.your-domain.com</code> in Terminal.</p>
+          )}
+        </section>
+      )}
       {st.listening && (
         <section>
           <h3>Paired phones</h3>
@@ -370,7 +391,7 @@ function Phone({ onError }: { onError: (m: string) => void }) {
             <div className="pairing">
               <div className="qr" dangerouslySetInnerHTML={{ __html: pair.qr }} />
               <div className="form">
-                <p className="small">In the iPhone app, scan this code, or type these in. The code works once, for 10 minutes.</p>
+                <p className="small">In the iPhone app, scan this code, or type these in. The code works once, for 10 minutes, and only with the phone on the same Wi-Fi as this Mac.</p>
                 <div className="kv"><span className="muted">Mac address</span><code>{pair.host}</code></div>
                 <div className="kv"><span className="muted">Port</span><code>{pair.port}</code></div>
                 <div className="kv"><span className="muted">Pairing code</span><code className="code-big">{pair.code}</code></div>

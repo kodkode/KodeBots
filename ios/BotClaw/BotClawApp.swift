@@ -23,6 +23,8 @@ struct BotClawApp: App {
                 } else if scenePhase == .active, lingering != .invalid {
                     UIApplication.shared.endBackgroundTask(lingering); lingering = .invalid
                 }
+                // Back in front, perhaps somewhere else: see whether the Mac is next door or reached from away.
+                if scenePhase == .active { model.wake() }
             }
             .alert("KodeBots", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("OK", role: .cancel) {}

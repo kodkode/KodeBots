@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import SwiftUI
 import UIKit
 
@@ -22,14 +23,29 @@ final class AppModel: ObservableObject {
     @Published var streaming: [String: String] = [:]
     @Published var activity: [String: String] = [:]
     @Published var online = false
+    /// Which way the Mac is being reached: straight to it at home, or through its tunnel from away.
+    @Published var route: Reach?
     @Published var error: String?
     /// Bots' pictures, by Bot and by when the picture was set, so a new picture is fetched and an old one is not.
     @Published var pictures: [String: UIImage] = [:]
 
     private var client: Client?
     private var eventTask: Task<Void, Never>?
+    private let network = NWPathMonitor()
+    private var lastNetwork: String?
 
     init() {
+        // Joining or leaving Wi-Fi changes which way the Mac can be reached, so look again when that happens.
+        network.pathUpdateHandler = { [weak self] path in
+            let now = "\(path.status) \(path.availableInterfaces.map(\.name))"
+            Task { @MainActor in
+                guard let self else { return }
+                let before = self.lastNetwork
+                self.lastNetwork = now
+                if before != nil, before != now { self.wake() }
+            }
+        }
+        network.start(queue: .global(qos: .utility))
         if let data = UserDefaults.standard.data(forKey: "connection"),
            let saved = try? JSONDecoder().decode(Connection.self, from: data), let token = TokenStore.load() {
             connect(saved, token: token)
@@ -74,7 +90,27 @@ final class AppModel: ObservableObject {
         TokenStore.clear()
         UserDefaults.standard.removeObject(forKey: "connection")
         connection = nil
-        bots = []; groups = []; items = [:]; groupItems = [:]; extras = [:]; streaming = [:]; online = false
+        bots = []; groups = []; items = [:]; groupItems = [:]; extras = [:]; streaming = [:]; online = false; route = nil
+    }
+
+    /// The app came back to the front, or the phone changed network: find out again how the Mac can be
+    /// reached, follow its live stream that way, and catch up.
+    func wake() {
+        guard let client else { return }
+        Task {
+            if await client.recheck() { listen() }
+            await refresh()
+        }
+    }
+
+    /// The Mac's tunnel address, as the Mac itself just said it over the pinned connection at home.
+    private func learn(remote told: String, from client: Client) async {
+        let remote = told.hasPrefix("https://") ? told : nil
+        guard var connection, connection.remote != remote else { return }
+        connection.remote = remote
+        self.connection = connection
+        if let data = try? JSONEncoder().encode(connection) { UserDefaults.standard.set(data, forKey: "connection") }
+        await client.setRemote(remote)
     }
 
     func refresh() async {
@@ -90,6 +126,9 @@ final class AppModel: ObservableObject {
             claudeModels = state.claudeModels ?? []
             if let settings = state.settings { self.settings = settings }
             online = true
+            route = await client.route()
+            // Only believed at home: there the answer provably comes from the paired Mac.
+            if route == .home, let told = state.remote { await learn(remote: told, from: client) }
         } catch { report(error) }
     }
 
@@ -305,8 +344,11 @@ final class AppModel: ObservableObject {
                 } catch {}
                 if Task.isCancelled { return }
                 self?.online = false
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                // The stream dropped. That is often the phone leaving or joining Wi-Fi, so see which way works now.
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                await client.recheck()
                 await self?.refresh()
+                if self?.online != true { try? await Task.sleep(nanoseconds: 2_000_000_000) }
             }
         }
     }

@@ -187,6 +187,49 @@ console.log("-- Bot behaviour (mock model)");
         check("the phone's Bot list says nothing about how connectors are run or signed in", !/"(command|args|authUrl|url)"\s*:/.test(JSON.stringify(JSON.parse(state.text).connectors)));
         check("the phone door does not serve the main app's own addresses", (await hit("/api/state", token)) === 404 && (await hit("/m/state", token)) === 404);
 
+        // Away from home: the tunnel's side of the door (this Mac only; a Cloudflare tunnel hands requests to it).
+        // It is the same door with less: the tunnel's own address, a paired phone's token, and no pairing.
+        {
+          const http = await import("node:http");
+          const hostFile = `${DATA_DIR}/tunnel/hostname`;
+          const had = fsMod.existsSync(hostFile) ? fsMod.readFileSync(hostFile, "utf8") : null;
+          fsMod.mkdirSync(`${DATA_DIR}/tunnel`, { recursive: true });
+          fsMod.writeFileSync(hostFile, "away.check.example\n");
+          const away = (path: string, o: { token?: string; host?: string; method?: string; proto?: string } = {}) => new Promise<{ status: number; text: string }>((resolve) => {
+            const rq = http.request({ host: "127.0.0.1", port: PORT + 11, path, method: o.method ?? "GET",
+              headers: { host: o.host ?? "away.check.example", "x-forwarded-proto": o.proto ?? "https", ...(o.token ? { authorization: `Bearer ${o.token}` } : {}), ...(o.method === "POST" ? { "content-type": "application/json" } : {}) } }, (rs) => {
+              let text = ""; rs.on("data", (ch) => { text += ch; }); rs.on("end", () => resolve({ status: rs.statusCode ?? 0, text }));
+            });
+            rq.on("error", () => resolve({ status: 0, text: "" }));
+            rq.end(o.method === "POST" ? "{}" : undefined);
+          });
+          try {
+            await call("PUT", "/api/phone", { remote: false }); await wait(400);
+            check("the door for phones that are away is shut when that is switched off", (await away("/m/ping", { token })).status === 0
+              && !JSON.parse((await phone("GET", "/m/api/state", token)).text).remote);
+            await call("PUT", "/api/phone", { remote: true }); await wait(600);
+            check("away, the door answers only for the tunnel's own address, and only over https",
+              (await away("/m/ping", { token })).status === 200 && (await away("/m/ping", { token, host: `127.0.0.1:${PORT + 11}` })).status === 403
+              && (await away("/m/ping", { token, host: "evil.example" })).status === 403 && (await away("/m/ping", { token, proto: "http" })).status === 403);
+            check("away, the door gives nothing without a paired phone's token", (await away("/m/api/state")).status === 401 && (await away("/m/api/state", { token: "x".repeat(43) })).status === 401
+              && (await away("/api/state")).status === 401 && (await away("/m/events")).status === 401);
+            const offer2 = (await call("POST", "/api/phone/pair", {})).json;
+            const awayPair = await new Promise<number>((resolve) => {
+              const rq = http.request({ host: "127.0.0.1", port: PORT + 11, path: "/m/pair", method: "POST", headers: { host: "away.check.example", "x-forwarded-proto": "https", "content-type": "application/json" } }, (rs) => { rs.resume(); resolve(rs.statusCode ?? 0); });
+              rq.on("error", () => resolve(0)); rq.end(JSON.stringify({ code: offer2.code, name: "security check" }));
+            });
+            const stillGood = JSON.parse((await phone("POST", "/m/pair", undefined, { code: offer2.code, name: "security check" })).text || "{}").token;
+            check("a phone cannot be paired from away, even with a good code, and trying does not use the code up", awayPair === 403 && typeof stillGood === "string");
+            const awayState = await away("/m/api/state", { token });
+            check("away, a paired phone gets the same narrow set of routes", awayState.status === 200 && awayState.text.includes("SecA") && JSON.parse(awayState.text).remote === "https://away.check.example"
+              && (await away("/m/api/vault", { token })).status === 404 && (await away("/m/api/phone", { token })).status === 404 && (await away("/api/state", { token })).status === 404);
+            check("this Mac's own interface is not told the tunnel address as a phone is", (await call("GET", "/api/state")).json.remote === undefined);
+          } finally {
+            if (had === null) fsMod.rmSync(hostFile, { force: true }); else fsMod.writeFileSync(hostFile, had);
+            await call("PUT", "/api/phone", { remote: true });
+          }
+        }
+
         // Every route kept from phones answers "not found", whatever is sent.
         const sample = (re: RegExp) => re.source.replace(/^\^|\$$/g, "").replace(/\\\//g, "/").replace(/\(\[\\w-\]\+\)/g, "x").replace(/\((\w+)\|[^)]*\)/g, "$1");
         const open: string[] = [];
