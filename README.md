@@ -256,8 +256,9 @@ that changes something is sent a second way only if the first never reached the 
 
 Away access was tested in the simulator against a test copy and a temporary tunnel (home, then the direct
 line cut: "Connected from away"; line restored and the app reopened: "Connected at home"), and the door with
-curl through the real address: no token 401, pairing 403, a paired token 200, and the live stream. Not tested:
-a real iPhone on mobile data, and moving between Wi-Fi and mobile data with the app open.
+curl through the real address: no token 401, pairing 403, a paired token 200, and the live stream. The owner
+then confirmed it on the real iPhone on mobile data. Not tested: moving between Wi-Fi and mobile data with
+the app open.
 
 Tested in the simulator (iPhone 18 Pro, iOS 27.2) against a test copy: the welcome screen, pairing by typing
 the details in and its error message, home in light and dark with a pinned tile, a group and a section,
