@@ -190,6 +190,8 @@ extension ChatView {
     fileprivate func startVoice() {
         voice.send = { text in await model.send(text, to: botId) }
         voice.newestItem = { model.items[botId]?.last?.id }
+        voice.speech = { text in await model.speech(text) }
+        voice.warm = { await model.warmSpeech() }
         voiceOn = true
         Task { await voice.start() }
     }

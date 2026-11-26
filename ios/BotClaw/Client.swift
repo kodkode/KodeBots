@@ -167,6 +167,9 @@ final class Client: @unchecked Sendable {
         try decode(try await perform(method, path, sending: data), as: type)
     }
 
+    /// A request that answers with bytes rather than JSON, such as speech made on the Mac.
+    func fetch(_ method: String, _ path: String, body: [String: Any]) async throws -> Data { try await perform(method, path, body: body) }
+
     /// Bytes from the Mac: a Bot's picture, or the picture of what its browser shows.
     func bytes(_ path: String) async throws -> Data { try await perform("GET", path) }
 

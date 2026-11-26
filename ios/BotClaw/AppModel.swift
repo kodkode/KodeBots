@@ -345,6 +345,19 @@ final class AppModel: ObservableObject {
         catch { report(error); return false }
     }
 
+    /// A sentence or two spoken in the Mac's natural voice (Kokoro, made on the Mac), as WAV audio. Nil if the
+    /// Mac cannot do it right now; voice chat then reads it with the phone's own voice, so nothing is reported.
+    func speech(_ text: String) async -> Data? {
+        guard let client else { return nil }
+        return try? await client.fetch("POST", "/m/api/speech", body: ["text": text])
+    }
+
+    /// Have the Mac load its voice now, so the first answer in voice chat is not kept waiting for it.
+    func warmSpeech() async {
+        guard let client else { return }
+        _ = try? await client.send("POST", "/m/api/speech/warm", body: [:])
+    }
+
     /// Answer a Bot's sign-in form, or close it. The login goes straight to the Mac, which types it into the page;
     /// it is not kept on this phone, and saving it to the vault is something only the Mac may do.
     func answerForm(_ itemId: String, username: String = "", password: String = "", cancel: Bool = false) async -> Bool {

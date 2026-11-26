@@ -20,6 +20,7 @@ import { describeSchedule, nextRun, scheduleSchema } from "./schedule.ts";
 import { runRoutine, type Routine } from "./scheduler.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
+import { MAX_SPEECH_CHARS, VOICES, speak, warmSpeech } from "./speech.ts";
 
 // What the app can be asked to do. Two doors lead here: the web server on this Mac (index.ts), which serves
 // every route to this Mac's own browser tabs, and the phone door (mobile.ts), which serves a named few.
@@ -594,6 +595,16 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, buf);
     return { path: rel, name, size: buf.length, image: !!sniffImage(buf) };
+  }],
+  // Natural voices for voice chat (see speech.ts). "warm" starts loading the model when voice chat opens, so the
+  // first answer is not kept waiting for it.
+  ["speech.warm", "POST", /^\/api\/speech\/warm$/, () => { warmSpeech(); return { ok: true }; }],
+  ["speech", "POST", /^\/api\/speech$/, async (_m, req): Promise<Raw> => {
+    const s = parse(z.object({ text: z.string().trim().min(1).max(MAX_SPEECH_CHARS), voice: z.enum(VOICES).default("af_heart") }), await body(req));
+    let raw: Buffer;
+    try { raw = await speak(s.text, s.voice); }
+    catch { throw new HttpError(503, "The natural voice is not available on the Mac right now."); }
+    return { raw, type: "audio/wav", cache: "no-store" };
   }],
   ["bots.browser.shot", "GET", /^\/api\/bots\/([\w-]+)\/browser\/shot$/, (m): Raw => {
     const raw = screenshot(m[1]);

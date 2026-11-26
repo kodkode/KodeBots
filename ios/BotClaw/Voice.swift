@@ -1,6 +1,7 @@
 import SwiftUI
 import Speech
 import AVFoundation
+import NaturalLanguage
 
 /// Voice chat: a spoken back-and-forth with one Bot, as on the Mac. The phone turns what you say into text and
 /// sends it as an ordinary message, so everything stays in the conversation; the Bot's answer is read aloud and
@@ -16,11 +17,17 @@ final class VoiceSession: NSObject, ObservableObject {
     @Published var muted = false { didSet { if muted { stopListening() } else { listen() } } }
     /// Set when voice chat cannot go on, in words for the user. The chat shows it and closes the bar.
     @Published var problem: String?
+    /// True when the last answer was read with a basic voice because no Enhanced or Premium one is installed.
+    @Published private(set) var basicVoice = false
 
     /// Sends what was heard as a message; false if it did not go out.
     var send: (String) async -> Bool = { _ in false }
     /// The newest item in the chat, so the answer can be told apart from what was there before.
     var newestItem: () -> String? = { nil }
+    /// A sentence or two in the Mac's natural voice, as audio; nil if the Mac cannot make it.
+    var speech: (String) async -> Data? = { _ in nil }
+    /// Has the Mac load its voice, so the first answer is not kept waiting.
+    var warm: () async -> Void = {}
 
     private let recognizer = SFSpeechRecognizer()
     private let engine = AVAudioEngine()
@@ -34,12 +41,19 @@ final class VoiceSession: NSObject, ObservableObject {
     private var sentFromEmpty = false
     private var alive = false
     private var scripted = false
+    /// False once the Mac could not make speech in this call; the phone's own voice reads the rest of it.
+    private var naturalVoice = true
+    private var playback: Task<Void, Never>?
+    private var player: AVAudioPlayer?
+    private var playerDone: CheckedContinuation<Bool, Never>?
 
     func start() async {
         alive = true
         phase = .listening
         heard = ""
         synth.delegate = self
+        naturalVoice = true
+        Task { await warm() }
         onDevice = recognizer?.supportsOnDeviceRecognition ?? false
         #if DEBUG
         // For checking the loop where there is no microphone: "-voiceSay <text>" acts as if that was heard.
@@ -71,6 +85,7 @@ final class VoiceSession: NSObject, ObservableObject {
         alive = false
         stopListening()
         afterSpeech = [:]
+        stopPlayback()
         synth.stopSpeaking(at: .immediate)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -141,7 +156,11 @@ final class VoiceSession: NSObject, ObservableObject {
             pause?.cancel()
             pause = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(1500))
-                if !Task.isCancelled { await self?.finish() }
+                guard !Task.isCancelled, let self else { return }
+                // Let go of this timer before finishing: finishing stops listening, which cancels the timer, and
+                // sending from a cancelled task drops the message without a word.
+                self.pause = nil
+                await self.finish()
             }
         }
         guard ended else { return }
@@ -180,10 +199,96 @@ final class VoiceSession: NSObject, ObservableObject {
 
     private func say(_ text: String, then: @escaping () -> Void) {
         stopListening()
+        stopPlayback()
         let line = String(text.prefix(1500))
         guard !line.isEmpty else { then(); return }
+        // English is read by the Mac's natural voice. Other languages, and any time the Mac cannot, by the phone's own.
+        guard naturalVoice, Self.language(of: line) == nil else { sayOnPhone(line, then: then); return }
+        let parts = Self.parts(of: line)
+        playback = Task { [weak self] in
+            guard let self else { return }
+            let done = await self.playNatural(parts)
+            guard !Task.isCancelled, self.alive else { return }
+            if done == parts.count { then() } else { self.sayOnPhone(parts[done...].joined(separator: " "), then: then) }
+        }
+    }
+
+    /// Plays the parts in the Mac's voice, fetching the next while one plays. Returns how many were played.
+    private func playNatural(_ parts: [String]) async -> Int {
+        let fetch = speech
+        var next: Task<Data?, Never>? = Task { await fetch(parts[0]) }
+        for i in parts.indices {
+            let audio = await next?.value
+            if Task.isCancelled { return i }
+            guard let audio else { naturalVoice = false; return i }   // the Mac could not: the phone reads the rest
+            next = i + 1 < parts.count ? Task { [part = parts[i + 1]] in await fetch(part) } : nil
+            basicVoice = false
+            guard await play(audio) else { return i }
+        }
+        return parts.count
+    }
+
+    /// Plays one piece of audio to the end. False if it could not be played or was stopped.
+    private func play(_ audio: Data) async -> Bool {
+        guard let player = try? AVAudioPlayer(data: audio) else { return false }
+        player.delegate = self
+        self.player = player
+        return await withCheckedContinuation { done in
+            playerDone = done
+            guard player.play() else { finishPlaying(false); return }
+            // If the phone never reports the end, carry on anyway rather than sit silent.
+            let limit = player.duration + 3
+            Task { [weak self, weak player] in
+                try? await Task.sleep(for: .seconds(limit))
+                if let self, let player, self.player === player { self.finishPlaying(true) }
+            }
+        }
+    }
+
+    private func finishPlaying(_ played: Bool) {
+        player = nil
+        playerDone?.resume(returning: played)
+        playerDone = nil
+    }
+
+    private func stopPlayback() {
+        playback?.cancel(); playback = nil
+        player?.stop()
+        finishPlaying(false)
+    }
+
+    /// A reply cut into pieces to fetch one at a time: the first sentence alone, so speech starts soon, then
+    /// sentences gathered up to a few hundred characters. A very long sentence is cut at a space.
+    static func parts(of text: String) -> [String] {
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = text
+        var sentences: [String] = []
+        tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
+            var s = text[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            while s.count > 400 {
+                let cut = s.prefix(400).lastIndex(of: " ") ?? s.index(s.startIndex, offsetBy: 400)
+                sentences.append(String(s[..<cut]))
+                s = s[cut...].trimmingCharacters(in: .whitespaces)
+            }
+            if !s.isEmpty { sentences.append(s) }
+            return true
+        }
+        var out: [String] = []
+        for s in sentences {
+            if out.count > 1 || (out.count == 1 && out[0].count < 60), let last = out.last, last.count + s.count < 300 {
+                out[out.count - 1] = last + " " + s
+            } else {
+                out.append(s)
+            }
+        }
+        return out.isEmpty ? [text] : out
+    }
+
+    private func sayOnPhone(_ line: String, then: @escaping () -> Void) {
         let utterance = AVSpeechUtterance(string: line)
-        utterance.voice = AVSpeechSynthesisVoice(language: Locale.preferredLanguages.first)
+        let voice = Self.bestVoice(for: line)
+        utterance.voice = voice
+        basicVoice = voice.map { $0.quality == .default } ?? true
         afterSpeech = [ObjectIdentifier(utterance): then]
         synth.stopSpeaking(at: .immediate)
         synth.speak(utterance)
@@ -200,12 +305,42 @@ final class VoiceSession: NSObject, ObservableObject {
         then()
     }
 
+    /// The language the text is clearly written in, if that is not English; nil for English or when it is
+    /// unclear. A word or two is often guessed wrong ("OK." comes out as Polish), so only a sure guess counts.
+    static func language(of text: String) -> NLLanguage? {
+        let detector = NLLanguageRecognizer()
+        detector.processString(text)
+        guard let (language, sure) = detector.languageHypotheses(withMaximum: 1).first, language != .english, sure >= 0.6 else { return nil }
+        return language
+    }
+
+    /// The most natural voice installed on this phone for the language the text is written in. Asking for a voice by
+    /// language alone gets the basic compact one even when an Enhanced or Premium voice is installed.
+    static func bestVoice(for text: String) -> AVSpeechSynthesisVoice? {
+        let preferred = Locale.preferredLanguages.first ?? "en-US"
+        let language = language(of: text)?.rawValue ?? String(preferred.prefix(while: { $0 != "-" }))
+        let rank: (AVSpeechSynthesisVoiceQuality) -> Int = { $0 == .premium ? 3 : $0 == .enhanced ? 2 : 1 }
+        let candidates = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.hasPrefix(language) && !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice)
+        }
+        // Best quality first; between equals, the one for this phone's own region (en-US over en-IN, say).
+        return candidates.max { a, b in
+            (rank(a.quality), a.language == preferred ? 1 : 0) < (rank(b.quality), b.language == preferred ? 1 : 0)
+        } ?? AVSpeechSynthesisVoice(language: preferred)
+    }
+
     /// A reply as it should be spoken: no code, no markdown signs, link text without its address.
     static func plain(_ markdown: String) -> String {
         var s = markdown.replacingOccurrences(of: "```[\\s\\S]*?```", with: " (code omitted) ", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\[([^\\]]+)\\]\\([^)]+\\)", with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "[*_`#>|]", with: "", options: .regularExpression)
         return s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    }
+}
+
+extension VoiceSession: AVAudioPlayerDelegate {
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in if self.player === player { self.finishPlaying(flag) } }
     }
 }
 
@@ -243,6 +378,10 @@ struct VoiceBar: View {
                          : voice.onDevice ? "Say something. Your speech is turned into text on this phone."
                          : "Say something. To turn speech into text, this phone sends the audio to Apple.")
                         .font(.tiny).foregroundStyle(Theme.muted).lineLimit(3)
+                    if voice.basicVoice {
+                        Text("For a more natural voice, download a Premium voice in Settings → Accessibility → Spoken Content → Voices.")
+                            .font(.tiny).foregroundStyle(Theme.muted).lineLimit(3)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

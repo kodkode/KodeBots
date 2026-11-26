@@ -30,6 +30,7 @@ export const PHONE_ALLOW = new Set([
   "files.image",        // an image from the workspace, for a chat or the file viewer; hidden files and Library are left out
   "bots.browser.shot",  // the latest picture of what a Bot's browser shows
   "usage",              // how many tokens the Bots used, read-only
+  "speech", "speech.warm", // voice chat's natural voice: text in, audio out, made on the Mac. Nothing is stored.
   "settings.put",       // about you, the daily cap, rollover size and Auto Review rules. The Mac's own look is not a phone's to change.
 ]);
 

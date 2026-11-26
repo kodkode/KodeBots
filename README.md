@@ -211,7 +211,9 @@ before deleting a Bot or a group, before starting a new chat, before creating a 
 Auto Review on (new Bots start with it on), before giving a Bot more reach, and before a login is sent. Its look
 follows the reference screenshots in `design/reference/` (see DESIGN.md, and `phone-comparison.png` there
 for the app beside the reference). The microphone in the message field dictates into the field; the black
-button beside it starts voice chat. `scripts/install-iphone.sh` builds it signed and installs it on
+button beside it starts voice chat. Replies in English are read in a natural voice made on the Mac by Kokoro, a
+small open model (`server/speech.ts`; about 100 MB, fetched from Hugging Face once into `data/models`); other
+languages, or a Mac that cannot, use the phone's best installed voice. `scripts/install-iphone.sh` builds it signed and installs it on
 a connected, unlocked iPhone. Then on the Mac: Settings, Phone, switch phone access on, Pair a phone.
 
 Photos leave the phone as JPEG, scaled down and without their location data, because the Mac does not read
