@@ -278,7 +278,7 @@ with the real key: "Finished." and "Needs your OK to continue." arrived with the
 quit, a tap opened the right chat both times, and nothing showed with the app in front. It was not
 tried with a phone that is switched off for a while, or for a group chat's notice. The icon's number was
 seen in the simulator going to 2 with two Bots finished and away again when both were read on the Mac side.
-On the real iPhone a test notification arrived; the number on its icon had not been seen there yet. An image
+On the real iPhone the owner saw a test notification arrive and the number show on the icon. An image
 saved by a Bot's step was seen in the chat on the Mac and the phone, opened large on the phone, and sent
 photos were seen as pictures; an image downloaded from the internet by a real model was not tried (the test
 Bot copied a file). A signed build for a real iPhone succeeds. Not tested: speech actually
