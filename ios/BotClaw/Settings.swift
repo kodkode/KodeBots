@@ -75,10 +75,11 @@ struct SettingsSheet: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     Hairline()
-                    ToggleRow(title: "Notifications", hint: "When a Bot finishes or needs you. Only while KodeBots is open behind another app or was just closed: your Mac cannot wake this phone.", isOn: notify) { on in
-                        if !on { notify = false; return }
+                    ToggleRow(title: "Notifications", hint: model.macCanPush ? "When a Bot finishes or needs you, also while KodeBots is closed. Each Bot has its own switch too."
+                              : "When a Bot finishes or needs you. Only for a short while after you leave KodeBots: your Mac has no push key yet (on the Mac: Settings, Phone).", isOn: notify) { on in
+                        if !on { notify = false; Task { await model.syncPush(now: true) }; return }
                         Task {
-                            if await Notifier.enable() { notify = true }
+                            if await Notifier.enable() { notify = true; Push.register(); await model.syncPush(now: true) }
                             else { model.error = "Notifications are off for KodeBots. You can allow them in the Settings app, under KodeBots." }
                         }
                     }

@@ -29,6 +29,14 @@ final class AppModel: ObservableObject {
     /// Bots' pictures, by Bot and by when the picture was set, so a new picture is fetched and an old one is not.
     @Published var pictures: [String: UIImage] = [:]
 
+    /// Whether the Mac can notify this phone while the app is closed (it has a push key).
+    @Published var macCanPush = UserDefaults.standard.bool(forKey: "macCanPush")
+    private var pushAddress: String?
+    private var pushSaid: String?        // what the Mac was last told: an address, or "" for "none"
+    private var pushTried = Date.distantPast
+    /// The Mac has this phone's address and a key to use it with: it does the notifying, not this phone.
+    var toldByMac: Bool { macCanPush && Notifier.wanted && pushSaid?.isEmpty == false }
+
     private var client: Client?
     private var eventTask: Task<Void, Never>?
     private let network = NWPathMonitor()
@@ -66,6 +74,7 @@ final class AppModel: ObservableObject {
         self.connection = connection
         client = Client(connection: connection, token: token)
         listen()
+        if Notifier.wanted { Push.register() }   // also after pairing again: unpairing stopped it
         Task { await refresh() }
     }
 
@@ -85,12 +94,39 @@ final class AppModel: ObservableObject {
 
     func unpair() {
         eventTask?.cancel()
-        client?.invalidate()
+        // Stop the Mac notifying a phone that is no longer its own, and stop iOS delivering if the Mac never hears that.
+        if let old = client {
+            let told = pushSaid?.isEmpty == false
+            Task { if told { _ = try? await old.send("DELETE", "/m/push", as: PushResponse.self) }; old.invalidate() }
+        }
+        Push.stop()
+        Push.shared.address = nil
+        pushSaid = nil; pushAddress = nil
         client = nil
         TokenStore.clear()
         UserDefaults.standard.removeObject(forKey: "connection")
         connection = nil
         bots = []; groups = []; items = [:]; groupItems = [:]; extras = [:]; streaming = [:]; online = false; route = nil
+    }
+
+    /// iOS said where Apple reaches this phone.
+    func push(address: String?) {
+        guard let address, address != pushAddress else { return }
+        pushAddress = address
+        Task { await syncPush(now: true) }
+    }
+
+    /// Keep the Mac's idea of this phone's notifications in step with the switch in Settings: hand over the
+    /// address when it is on, take it back when it is off. Tried again later if the Mac cannot be reached.
+    func syncPush(now: Bool = false) async {
+        guard let client else { return }
+        guard let want = Notifier.wanted ? pushAddress : "", want != pushSaid else { return }
+        guard now || Date().timeIntervalSince(pushTried) > 60 else { return }
+        pushTried = Date()
+        guard let answer = try? await client.send(want.isEmpty ? "DELETE" : "PUT", "/m/push", body: want.isEmpty ? nil : ["address": want], as: PushResponse.self) else { return }
+        pushSaid = want
+        macCanPush = answer.push
+        UserDefaults.standard.set(answer.push, forKey: "macCanPush")
     }
 
     /// The app came back to the front, or the phone changed network: find out again how the Mac can be
@@ -129,6 +165,7 @@ final class AppModel: ObservableObject {
             route = await client.route()
             // Only believed at home: there the answer provably comes from the paired Mac.
             if route == .home, let told = state.remote { await learn(remote: told, from: client) }
+            await syncPush()
         } catch { report(error) }
     }
 
@@ -373,7 +410,7 @@ final class AppModel: ObservableObject {
             if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
             if items[botId] != nil { items[botId] = list }
             if item.kind == "assistant" { streaming[botId] = nil }
-            Notifier.consider(item, bot: bots.first { $0.id == botId })
+            Notifier.consider(item, bot: bots.first { $0.id == botId }, toldByMac: toldByMac)
             if ["assistant", "user", "approval", "secure_form", "error"].contains(item.kind) { Task { await refresh() } }
         case "delta":
             if event.kind == "clear" { streaming[botId] = nil }

@@ -252,7 +252,7 @@ struct BotDetailsView: View {
             ToggleRow(title: "Primary Bot", hint: "Your main point of contact. It offers to take things on and passes work to other Bots. One Bot at a time.",
                       isOn: bot.primary) { on in if on { Task { await model.call("POST", "/bots/\(bot.id)/primary", detailsOf: bot.id) } } }
             Hairline()
-            ToggleRow(title: "Notifications", hint: "On the Mac: tell me when this Bot finishes or needs my OK while I'm in another window.",
+            ToggleRow(title: "Notifications", hint: "Tell me when this Bot finishes or needs my OK: on the Mac while I'm in another window, and on phones with Notifications on.",
                       isOn: bot.notifications) { patch(bot, ["notifications": $0]) }
             Hairline()
             ToggleRow(title: "Auto Review", hint: "A model checks each action first: low-risk ones run without a card, the rest still ask. Off: every action asks.",

@@ -80,6 +80,23 @@ export function App() {
     api("POST", `/api/bots/${selected}/read`, {}).then(loadState).catch(() => {});
   }, [selected, loadDetail, loadState]);
 
+  // While you are here, with this window in front and recently touched, say so every little while: the Mac
+  // then leaves your phone quiet about things you are watching happen (see server/push.ts).
+  useEffect(() => {
+    let touched = Date.now();
+    const touch = () => { touched = Date.now(); };
+    const say = (here: boolean) => { api("PUT", "/api/presence", { here }).catch(() => {}); };
+    const check = () => { if (document.visibilityState === "visible" && document.hasFocus() && Date.now() - touched < 60_000) say(true); };
+    const left = () => say(false);
+    const moves = ["pointermove", "pointerdown", "keydown", "wheel"];
+    moves.forEach((n) => addEventListener(n, touch, { passive: true }));
+    addEventListener("blur", left);
+    addEventListener("focus", check);
+    check();
+    const timer = setInterval(check, 20_000);
+    return () => { clearInterval(timer); moves.forEach((n) => removeEventListener(n, touch)); removeEventListener("blur", left); removeEventListener("focus", check); };
+  }, []);
+
   // Theme follows the setting; "system" defers to the Mac's appearance.
   useEffect(() => {
     const theme = state?.settings.theme ?? "dark";

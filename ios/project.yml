@@ -25,6 +25,12 @@ targets:
         # certificate's fingerprint itself (see Client.swift), so the usual checks are relaxed for local addresses only.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+    # Push notifications. The app is installed from this Mac with a development signature, so it is Apple's
+    # "development" (sandbox) push service that reaches it.
+    entitlements:
+      path: BotClaw/BotClaw.entitlements
+      properties:
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.ios

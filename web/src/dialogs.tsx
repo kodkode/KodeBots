@@ -379,11 +379,24 @@ function Phone({ onError }: { onError: (m: string) => void }) {
       )}
       {st.listening && (
         <section>
+          <h3>Notifications</h3>
+          {st.push ? (
+            <p className="muted small">
+              Set up. A phone with Notifications switched on in its own settings is told when a Bot finishes or is waiting for you, even while the app is closed, unless you are here in this window.
+              Each Bot has its own Notifications switch too. A notification goes through Apple, so it carries only the Bot's name and a few fixed words, never what the Bot wrote.
+            </p>
+          ) : (
+            <p className="muted small">Not set up: a phone hears from this Mac only while the app is open. To notify phones with the app closed, make a push key in your Apple Developer account and run <code>scripts/push.sh setup ~/Downloads/AuthKey_XXXXXXXXXX.p8</code> in Terminal.</p>
+          )}
+        </section>
+      )}
+      {st.listening && (
+        <section>
           <h3>Paired phones</h3>
           {st.devices.length === 0 && <p className="muted small">None yet.</p>}
           {st.devices.map((d: any) => (
             <div className="line" key={d.id}>
-              <span>{d.name} <span className="muted small">· last seen {new Date(d.last_seen).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span></span>
+              <span>{d.name} <span className="muted small">· last seen {new Date(d.last_seen).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}{d.notified ? " · notifications on" : ""}</span></span>
               <button className="link" onClick={() => { if (confirm(`Remove ${d.name}? It will have to be paired again.`)) void api("DELETE", `/api/phone/devices/${d.id}`).then(setSt); }}>Remove</button>
             </div>
           ))}

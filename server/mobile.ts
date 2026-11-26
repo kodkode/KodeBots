@@ -9,6 +9,7 @@ import QRCode from "qrcode";
 import { DATA_DIR, all, getSetting, run, setSetting, uid } from "./db.ts";
 import { bus } from "./agent.ts";
 import { PHONE_EVENTS, trimForPhone } from "./phone-policy.ts";
+import { pushReady, setPushAddress, validPushAddress } from "./push.ts";
 
 // Phone access. This is a second, separate door into the app, for a paired phone on the same network:
 //  - off until the user switches it on in Settings;
@@ -89,7 +90,9 @@ export async function phoneStatus() {
   return {
     enabled, listening: !!server, address: lanAddress(), port: MOBILE_PORT,
     fingerprint: enabled && fs.existsSync(CERT) ? ensureCert().fingerprint : "",
-    devices: all("SELECT id, name, created, last_seen FROM phone_devices ORDER BY created"),
+    // "notified" says whether a phone asked for notifications; its push address itself stays in the database.
+    devices: all("SELECT id, name, created, last_seen, push_token != '' AS notified FROM phone_devices ORDER BY created"),
+    push: pushReady(),
     remote: { host: remoteHost(), enabled: getSetting("phone_remote") === "1", listening: !!remoteServer, connected },
   };
 }
@@ -167,6 +170,15 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, away 
       bus.on("event", onEvent);
       req.on("close", () => { bus.off("event", onEvent); clearInterval(ping); });
       return;
+    }
+    // A phone's own Notifications switch: on hands over the address Apple reaches it at, off takes it back.
+    // The answer says whether this Mac can send notifications at all, so the app can say so honestly.
+    if (url.pathname === "/m/push" && (req.method === "PUT" || req.method === "DELETE")) {
+      const address = req.method === "PUT" ? (await readJson(req)).address : "";
+      if (req.method === "PUT" && !validPushAddress(address)) return send(400, { error: "That is not a push address." });
+      setPushAddress(device.id, address);
+      bus.emit("event", { botId: "*", type: "phone" });
+      return send(200, { ok: true, push: pushReady() });
     }
     if (url.pathname.startsWith("/m/api/") && phoneApi) return await phoneApi(req, res, url, device);
     send(404, { error: "not found" });

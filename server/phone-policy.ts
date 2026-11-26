@@ -41,6 +41,7 @@ const MAC_ONLY: Record<string, string> = {
   "connectors.create": "a command connector runs a program on the Mac, outside the sandbox",
   "connectors.delete": "connector setup", "connectors.test": "starts a sign-in that finishes in the Mac's browser",
   "channels.get": "channel setup", "channels.put": "channel tokens and mailbox passwords", "channels.pair": "channel setup", "channels.delete": "channel setup",
+  "presence.put": "says you are at the Mac, which keeps phones quiet; a phone saying it would silence your notifications",
   "phone.get": "a phone must not manage phones", "phone.put": "a phone must not manage phones",
   "phone.pair": "a leaked token must not be able to pair more phones", "phone.devices.delete": "a phone must not remove other phones",
   "computer.reset": "wipes the Bots' workspace", "browser.signout": "signs the Bots' browser out everywhere",

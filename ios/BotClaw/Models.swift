@@ -397,3 +397,6 @@ struct Connection: Codable, Equatable {
     /// tells the phone this over the pinned connection at home; nil if the Mac has no tunnel.
     var remote: String?
 }
+
+/// The Mac's answer when this phone hands over, or takes back, its push address.
+struct PushResponse: Decodable { let push: Bool }

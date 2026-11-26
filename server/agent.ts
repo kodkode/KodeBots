@@ -451,7 +451,8 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
       run("INSERT INTO inbox (id, bot_id, text, ts) VALUES (?, ?, ?, ?)", uid(), job.fromBotId, `Answer from ${bot.name.trim()} to your earlier message:\n${text}`, Date.now());
     }
     const next = queues.get(botId)?.shift();
-    emit(botId, { type: "status", running: !!next, queued: queued(botId), finished: !next, attention: false, groupId: group });
+    // "outcome" says how the run ended, for whoever announces it (see push.ts): a run you stopped yourself is not news.
+    emit(botId, { type: "status", running: !!next, queued: queued(botId), finished: !next, outcome: result.status, attention: false, groupId: group });
     if (next) void runBot(botId, next.job).then(next.done);
   }
   return result;

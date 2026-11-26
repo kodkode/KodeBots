@@ -8,6 +8,7 @@ import { TEMPLATES } from "./templates.ts";
 import { anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, stopBot, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, type Group } from "./groups.ts";
 import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
+import { seenAtMac } from "./push.ts";
 import { channelStatus, configure, removeChannel, startPairing } from "./channels.ts";
 import { listLogins, rememberTransient, removeLogin, saveLogin, siteOf, updateLogin } from "./vault.ts";
 import type { ImageInput } from "./providers/types.ts";
@@ -368,6 +369,9 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   }],
   // Phone access (see mobile.ts). These routes only switch it on or off and manage paired phones;
   // the phone itself talks to the separate listener.
+  // The Mac's interface says "you are looking at me" every little while, so the phone is not buzzed for
+  // something you are watching happen. See push.ts.
+  ["presence.put", "PUT", /^\/api\/presence$/, async (_m, req) => { seenAtMac(parse(z.object({ here: z.boolean() }), await body(req)).here); return {}; }],
   ["phone.get", "GET", /^\/api\/phone$/, () => phoneStatus()],
   ["phone.put", "PUT", /^\/api\/phone$/, async (_m, req) => {
     const sent = parse(z.object({ enabled: z.boolean().optional(), remote: z.boolean().optional() }), await body(req));

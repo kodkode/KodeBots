@@ -11,7 +11,10 @@ if [[ -z "$DEVICE" ]]; then
   exit 1
 fi
 xcodegen generate >/dev/null
-xcodebuild -project BotClaw.xcodeproj -scheme BotClaw -configuration Release -destination 'generic/platform=iOS' \
-  -derivedDataPath build-device -allowProvisioningUpdates build | grep -E "error:|BUILD" || true
+BUILT="$(xcodebuild -project BotClaw.xcodeproj -scheme BotClaw -configuration Release -destination 'generic/platform=iOS' \
+  -derivedDataPath build-device -allowProvisioningUpdates build 2>&1 | grep -E "error:|BUILD" || true)"
+echo "$BUILT"
+# Never install an older build left over from last time as if it were this one.
+[[ "$BUILT" == *"BUILD SUCCEEDED"* ]] || { echo "The build failed, so nothing was installed."; exit 1; }
 xcrun devicectl device install app --device "$DEVICE" build-device/Build/Products/Release-iphoneos/BotClaw.app | tail -3
 echo "Installed. On the Mac open KodeBots → Settings → Phone, switch phone access on and choose Pair a phone."

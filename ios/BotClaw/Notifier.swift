@@ -1,10 +1,9 @@
 import SwiftUI
 import UserNotifications
 
-/// Notifications from this phone, best effort. The Mac cannot wake a phone: there is no push service between
-/// them. So a notification appears only while KodeBots is still running on the phone, which is while it is
-/// open behind another app and for a short while after you leave it. For anything that must reach you, the
-/// Mac's own channels (Telegram, Slack, email) are the dependable route.
+/// Notifications made on this phone itself, for when the Mac has no push key: they can appear only while
+/// KodeBots is still running, which is a short while after you leave it. Once the Mac can reach this phone
+/// through Apple (see Push.swift), it does the telling and this stays quiet, so nothing arrives twice.
 enum Notifier {
     static let key = "notifyOnPhone"
     static var wanted: Bool { UserDefaults.standard.bool(forKey: key) }
@@ -16,8 +15,8 @@ enum Notifier {
 
     /// Called for every chat item that arrives. Speaks up only when the app is not in front, the Bot's own
     /// Notifications switch is on, and the item is one you would want to know about.
-    @MainActor static func consider(_ item: ChatItem, bot: Bot?) {
-        guard wanted, let bot, bot.notifications, UIApplication.shared.applicationState != .active else { return }
+    @MainActor static func consider(_ item: ChatItem, bot: Bot?, toldByMac: Bool) {
+        guard wanted, !toldByMac, let bot, bot.notifications, UIApplication.shared.applicationState != .active else { return }
         let body: String
         switch item.kind {
         case "approval" where item.status == "pending": body = "Needs your OK to \(item.title ?? "continue")."
@@ -34,6 +33,7 @@ enum Notifier {
         content.body = body
         content.sound = .default
         content.threadIdentifier = bot.id
+        content.userInfo = ["bot": bot.id]   // a tap opens this chat (see Push.swift)
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: item.id, content: content, trigger: nil))
     }
 }

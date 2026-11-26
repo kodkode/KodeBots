@@ -92,6 +92,13 @@ struct BotsView: View {
             .sheet(isPresented: $newBot) { NewBotSheet { id in nav.path = [.chat(id)] } }
             .sheet(isPresented: $newGroup) { NewGroupSheet { id in nav.path = [.group(id)] } }
             .botDialogs(dialogs)
+            // A tapped notification: go to its chat, from wherever the app was.
+            .onReceive(Push.shared.$open) { route in
+                guard let route else { return }
+                showSettings = false; newBot = false; newGroup = false
+                nav.path = [route]
+                Push.shared.open = nil
+            }
             #if DEBUG
             // For automated checks: "-openBot <name>" opens that Bot's chat, "-openSettings 1" the settings sheet.
             .onChange(of: model.bots.count) {

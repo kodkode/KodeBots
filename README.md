@@ -224,11 +224,27 @@ chat, not for groups, as on the Mac.
 Settings on the phone: its own appearance (system, light, dark), notifications, usage (today, the last seven
 days by Bot, the daily cap and rollover size), what Bots are told about you, and your Auto Review rules.
 Raising the daily cap, adding an "allow" rule and removing an "ask" rule ask for Face ID. The Mac's own look
-cannot be changed from a phone. Notifications are best effort: with no push service between the Mac and the
-phone, one appears only while the app is still running, which is while it is open behind another app and
-for the short while iOS allows after you leave it. Taking control of the browser, teaching a task, saving a
-login, keys, the vault, channels and pairing stay on the Mac. No push notifications: the app shows changes while it is open
-(real push needs an Apple push key on the Mac, which has not been set up). It works on the same Wi-Fi as
+cannot be changed from a phone. Taking control of the browser, teaching a task, saving a login, keys, the
+vault, channels and pairing stay on the Mac.
+
+Notifications reach the phone while the app is closed, through Apple's push service (`server/push.ts`,
+`ios/BotClaw/Push.swift`). The Mac needs a push key for that: a `.p8` made in the Apple Developer account
+with "Apple Push Notifications service" ticked, best limited to this app ("Topic Specific",
+`app.botclaw.ios`) and to "Sandbox", the service that reaches an app installed straight from this Mac.
+`scripts/push.sh setup ~/Downloads/AuthKey_XXXXXXXXXX.p8` moves it into `data/push/`, readable by you only;
+no phone ever gets it. A phone hands the Mac its push address when its own Notifications switch is on and
+takes it back when it is off or unpaired; removing the phone on the Mac removes the address. The Mac then
+tells Apple when a Bot finishes, hits a problem or the daily cap, or is waiting for an OK or a sign-in:
+for Bots whose own Notifications switch is on, and not for a run you stopped yourself. While you are at the
+Mac with KodeBots in front and touched within the last minute, a notice is held back rather than sent (the
+interface tells the server "still here" every 20 seconds): if you stay, or switch to another window, you
+saw it and it is dropped; if the "still here" just stops, you walked off, and the phone is told about a
+minute and a half late at most. What
+goes through Apple is the Bot's name, a few fixed words ("Finished.") and which chat to open; never what
+the Bot wrote, what it wants to do or which site it is on. With the app in front no banner is shown, and a
+tap on a notification opens that chat, also when the tap starts the app. Without a push key the phone
+falls back to notifications of its own, which can only appear for the short while iOS keeps the app
+running after you leave it. It works on the same Wi-Fi as
 the Mac, and from anywhere once a tunnel is set up (see `server/mobile.ts` above): Settings, Your Mac on the
 phone shows the tunnel address and whether it is connected at home or from away. The app looks again for the
 best way when it comes to the front, when the phone changes network and when the live stream drops; a request
@@ -253,7 +269,10 @@ file opened from the workspace, and voice chat with a scripted line in place of 
 answered, read aloud, and held at an approval card until it was allowed on screen. Voice chat was also
 started for real in the simulator (both permission prompts, listening, mute, unmute, hang up, start again)
 without anything being said to it. The settings pages were opened, usage read, and an Auto Review rule
-added from the phone and seen on the Mac side; a notification actually arriving was not tested. An image
+added from the phone and seen on the Mac side. Push was tried for real in the simulator, through Apple
+with the real key: "Finished." and "Needs your OK to continue." arrived with the app closed and with it
+quit, a tap opened the right chat both times, and nothing showed with the app in front; it was not
+tried on a real iPhone, and neither were a phone that is switched off for a while or a group chat's notice. An image
 saved by a Bot's step was seen in the chat on the Mac and the phone, opened large on the phone, and sent
 photos were seen as pictures; an image downloaded from the internet by a real model was not tried (the test
 Bot copied a file). A signed build for a real iPhone succeeds. Not tested: speech actually
@@ -271,6 +290,8 @@ voice chat act as if that was heard.
   the running app until you run this again.
 - `scripts/tunnel.sh setup <address>` makes the Cloudflare tunnel for phones that are away and starts it at
   login; `on`, `off`, `status` and `remove` do what they say. `remove` leaves the DNS record for you to delete.
+- `scripts/push.sh setup <AuthKey file>` puts your Apple push key in place so phones are notified while the
+  app is closed; `status` and `remove` do what they say. `remove` leaves revoking the key at Apple to you.
 - `scripts/login-item.sh on` makes that released copy start when you log in and restart if it stops;
   `scripts/login-item.sh off` undoes it. Logs go to `data/logs/`.
 - Routines and channels only work while the Mac is awake.

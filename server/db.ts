@@ -114,6 +114,8 @@ for (const ddl of ["ALTER TABLE inbox ADD COLUMN group_id TEXT NOT NULL DEFAULT 
 db.exec("CREATE INDEX IF NOT EXISTS items_group ON items (group_id, ts)");
 try { db.exec("ALTER TABLE rules ADD COLUMN kind TEXT NOT NULL DEFAULT 'command'"); } catch {}
 try { db.exec("ALTER TABLE bots ADD COLUMN browser INTEGER NOT NULL DEFAULT 0"); } catch {}
+// Where Apple reaches this phone with a notification ("" = it has not asked for any). See push.ts.
+try { db.exec("ALTER TABLE phone_devices ADD COLUMN push_token TEXT NOT NULL DEFAULT ''"); } catch {}
 
 const seed: [string, string, string, string | null][] = [
   ["anthropic", "Claude (Anthropic)", "anthropic", null],

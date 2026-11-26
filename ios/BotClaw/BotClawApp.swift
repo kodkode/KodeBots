@@ -1,7 +1,9 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct BotClawApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
     @Environment(\.scenePhase) private var scenePhase
@@ -13,6 +15,7 @@ struct BotClawApp: App {
                 if model.isPaired { BotsView() } else { PairingView() }
             }
             .environmentObject(model)
+            .onReceive(Push.shared.$address) { model.push(address: $0) }
             .tint(Theme.text)   // the product has no accent colour of its own: colour comes from the Bots
             .preferredColorScheme(Appearance(rawValue: appearance)?.scheme)
             // With notifications on, ask iOS for the short while it allows after you leave the app, so a Bot
@@ -24,7 +27,8 @@ struct BotClawApp: App {
                     UIApplication.shared.endBackgroundTask(lingering); lingering = .invalid
                 }
                 // Back in front, perhaps somewhere else: see whether the Mac is next door or reached from away.
-                if scenePhase == .active { model.wake() }
+                // And what the notifications said is on screen now, so they need not stay in the list.
+                if scenePhase == .active { model.wake(); UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
             }
             .alert("KodeBots", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("OK", role: .cancel) {}

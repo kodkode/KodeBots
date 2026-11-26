@@ -241,6 +241,77 @@ console.log("-- Bot behaviour (mock model)");
         }
         check("a paired phone cannot reach any route kept from phones (keys, vault, connectors, channels, pairing, wipes)", open.length === 0, open.join(", "));
 
+        // Notifications. A phone hands over only its own push address, the address is given back to nobody, and
+        // what goes to Apple is a Bot's name and fixed words, signed with the key and sent only when it should be.
+        {
+          const address = "ab12".repeat(16);
+          check("a push address is taken only from a paired phone, and only if it looks like one",
+            (await phone("PUT", "/m/push", undefined, { address })).status === 401 && (await phone("PUT", "/m/push", token, { address: "../../3/device/x" })).status === 400
+            && (await phone("PUT", "/m/push", token, { address: address.toUpperCase() })).status === 400 && (await phone("PUT", "/m/push", token, {})).status === 400);
+          const handed = await phone("PUT", "/m/push", token, { address });
+          const shown = JSON.stringify((await call("GET", "/api/phone")).json) + (await phone("GET", "/m/api/state", token)).text + JSON.stringify((await call("GET", "/api/state")).json);
+          check("a phone's push address is kept and shown to nobody", handed.status === 200 && shown.includes('"notified":1') && !shown.includes(address));
+
+          // With BOTCLAW_APNS=http://127.0.0.1:<port> on the server under test, this stands in for Apple.
+          const apple = process.env.BOTCLAW_APNS, keyFile = `${DATA_DIR}/push/key.p8`;
+          if (!apple) console.log("SKIP  what is sent to Apple (start the server under test with BOTCLAW_APNS=http://127.0.0.1:8950 to check it)");
+          else if (fsMod.existsSync(keyFile)) console.log("SKIP  what is sent to Apple (this data folder has a real push key; the check will not replace it)");
+          else {
+            const http2 = await import("node:http2");
+            const crypto = await import("node:crypto");
+            const pair = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+            fsMod.mkdirSync(`${DATA_DIR}/push`, { recursive: true });
+            fsMod.writeFileSync(keyFile, pair.privateKey.export({ type: "pkcs8", format: "pem" }));
+            fsMod.writeFileSync(`${DATA_DIR}/push/config.json`, JSON.stringify({ keyId: "CHECKKEY01", teamId: "CHECKTEAM1", topic: "check.topic", sandbox: true }));
+            const got: { path: string; headers: any; body: string }[] = [];
+            let answer = 200;
+            const fake = http2.createServer();
+            fake.on("stream", (stream, headers) => {
+              let body = ""; stream.on("data", (c) => { body += c; });
+              stream.on("end", () => { got.push({ path: String(headers[":path"]), headers, body }); stream.respond({ ":status": answer }); stream.end(answer === 200 ? "" : JSON.stringify({ reason: "Unregistered" })); });
+            });
+            await new Promise<void>((ok) => fake.listen(Number(new URL(apple).port), "127.0.0.1", ok));
+            try {
+              await call("PUT", "/api/presence", { here: false });
+              const secret = "the-answer-is-private-" + Date.now();
+              await say(c, `remember ${secret}`); await wait(3000);
+              const sent = got.at(-1);
+              const [h, cl, sig] = String(sent?.headers.authorization ?? "").replace(/^bearer /, "").split(".");
+              const signed = !!sig && crypto.verify("sha256", Buffer.from(`${h}.${cl}`), { key: pair.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"));
+              const claims = signed ? JSON.parse(Buffer.from(cl, "base64url").toString()) : {};
+              check("a finished Bot is announced to Apple for the phone's address, signed with the push key",
+                got.length === 1 && sent?.path === `/3/device/${address}` && signed && claims.iss === "CHECKTEAM1" && sent?.headers["apns-topic"] === "check.topic" && sent?.headers["apns-push-type"] === "alert", JSON.stringify(got).slice(0, 300));
+              const payload = JSON.parse(sent?.body || "{}");
+              check("the notification carries the Bot's name and fixed words, never what was said",
+                payload.aps?.alert?.title === "SecC" && payload.aps?.alert?.body === "Finished." && payload.bot === c && !sent!.body.includes(secret), sent?.body ?? "");
+              await call("PUT", "/api/presence", { here: true });
+              await say(c, "remember again"); await wait(3000);
+              check("nothing is sent to the phone while you are at the Mac", got.length === 1, String(got.length));
+              await wait(46_000); // the Mac hears no more "still here": you walked off without switching windows
+              check("but it is sent after all if you then walk away from the Mac", got.length === 2 && got[1].body.includes("Finished."), String(got.length));
+              await call("PUT", "/api/presence", { here: true });
+              await say(c, "remember again"); await wait(3000);
+              await call("PUT", "/api/presence", { here: false }); // you switched to another window: you saw it
+              await call("PATCH", `/api/bots/${c}`, { notifications: false });
+              await say(c, "remember again"); await wait(3000);
+              check("nothing is sent for a Bot whose notifications are off", got.length === 2, String(got.length));
+              await call("PATCH", `/api/bots/${c}`, { notifications: true });
+              await wait(44_000);
+              check("nothing is sent for what you saw before switching to another window", got.length === 2, String(got.length));
+              answer = 410;
+              await say(c, "remember again"); await wait(3000);
+              check("an address Apple no longer knows is forgotten", got.length === 3 && JSON.stringify((await call("GET", "/api/phone")).json).includes('"notified":0'), String(got.length));
+              await say(c, "remember again"); await wait(3000);
+              check("and nothing more is sent to it", got.length === 3, String(got.length));
+            } finally {
+              fake.close();
+              fsMod.rmSync(`${DATA_DIR}/push`, { recursive: true, force: true });
+            }
+          }
+          await phone("PUT", "/m/push", token, { address });
+          check("a phone can take its push address back", (await phone("DELETE", "/m/push", token)).status === 200 && JSON.stringify((await call("GET", "/api/phone")).json).includes('"notified":0'));
+        }
+
         // What a phone may do is narrower than the same route on the Mac.
         // The owner chose to let a paired phone manage Bots, including what they may do (the phone app asks for
         // Face ID first). What it must still not be able to do is add the things a Bot could then use.
