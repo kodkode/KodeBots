@@ -8,7 +8,7 @@ import { TEMPLATES } from "./templates.ts";
 import { anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, stopBot, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, type Group } from "./groups.ts";
 import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
-import { seenAtMac } from "./push.ts";
+import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
 import { channelStatus, configure, removeChannel, startPairing } from "./channels.ts";
 import { listLogins, rememberTransient, removeLogin, saveLogin, siteOf, updateLogin } from "./vault.ts";
 import type { ImageInput } from "./providers/types.ts";
@@ -138,6 +138,11 @@ type Route = (m: RegExpMatchArray, req: http.IncomingMessage, url: URL, who: Cal
 
 // Every route has a name. The phone door (mobile.ts) serves only the names listed in phone-policy.ts,
 // so adding a route here never opens it to a phone by accident.
+// The number on the phone app's icon (see push.ts): the chats it marks as unread or waiting for you.
+countUnreadWith(() =>
+  all<BotRow>("SELECT * FROM bots WHERE hidden = 0").map(botSummary).filter((b) => b.unread || b.attention).length
+  + all<Group>("SELECT * FROM groups").map(groupSummary).filter((g) => g.unread).length);
+
 export const routes: [name: string, method: string, pattern: RegExp, handler: Route][] = [
   ["state", "GET", /^\/api\/state$/, (_m, _req, _url, who) => ({
     bots: all<BotRow>("SELECT * FROM bots ORDER BY created").map(botSummary),
@@ -266,11 +271,12 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       }
     }
     run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), bot.id);
+    badgeSoon();
     const wasBusy = isRunning(bot.id);
     void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, via: who.via === "phone" ? "iPhone" : undefined });
     return { queued: wasBusy };
   }],
-  ["bots.read", "POST", /^\/api\/bots\/([\w-]+)\/read$/, (m) => { run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), m[1]); return {}; }],
+  ["bots.read", "POST", /^\/api\/bots\/([\w-]+)\/read$/, (m) => { run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), m[1]); badgeSoon(); return {}; }],
   ["bots.primary", "POST", /^\/api\/bots\/([\w-]+)\/primary$/, (m) => {
     botOr404(m[1]);
     run("UPDATE bots SET is_primary = (id = ?)", m[1]);
@@ -316,7 +322,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     try { postToGroup(m[1], text.trim()); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : "error"); }
     return {};
   }],
-  ["groups.read", "POST", /^\/api\/groups\/([\w-]+)\/read$/, (m) => { run("UPDATE groups SET read_at = ? WHERE id = ?", Date.now(), m[1]); return {}; }],
+  ["groups.read", "POST", /^\/api\/groups\/([\w-]+)\/read$/, (m) => { run("UPDATE groups SET read_at = ? WHERE id = ?", Date.now(), m[1]); badgeSoon(); return {}; }],
   ["groups.stop", "POST", /^\/api\/groups\/([\w-]+)\/stop$/, (m) => { for (const b of membersOf(m[1])) stopBot(b.id); return {}; }],
 
   ["pages.get", "GET", /^\/api\/pages\/([\w-]+)$/, (m) => get("SELECT * FROM pages WHERE id = ?", m[1]) ?? (() => { throw new HttpError(404, "no such page"); })()],

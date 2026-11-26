@@ -10,7 +10,13 @@ enum Notifier {
 
     /// Ask iOS for permission. Returns whether notifications may be shown.
     static func enable() async -> Bool {
-        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+    }
+
+    /// The red number on the app's icon: how many chats have something new or are waiting for you. The Mac
+    /// sets it with each notification; the app corrects it whenever it has fresh news from the Mac.
+    static func badge(_ count: Int) {
+        UNUserNotificationCenter.current().setBadgeCount(wanted ? count : 0) { _ in }
     }
 
     /// Called for every chat item that arrives. Speaks up only when the app is not in front, the Bot's own

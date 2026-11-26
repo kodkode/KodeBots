@@ -76,7 +76,7 @@ function post(s: NonNullable<ReturnType<typeof setup>>, address: string, payload
       const req = connection(s.config.sandbox).request({
         ":method": "POST", ":path": `/3/device/${address}`,
         authorization: `bearer ${providerToken(s)}`,
-        "apns-topic": s.config.topic, "apns-push-type": "alert", "apns-priority": "10",
+        "apns-topic": s.config.topic, "apns-push-type": "alert", "apns-priority": "10", // also for a number-only correction: sent as "no hurry" (5), it was accepted and never shown
         "apns-expiration": String(Math.floor(Date.now() / 1000) + 24 * 3600), // a phone that is off still hears within a day
         "apns-collapse-id": collapse.slice(0, 64),
       });
@@ -96,12 +96,11 @@ export const validPushAddress = (a: unknown): a is string => typeof a === "strin
 export function setPushAddress(deviceId: string, address: string) { run("UPDATE phone_devices SET push_token = ? WHERE id = ?", address, deviceId); }
 
 let lastProblem = "";
-/** Tell every phone that asked to be told. `open` says which chat a tap on the notification leads to. */
-async function tell(title: string, body: string, open: { bot?: string; group?: string }, collapse: string) {
+/** Send one payload to every phone that asked to be told. */
+async function deliver(payload: unknown, collapse: string) {
   const s = setup();
   if (!s) return;
   const phones = all<{ id: string; push_token: string }>("SELECT id, push_token FROM phone_devices WHERE push_token != ''");
-  const payload = { aps: { alert: { title, body }, sound: "default", "thread-id": open.group ?? open.bot ?? "kodebots" }, ...open };
   for (const phone of phones) {
     let answer = await post(s, phone.push_token, payload, collapse);
     if (answer.status === 403 && answer.reason === "ExpiredProviderToken") { token = null; answer = await post(s, phone.push_token, payload, collapse); }
@@ -112,6 +111,31 @@ async function tell(title: string, body: string, open: { bot?: string; group?: s
     if (problem !== lastProblem) console.error("push: Apple answered", problem);
     lastProblem = problem;
   }
+}
+
+// The red number on the app's icon: how many chats have something new or are waiting for you, the same
+// chats the app marks with a dot. api.ts knows how to count them and says so here at startup.
+let unread: () => number = () => 0;
+export function countUnreadWith(count: () => number) { unread = count; }
+let badgeSent: number | null = null;
+let badgeTimer: NodeJS.Timeout | null = null;
+/** Something was read or answered, here or on a phone: once things settle, correct the number on the icon, silently. */
+export function badgeSoon() {
+  if (badgeTimer) return;
+  badgeTimer = setTimeout(() => {
+    badgeTimer = null;
+    const n = unread();
+    if (n === badgeSent || !setup()) return;
+    badgeSent = n;
+    void deliver({ aps: { badge: n } }, "badge");
+  }, 2000);
+  badgeTimer.unref();
+}
+
+/** Tell every phone that asked to be told. `open` says which chat a tap on the notification leads to. */
+async function tell(title: string, body: string, open: { bot?: string; group?: string }, collapse: string) {
+  const badge = (badgeSent = unread());
+  await deliver({ aps: { alert: { title, body }, sound: "default", badge, "thread-id": open.group ?? open.bot ?? "kodebots" }, ...open }, collapse);
 }
 
 // --- When to speak up ----------------------------------------------------------------------
@@ -132,6 +156,8 @@ function unlessSeen(send: () => void) {
 
 const told = new Set<string>(); // items already announced: an item is sent again each time it changes
 bus.on("event", (e: any) => {
+  // Whatever is or is not announced below, the number on the icon follows what is unread.
+  if ((e.type === "status" && e.finished) || e.type === "item") badgeSoon();
   if (e.type === "status" && e.finished && e.outcome !== "stopped") {
     const bot = get<{ name: string; notifications: number }>("SELECT name, notifications FROM bots WHERE id = ?", e.botId);
     if (!bot?.notifications) return;

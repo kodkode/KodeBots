@@ -23,7 +23,11 @@ final class Push: ObservableObject {
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        if Notifier.wanted { application.registerForRemoteNotifications() }
+        if Notifier.wanted {
+            application.registerForRemoteNotifications()
+            // Asked again without a prompt: a phone that said yes before the icon's number existed gains it here.
+            Task { _ = await Notifier.enable() }
+        }
         return true
     }
 

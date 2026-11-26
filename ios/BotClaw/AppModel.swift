@@ -101,6 +101,7 @@ final class AppModel: ObservableObject {
         }
         Push.stop()
         Push.shared.address = nil
+        Notifier.badge(0)
         pushSaid = nil; pushAddress = nil
         client = nil
         TokenStore.clear()
@@ -166,6 +167,7 @@ final class AppModel: ObservableObject {
             // Only believed at home: there the answer provably comes from the paired Mac.
             if route == .home, let told = state.remote { await learn(remote: told, from: client) }
             await syncPush()
+            Notifier.badge(bots.filter { !$0.hidden && ($0.unread || $0.attention) }.count + groups.filter(\.unread).count)
         } catch { report(error) }
     }
 

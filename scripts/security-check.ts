@@ -264,6 +264,7 @@ console.log("-- Bot behaviour (mock model)");
             fsMod.writeFileSync(keyFile, pair.privateKey.export({ type: "pkcs8", format: "pem" }));
             fsMod.writeFileSync(`${DATA_DIR}/push/config.json`, JSON.stringify({ keyId: "CHECKKEY01", teamId: "CHECKTEAM1", topic: "check.topic", sandbox: true }));
             const got: { path: string; headers: any; body: string }[] = [];
+            const alerts = () => got.filter((g) => g.body.includes('"alert"')); // the rest only correct the number on the icon
             let answer = 200;
             const fake = http2.createServer();
             fake.on("stream", (stream, headers) => {
@@ -275,34 +276,39 @@ console.log("-- Bot behaviour (mock model)");
               await call("PUT", "/api/presence", { here: false });
               const secret = "the-answer-is-private-" + Date.now();
               await say(c, `remember ${secret}`); await wait(3000);
-              const sent = got.at(-1);
+              const sent = alerts().at(-1);
               const [h, cl, sig] = String(sent?.headers.authorization ?? "").replace(/^bearer /, "").split(".");
               const signed = !!sig && crypto.verify("sha256", Buffer.from(`${h}.${cl}`), { key: pair.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"));
               const claims = signed ? JSON.parse(Buffer.from(cl, "base64url").toString()) : {};
               check("a finished Bot is announced to Apple for the phone's address, signed with the push key",
-                got.length === 1 && sent?.path === `/3/device/${address}` && signed && claims.iss === "CHECKTEAM1" && sent?.headers["apns-topic"] === "check.topic" && sent?.headers["apns-push-type"] === "alert", JSON.stringify(got).slice(0, 300));
+                alerts().length === 1 && sent?.path === `/3/device/${address}` && signed && claims.iss === "CHECKTEAM1" && sent?.headers["apns-topic"] === "check.topic" && sent?.headers["apns-push-type"] === "alert", JSON.stringify(got).slice(0, 300));
               const payload = JSON.parse(sent?.body || "{}");
               check("the notification carries the Bot's name and fixed words, never what was said",
                 payload.aps?.alert?.title === "SecC" && payload.aps?.alert?.body === "Finished." && payload.bot === c && !sent!.body.includes(secret), sent?.body ?? "");
+              const before = got.length;
+              await call("POST", `/api/bots/${c}/read`, {}); await wait(3500);
+              const fix = JSON.parse(got.at(-1)?.body || "{}");
+              check("the number on the app's icon counts unread chats, and is corrected without a sound once one is read",
+                Number.isInteger(payload.aps?.badge) && payload.aps.badge >= 1 && got.length === before + 1 && fix.aps?.badge === payload.aps.badge - 1 && !fix.aps.alert && !fix.aps.sound, `${payload.aps?.badge} ${got.at(-1)?.body}`);
               await call("PUT", "/api/presence", { here: true });
               await say(c, "remember again"); await wait(3000);
-              check("nothing is sent to the phone while you are at the Mac", got.length === 1, String(got.length));
+              check("nothing is sent to the phone while you are at the Mac", alerts().length === 1, String(alerts().length));
               await wait(46_000); // the Mac hears no more "still here": you walked off without switching windows
-              check("but it is sent after all if you then walk away from the Mac", got.length === 2 && got[1].body.includes("Finished."), String(got.length));
+              check("but it is sent after all if you then walk away from the Mac", alerts().length === 2 && alerts()[1].body.includes("Finished."), String(alerts().length));
               await call("PUT", "/api/presence", { here: true });
               await say(c, "remember again"); await wait(3000);
               await call("PUT", "/api/presence", { here: false }); // you switched to another window: you saw it
               await call("PATCH", `/api/bots/${c}`, { notifications: false });
               await say(c, "remember again"); await wait(3000);
-              check("nothing is sent for a Bot whose notifications are off", got.length === 2, String(got.length));
+              check("nothing is sent for a Bot whose notifications are off", alerts().length === 2, String(alerts().length));
               await call("PATCH", `/api/bots/${c}`, { notifications: true });
               await wait(44_000);
-              check("nothing is sent for what you saw before switching to another window", got.length === 2, String(got.length));
+              check("nothing is sent for what you saw before switching to another window", alerts().length === 2, String(alerts().length));
               answer = 410;
               await say(c, "remember again"); await wait(3000);
-              check("an address Apple no longer knows is forgotten", got.length === 3 && JSON.stringify((await call("GET", "/api/phone")).json).includes('"notified":0'), String(got.length));
+              check("an address Apple no longer knows is forgotten", alerts().length === 3 && JSON.stringify((await call("GET", "/api/phone")).json).includes('"notified":0'), String(alerts().length));
               await say(c, "remember again"); await wait(3000);
-              check("and nothing more is sent to it", got.length === 3, String(got.length));
+              check("and nothing more is sent to it", alerts().length === 3, String(alerts().length));
             } finally {
               fake.close();
               fsMod.rmSync(`${DATA_DIR}/push`, { recursive: true, force: true });

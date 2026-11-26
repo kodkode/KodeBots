@@ -241,7 +241,11 @@ interface tells the server "still here" every 20 seconds): if you stay, or switc
 saw it and it is dropped; if the "still here" just stops, you walked off, and the phone is told about a
 minute and a half late at most. What
 goes through Apple is the Bot's name, a few fixed words ("Finished.") and which chat to open; never what
-the Bot wrote, what it wants to do or which site it is on. With the app in front no banner is shown, and a
+the Bot wrote, what it wants to do or which site it is on. Each notification also carries the red number
+for the app's icon: how many chats have something unread or are waiting for you, the same ones the app
+marks with a dot (hidden Bots are left out). When that changes without anything to announce, a chat read
+on the Mac for instance, the Mac sends the new number alone, with no banner or sound; the app sets it
+itself whenever it hears from the Mac. With the app in front no banner is shown, and a
 tap on a notification opens that chat, also when the tap starts the app. Without a push key the phone
 falls back to notifications of its own, which can only appear for the short while iOS keeps the app
 running after you leave it. It works on the same Wi-Fi as
@@ -271,8 +275,10 @@ started for real in the simulator (both permission prompts, listening, mute, unm
 without anything being said to it. The settings pages were opened, usage read, and an Auto Review rule
 added from the phone and seen on the Mac side. Push was tried for real in the simulator, through Apple
 with the real key: "Finished." and "Needs your OK to continue." arrived with the app closed and with it
-quit, a tap opened the right chat both times, and nothing showed with the app in front; it was not
-tried on a real iPhone, and neither were a phone that is switched off for a while or a group chat's notice. An image
+quit, a tap opened the right chat both times, and nothing showed with the app in front. It was not
+tried with a phone that is switched off for a while, or for a group chat's notice. The icon's number was
+seen in the simulator going to 2 with two Bots finished and away again when both were read on the Mac side.
+On the real iPhone a test notification arrived; the number on its icon had not been seen there yet. An image
 saved by a Bot's step was seen in the chat on the Mac and the phone, opened large on the phone, and sent
 photos were seen as pictures; an image downloaded from the internet by a real model was not tried (the test
 Bot copied a file). A signed build for a real iPhone succeeds. Not tested: speech actually
