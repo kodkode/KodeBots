@@ -83,7 +83,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         network.start(queue: .global(qos: .utility))
         // `-PairText '<pairing text>'` pairs at launch without the dialog, for testing.
         // macOS reads command-line values as property lists, so pass the text in quotes: -PairText '"{\"host\": …}"'.
-        if let text = UserDefaults.standard.string(forKey: "PairText") { pairNow(text) } else { load() }
+        // `-PairCode "host port code" -CheckCode "ABCD …"` pairs the typed-in way, answering the check-code question.
+        if let text = UserDefaults.standard.string(forKey: "PairText") { pairNow(text) }
+        else if let typed = UserDefaults.standard.string(forKey: "PairCode")?.split(separator: " ").map(String.init), typed.count == 3, let port = Int(typed[1]) {
+            check(host: typed[0], port: port, code: typed[2])
+        } else { load() }
     }
 
     @available(*, unavailable)
@@ -222,21 +226,85 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     // MARK: Another Mac
 
+    /// Asks for what the other Mac shows next to its QR code: its address, port and pairing code. Its pairing text,
+    /// pasted into any of the fields, does the same in one go.
     @objc func connectToAnotherMac(_ sender: Any?) {
         showWindow(nil)
         let panel = NSAlert()
         panel.messageText = "Show the KodeBots on another Mac"
-        panel.informativeText = "On the Mac that runs your Bots, open Settings → Phone, switch phone access on, click Pair a phone or Mac, and copy the pairing text. Paste it here.\n\nThis window then shows that Mac's Bots, with the same limits as the iPhone app: keys, saved logins and setup stay on that Mac."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
-        field.placeholderString = "Pairing text"
-        panel.accessoryView = field
+        panel.informativeText = "On the Mac that runs your Bots, open Settings → Phone, switch phone access on and click Pair a phone or Mac. Type in what it shows, or paste its pairing text into any field. Both Macs must be on the same Wi-Fi.\n\nThis window then shows that Mac's Bots, with the same limits as the iPhone app: keys, saved logins and setup stay on that Mac."
+        let address = NSTextField(string: paired?.mac.host ?? "")
+        address.placeholderString = "192.168.1.20"
+        let port = NSTextField(string: String(paired?.mac.port ?? 8797))
+        let code = NSTextField(string: "")
+        code.placeholderString = "Pairing code or pairing text"
+        let grid = NSGridView(views: [
+            [NSTextField(labelWithString: "Mac address"), address],
+            [NSTextField(labelWithString: "Port"), port],
+            [NSTextField(labelWithString: "Pairing code"), code],
+        ])
+        grid.rowSpacing = 8
+        grid.columnSpacing = 10
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        for field in [address, port, code] { field.widthAnchor.constraint(equalToConstant: 250).isActive = true }
+        grid.frame = NSRect(x: 0, y: 0, width: 360, height: 92)
+        panel.accessoryView = grid
         panel.addButton(withTitle: "Connect")
         panel.addButton(withTitle: "Cancel")
-        panel.window.initialFirstResponder = field
+        panel.window.initialFirstResponder = address.stringValue.isEmpty ? address : code
         present(panel) { [weak self] answer in
             guard answer == .alertFirstButtonReturn, let self else { return }
-            self.pairNow(field.stringValue)
+            let values = [address, port, code].map { $0.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let text = values.first(where: { $0.hasPrefix("{") }) { return self.pairNow(text) }
+            let host = values[0].lowercased(), number = Int(values[1]) ?? 0
+            let typed = values[2].replacingOccurrences(of: " ", with: "").uppercased()
+            guard !host.isEmpty, (1...65535).contains(number), typed.range(of: "^[0-9A-F]{10}$", options: .regularExpression) != nil else {
+                return self.tell("Couldn't connect", "Type the Mac address, port and 10-character pairing code exactly as the other Mac shows them, or paste its pairing text.")
+            }
+            self.check(host: host, port: number, code: typed)
         }
+    }
+
+    /// Typed in by hand, this Mac learns the other Mac's certificate only now. Before trusting it, the person
+    /// compares a short check code with the one the other Mac shows: that proves nothing else answered instead.
+    private func check(host: String, port: Int, code: String) {
+        Task { @MainActor in
+            do {
+                let fp = try await Remote.fingerprint(host: host, port: port)
+                let shown = stride(from: 0, to: 16, by: 4).map { i in fp.dropFirst(i).prefix(4).uppercased() }.joined(separator: " ")
+                if let given = UserDefaults.standard.string(forKey: "CheckCode") {   // for testing: answer the question
+                    if UserDefaults.standard.bool(forKey: "Diagnose") { print("DIAGNOSE check code \(shown)"); fflush(stdout) }
+                    if given == shown { self.pairWith(host: host, port: port, fp: fp, code: code) }
+                    return
+                }
+                let panel = NSAlert()
+                panel.messageText = "Does the check code match?"
+                panel.informativeText = "The other Mac shows a check code next to the pairing code. Only continue if it is exactly:\n\n\(shown)\n\nIf it is different, something else answered at \(host). Cancel and try again."
+                panel.addButton(withTitle: "It Matches")
+                panel.addButton(withTitle: "Cancel")
+                self.present(panel) { [weak self] answer in
+                    if answer == .alertFirstButtonReturn { self?.pairWith(host: host, port: port, fp: fp, code: code) }
+                }
+            } catch {
+                self.tell("Couldn't connect", error.localizedDescription)
+            }
+        }
+    }
+
+    private func pairWith(host: String, port: Int, fp: String, code: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["host": host, "port": port, "fp": fp, "code": code]),
+              let text = String(data: data, encoding: .utf8) else { return }
+        pairNow(text)
+    }
+
+    private func tell(_ title: String, _ text: String) {
+        if UserDefaults.standard.bool(forKey: "Diagnose") { print("DIAGNOSE \(title): \(text)"); fflush(stdout) }
+        let panel = NSAlert()
+        panel.messageText = title
+        panel.informativeText = text
+        panel.addButton(withTitle: "OK")
+        present(panel) { _ in }
     }
 
     private func pairNow(_ text: String) {
@@ -248,12 +316,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
                 self.loadedOnce = false
                 self.load()
             } catch {
-                if UserDefaults.standard.bool(forKey: "Diagnose") { print("DIAGNOSE pairing failed: \(error.localizedDescription)"); fflush(stdout) }
-                let failed = NSAlert()
-                failed.messageText = "Couldn't connect"
-                failed.informativeText = error.localizedDescription
-                failed.addButton(withTitle: "OK")
-                self.present(failed) { _ in }
+                self.tell("Couldn't connect", error.localizedDescription)
                 if self.paired == nil { self.load() }
             }
         }

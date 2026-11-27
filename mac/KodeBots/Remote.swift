@@ -78,6 +78,16 @@ enum Pin {
     }
 }
 
+/// Looks at a certificate and trusts nothing.
+private final class Sniffer: NSObject, URLSessionDelegate {
+    private(set) var seen: String?
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if let trust = challenge.protectionSpace.serverTrust { seen = Pin.fingerprint(trust) }
+        completionHandler(.cancelAuthenticationChallenge, nil)
+    }
+}
+
 private final class Pinner: NSObject, URLSessionDelegate {
     let expected: String
     private(set) var mismatch = false
@@ -103,7 +113,7 @@ enum Remote {
               let port = payload["port"] as? Int,
               let fp = payload["fp"] as? String, fp.count == 64,
               let code = payload["code"] as? String else {
-            throw RemoteError.message("That isn't a KodeBots pairing text. Copy it again from Settings → Phone on the other Mac.")
+            throw RemoteError.message("That isn't a KodeBots pairing text. Copy it again from Settings → Phone on the other Mac, or type the address, port and pairing code instead.")
         }
         let mac = RemoteMac(host: host, port: port, fingerprint: fp.lowercased(), remote: nil)
         guard let url = URL(string: "https://\(host):\(port)/m/pair") else { throw RemoteError.message("The address in that pairing text isn't valid.") }
@@ -125,6 +135,20 @@ enum Remote {
             throw RemoteError.message((body?["error"] as? String) ?? "The other Mac did not accept the pairing.")
         }
         return (mac, token)
+    }
+
+    /// The fingerprint of whatever answers at this address, without trusting it: for pairing by hand, where the
+    /// person compares its start with the check code the other Mac shows.
+    static func fingerprint(host: String, port: Int) async throws -> String {
+        guard let url = URL(string: "https://\(host):\(port)/m/ping") else { throw RemoteError.message("That Mac address isn't valid.") }
+        let sniffer = Sniffer()
+        let session = URLSession(configuration: .ephemeral, delegate: sniffer, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        _ = try? await session.data(for: URLRequest(url: url, timeoutInterval: 8))   // always refused: only the certificate is wanted
+        guard let seen = sniffer.seen else {
+            throw RemoteError.message("Nothing answered at \(host), port \(port). Check the address and port, that both Macs are on the same Wi-Fi, and that phone access is on in the other Mac's Settings.")
+        }
+        return seen
     }
 
     /// Finds which way the other Mac answers: straight to it first, then through its tunnel if it has one.

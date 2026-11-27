@@ -469,13 +469,13 @@ function Phone({ onError }: { onError: (m: string) => void }) {
             <div className="pairing">
               <div className="qr" dangerouslySetInnerHTML={{ __html: pair.qr }} />
               <div className="form">
-                <p className="small">In the iPhone app, scan this code, or type these in. The code works once, for 10 minutes, and only with the phone on the same Wi-Fi as this Mac.</p>
+                <p className="small">In the iPhone app, scan this code, or type these in (on another Mac too). The code works once, for 10 minutes, and only with the phone on the same Wi-Fi as this Mac.</p>
                 <div className="kv"><span className="muted">Mac address</span><code>{pair.host}</code></div>
                 <div className="kv"><span className="muted">Port</span><code>{pair.port}</code></div>
                 <div className="kv"><span className="muted">Pairing code</span><code className="code-big">{pair.code}</code></div>
-                <div className="kv"><span className="muted">Check on the phone</span><code>{groups4(pair.fp.slice(0, 16))}</code></div>
-                <p className="muted small">When you type the details in, the phone shows a short check code. Only continue if it matches the one above: that proves the phone reached this Mac and not something pretending to be it.</p>
-                <p className="small"><strong>For another Mac:</strong> copy this pairing text and paste it in the KodeBots app on that Mac (KodeBots menu → Connect to Another Mac…). It also works once, for 10 minutes, on the same Wi-Fi. That Mac then shows these Bots, with the same limits as a phone.</p>
+                <div className="kv"><span className="muted">Check code</span><code>{groups4(pair.fp.slice(0, 16))}</code></div>
+                <p className="muted small">When you type the details in, the phone or Mac shows a short check code. Only continue if it matches the one above: that proves it reached this Mac and not something pretending to be it.</p>
+                <p className="small"><strong>For another Mac:</strong> in the KodeBots app on that Mac, choose KodeBots menu → Connect to Another Mac… and type in the address, port and pairing code, then compare the check code. Or copy this pairing text and paste it there instead. That Mac then shows these Bots, with the same limits as a phone.</p>
                 <pre className="copyable">{pairingText(pair)}</pre>
                 <div className="row"><button onClick={() => { void navigator.clipboard.writeText(pairingText(pair)); }}>Copy pairing text</button><button onClick={() => setPair(null)}>Done</button></div>
               </div>

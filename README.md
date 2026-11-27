@@ -272,9 +272,11 @@ connection as the iPhone, with the same limits: keys, the vault, connecting apps
 backups, the Bots' browser window and importing memory stay on the Mac that runs KodeBots, and are left out of
 the interface (the page is told by `limited` in its state). The theme and accent there are the window's own.
 
-- On the Mac that runs KodeBots: Settings → Phone, switch phone access on, Pair a phone or Mac, Copy pairing text.
-- On the other Mac: KodeBots menu → Connect to Another Mac…, paste, Connect. Both Macs must be on the same Wi-Fi
-  for pairing. "Use This Mac's KodeBots" in the same menu goes back.
+- On the Mac that runs KodeBots: Settings → Phone, switch phone access on, Pair a phone or Mac.
+- On the other Mac: KodeBots menu → Connect to Another Mac…, then type the Mac address, port and pairing code
+  and compare the check code it shows with the one on the first Mac (as on a phone), or paste the pairing text
+  into any field instead. Both Macs must be on the same Wi-Fi for pairing. "Use This Mac's KodeBots" in the
+  same menu goes back.
 - The other Mac keeps the address and certificate fingerprint in its settings and its token in the Keychain. The
   web view gets the token as an HttpOnly, Secure, SameSite=Strict cookie that the app sets itself, so the page's
   scripts never see it; with a cookie, the door refuses any request that says it comes from another page.
@@ -282,7 +284,8 @@ the interface (the page is told by `limited` in its state). The theme and accent
   After waking, joining another network or coming back to the front, it checks again which way works.
 - It is listed under Paired phones and Macs on the Mac at home, and Remove there cuts it off at once.
 - For testing: `-ServerURL <url>` points the app at another local copy, `-PairText '"{\"host\": …}"'` pairs at
-  launch (quoted, because macOS reads launch values as property lists), and `-Diagnose YES` prints a report.
+  launch (quoted, because macOS reads launch values as property lists), `-PairCode "host port code" -CheckCode "ABCD
+  EF01 2345 6789"` pairs the typed-in way, and `-Diagnose YES` prints a report.
   Build a test copy with its own bundle id (`PRODUCT_BUNDLE_IDENTIFIER=app.botclaw.mac.test`) so the installed
   app's pairing is not touched.
 
