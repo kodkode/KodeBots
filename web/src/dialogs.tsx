@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Bot, type Settings, type State, type Template } from "./api.ts";
+import { api, door, saveLocalLook, type Bot, type Settings, type State, type Template } from "./api.ts";
 import { Avatar, COLORS, Icon, Modal, SHAPES, dollars } from "./ui.tsx";
 import { AvatarPicker, BotForm, type BotValues } from "./panels.tsx";
 
@@ -114,7 +114,7 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
     const actions: Row[] = [
       { key: "today", label: "Today", hint: "What waits for you, routine runs, latest replies", run: () => onAction("today") },
       { key: "new", label: "New Bot", hint: "Create a Bot", run: () => onAction("new") },
-      { key: "apps", label: "Connect apps", hint: "Add or manage connectors", run: () => onAction("connectors") },
+      ...(state.limited ? [] : [{ key: "apps", label: "Connect apps", hint: "Add or manage connectors", run: () => onAction("connectors") }]),
       { key: "settings", label: "Settings", hint: "Appearance, Auto Review, keys, usage", run: () => onAction("settings") },
     ].filter((a) => !needle || a.label.toLowerCase().includes(needle));
     const live = found.q.toLowerCase() === needle;
@@ -168,16 +168,31 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
 
 const PANES = ["General", "Auto Review", "Computer", "Vault", "Channels", "Phone", "Models & keys", "Usage", "Backups"] as const;
 type Pane = typeof PANES[number];
+// What another Mac can change through the phone door. The rest is set up on the Mac that runs KodeBots.
+const DOOR_PANES: Pane[] = ["General", "Auto Review", "Usage"];
 
 export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
   state: State; refresh: () => Promise<void>; onClose: () => void; onError: (m: string) => void; openBot: (id: string) => void;
 }) {
   const [pane, setPane] = useState<Pane>("General");
-  const save = (patch: Partial<Settings>) => api("PUT", "/api/settings", patch).then(refresh).catch((e) => onError(e.message));
+  const save = (patch: Partial<Settings>) => {
+    // Through the door the theme and accent are this window's own; everything else is the Mac's.
+    if (state.limited && (patch.theme !== undefined || patch.accent !== undefined)) {
+      const { theme, accent, ...rest } = patch;
+      saveLocalLook({ ...(theme !== undefined ? { theme } : {}), ...(accent !== undefined ? { accent } : {}) });
+      if (!Object.keys(rest).length) return refresh().catch((e) => onError(e.message));
+      patch = rest;
+    }
+    return api("PUT", "/api/settings", patch).then(refresh).catch((e) => onError(e.message));
+  };
+  const panes = state.limited ? DOOR_PANES : PANES;
   return (
     <Modal title="Settings" wide onClose={onClose}>
       <div className="settings">
-        <nav>{PANES.map((p) => <button key={p} className={pane === p ? "active" : ""} onClick={() => setPane(p)}>{p}</button>)}</nav>
+        <nav>
+          {panes.map((p) => <button key={p} className={pane === p ? "active" : ""} onClick={() => setPane(p)}>{p}</button>)}
+          {state.limited && <p className="muted small door-note">These are the Bots on another Mac. Keys, saved logins, channels, phones, backups and the Bots' computer are set up on that Mac.</p>}
+        </nav>
         <div className="settings-body">
           {pane === "General" && <General state={state} save={save} onError={onError} openBot={openBot} />}
           {pane === "Auto Review" && <ReviewRules state={state} save={save} />}
@@ -205,7 +220,7 @@ function General({ state, save, onError, openBot }: { state: State; save: (p: Pa
   return (
     <>
       <section>
-        <h3>Appearance</h3>
+        <h3>Appearance{state.limited ? <span className="muted small"> · this Mac only</span> : null}</h3>
         <div className="setting"><span>Theme</span><Segmented value={state.settings.theme} options={[["system", "Follow system"], ["light", "Light"], ["dark", "Dark"]]} onChange={(theme) => save({ theme })} /></div>
         <div className="setting"><span>Accent</span><Segmented value={state.settings.accent} options={[["bot", "Bot color"], ["neutral", "Neutral"]]} onChange={(accent) => save({ accent })} /></div>
       </section>
@@ -215,14 +230,14 @@ function General({ state, save, onError, openBot }: { state: State; save: (p: Pa
         <textarea rows={4} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="I'm Sam, a product manager in Berlin (CET). Keep reports short and lead with the decision." />
         <div className="row end"><button className="primary" disabled={about === state.settings.about_you} onClick={() => save({ about_you: about })}>Save</button></div>
       </section>
-      <section>
+      {!state.limited && <section>
         <h3>Import memory</h3>
         <p className="muted small">Bring over what another assistant knows about you. Copy this prompt into it, then paste its answer below. Your primary Bot reads it and saves the durable facts.</p>
         <pre className="copyable">{prompt}</pre>
         <div><button onClick={() => { void navigator.clipboard.writeText(prompt); }}>Copy prompt</button></div>
         <textarea rows={4} value={imported} onChange={(e) => setImported(e.target.value)} placeholder="Paste the other assistant's answer here" />
         <div className="row end"><button className="primary" disabled={!imported.trim()} onClick={() => api("POST", "/api/import-memory", { text: imported }).then((r) => openBot(r.botId)).catch((e) => onError(e.message))}>Add to memory</button></div>
-      </section>
+      </section>}
     </>
   );
 }
@@ -399,6 +414,7 @@ function Phone({ onError }: { onError: (m: string) => void }) {
           Lets the KodeBots iPhone app talk to this Mac: at home over your own network, and from away if you set that up below. It is a separate, encrypted door that only paired phones can use,
           and a phone can chat with your Bots and groups, send them photos and files, answer approval cards (allow once or deny) and sign-in forms, look at a Bot's browser and the workspace, and create, set up or delete Bots, routines and Pages.
           The phone app asks for Face ID before it deletes a Bot, lets one reach more, or sends a login. It can also read usage and change what Bots are told about you, the daily cap and your Auto Review rules. Your keys, the vault, adding connectors or channels, pairing and this Mac's appearance stay on the Mac.
+          Another Mac can pair through the same door, and its KodeBots app then shows these Bots with the same limits.
         </p>
         <div className="setting">
           <span>Phone access<br /><span className="muted small">{st.listening ? `On. Listening at ${st.address || "this Mac"}, port ${st.port}.` : "Off. Nothing outside this Mac can reach KodeBots."}</span></span>
@@ -441,11 +457,11 @@ function Phone({ onError }: { onError: (m: string) => void }) {
       )}
       {st.listening && (
         <section>
-          <h3>Paired phones</h3>
+          <h3>Paired phones and Macs</h3>
           {st.devices.length === 0 && <p className="muted small">None yet.</p>}
           {st.devices.map((d: any) => (
             <div className="line" key={d.id}>
-              <span>{d.name} <span className="muted small">· last seen {new Date(d.last_seen).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}{d.notified ? " · notifications on" : ""}</span></span>
+              <span>{d.name} <span className="muted small">{d.kind === "mac" ? "· Mac " : ""}· last seen {new Date(d.last_seen).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}{d.notified ? " · notifications on" : ""}</span></span>
               <button className="link" onClick={() => { if (confirm(`Remove ${d.name}? It will have to be paired again.`)) void api("DELETE", `/api/phone/devices/${d.id}`).then(setSt); }}>Remove</button>
             </div>
           ))}
@@ -459,17 +475,22 @@ function Phone({ onError }: { onError: (m: string) => void }) {
                 <div className="kv"><span className="muted">Pairing code</span><code className="code-big">{pair.code}</code></div>
                 <div className="kv"><span className="muted">Check on the phone</span><code>{groups4(pair.fp.slice(0, 16))}</code></div>
                 <p className="muted small">When you type the details in, the phone shows a short check code. Only continue if it matches the one above: that proves the phone reached this Mac and not something pretending to be it.</p>
-                <div><button onClick={() => setPair(null)}>Done</button></div>
+                <p className="small"><strong>For another Mac:</strong> copy this pairing text and paste it in the KodeBots app on that Mac (KodeBots menu → Connect to Another Mac…). It also works once, for 10 minutes, on the same Wi-Fi. That Mac then shows these Bots, with the same limits as a phone.</p>
+                <pre className="copyable">{pairingText(pair)}</pre>
+                <div className="row"><button onClick={() => { void navigator.clipboard.writeText(pairingText(pair)); }}>Copy pairing text</button><button onClick={() => setPair(null)}>Done</button></div>
               </div>
             </div>
           ) : (
-            <div><button className="primary" onClick={() => api("POST", "/api/phone/pair", {}).then(setPair).catch((e) => onError(e.message))}>Pair a phone</button></div>
+            <div><button className="primary" onClick={() => api("POST", "/api/phone/pair", {}).then(setPair).catch((e) => onError(e.message))}>Pair a phone or Mac</button></div>
           )}
         </section>
       )}
     </>
   );
 }
+
+/** What another Mac's KodeBots app pastes to pair: the same details the QR code holds, and the certificate's full fingerprint. */
+const pairingText = (p: { host: string; port: number; fp: string; code: string }) => JSON.stringify({ host: p.host, port: p.port, fp: p.fp, code: p.code });
 
 type LoginRow = { id: string; site: string; username: string; hint: string };
 
@@ -641,12 +662,14 @@ function Usage({ state, save }: { state: State; save: (p: Partial<Settings>) => 
             <div className="setting" key={p.model}>
               <span><code>{p.model}</code> <span className="muted small">· {state.providers.find((x) => x.id === p.provider)?.name ?? p.provider}</span></span>
               <span className="row">
-                <input type="number" min={0} step={0.01} placeholder="Input" value={prices[p.model]?.input ?? ""} onChange={(e) => setPrices({ ...prices, [p.model]: { ...prices[p.model], input: e.target.value } })} aria-label={`Input price for ${p.model}`} style={{ width: 90, flex: "none" }} />
-                <input type="number" min={0} step={0.01} placeholder="Output" value={prices[p.model]?.output ?? ""} onChange={(e) => setPrices({ ...prices, [p.model]: { ...prices[p.model], output: e.target.value } })} aria-label={`Output price for ${p.model}`} style={{ width: 90, flex: "none" }} />
+                <input type="number" min={0} step={0.01} placeholder="Input" disabled={door.limited} value={prices[p.model]?.input ?? ""} onChange={(e) => setPrices({ ...prices, [p.model]: { ...prices[p.model], input: e.target.value } })} aria-label={`Input price for ${p.model}`} style={{ width: 90, flex: "none" }} />
+                <input type="number" min={0} step={0.01} placeholder="Output" disabled={door.limited} value={prices[p.model]?.output ?? ""} onChange={(e) => setPrices({ ...prices, [p.model]: { ...prices[p.model], output: e.target.value } })} aria-label={`Output price for ${p.model}`} style={{ width: 90, flex: "none" }} />
               </span>
             </div>
           ))}
-          <div className="row end"><button onClick={() => save({ model_prices: priceDraft() })}>Save prices</button></div>
+          {door.limited
+            ? <p className="muted small">Prices are set on the Mac that runs KodeBots.</p>
+            : <div className="row end"><button onClick={() => save({ model_prices: priceDraft() })}>Save prices</button></div>}
         </>
       )}
     </section>

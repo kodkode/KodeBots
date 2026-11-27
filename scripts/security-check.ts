@@ -185,7 +185,24 @@ console.log("-- Bot behaviour (mock model)");
         const state = await phone("GET", "/m/api/state", token);
         check("a paired phone can read the Bot list", state.status === 200 && state.text.includes("SecA"));
         check("the phone's Bot list says nothing about how connectors are run or signed in", !/"(command|args|authUrl|url)"\s*:/.test(JSON.stringify(JSON.parse(state.text).connectors)));
-        check("the phone door does not serve the main app's own addresses", (await hit("/api/state", token)) === 404 && (await hit("/m/state", token)) === 404);
+        // Another Mac opens the interface through the door, so "/api/..." is served there too: the same limited set.
+        check("through the door, the interface's addresses are as limited as the phone's", (await hit("/api/vault", token)) === 404 && (await hit("/api/backups", token)) === 404 && (await hit("/m/state", token)) === 404);
+        {
+          // The token in a cookie, as the Mac app sends it: only this door's own page may use it.
+          const withCookie = (method: string, path: string, headers: Record<string, string>) => new Promise<number>((resolve) => {
+            const rq = https.request({ host: "127.0.0.1", port: PORT + 10, path, method, rejectUnauthorized: false,
+              headers: { cookie: `kb_device=${token}`, ...headers, ...(method === "GET" ? {} : { "content-type": "application/json" }) } }, (rs) => { rs.resume(); resolve(rs.statusCode ?? 0); });
+            rq.on("error", () => resolve(0));
+            rq.end(method === "GET" ? undefined : "{}");
+          });
+          const own = `https://127.0.0.1:${PORT + 10}`;
+          check("the interface's files are served only to a paired device", (await hit("/")) === 401 && (await withCookie("GET", "/", {})) === 200);
+          check("with the token in a cookie, a change needs the door's own Origin",
+            (await withCookie("POST", "/api/bots/none/read", {})) === 403 && (await withCookie("POST", "/api/bots/none/read", { origin: "https://evil.example" })) === 403
+            && (await withCookie("POST", "/api/bots/none/read", { host: `127.0.0.1:${PORT + 10}`, origin: own })) === 200);
+          check("with the token in a cookie, another site cannot even read", (await withCookie("GET", "/api/state", { origin: "https://evil.example" })) === 403);
+          check("a cookie does not open Mac-only routes either", (await withCookie("GET", "/api/vault", {})) === 404);
+        }
 
         // Away from home: the tunnel's side of the door (this Mac only; a Cloudflare tunnel hands requests to it).
         // It is the same door with less: the tunnel's own address, a paired phone's token, and no pairing.
@@ -222,7 +239,7 @@ console.log("-- Bot behaviour (mock model)");
             check("a phone cannot be paired from away, even with a good code, and trying does not use the code up", awayPair === 403 && typeof stillGood === "string");
             const awayState = await away("/m/api/state", { token });
             check("away, a paired phone gets the same narrow set of routes", awayState.status === 200 && awayState.text.includes("SecA") && JSON.parse(awayState.text).remote === "https://away.check.example"
-              && (await away("/m/api/vault", { token })).status === 404 && (await away("/m/api/phone", { token })).status === 404 && (await away("/api/state", { token })).status === 404);
+              && (await away("/m/api/vault", { token })).status === 404 && (await away("/m/api/phone", { token })).status === 404 && (await away("/api/vault", { token })).status === 404 && (await away("/api/state", { token })).status === 200);
             check("this Mac's own interface is not told the tunnel address as a phone is", (await call("GET", "/api/state")).json.remote === undefined);
           } finally {
             if (had === null) fsMod.rmSync(hostFile, { force: true }); else fsMod.writeFileSync(hostFile, had);

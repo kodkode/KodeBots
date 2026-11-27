@@ -151,7 +151,7 @@ function snippet(text: string, needle: string, before = 50, after = 130) {
 const containing = (q: string) => "%" + q.replace(/[\\%_]/g, (c) => "\\" + c) + "%";
 
 /** Who is asking: this Mac's own browser tab, or a paired phone. A few routes answer a phone more narrowly. */
-export type Caller = { via: "web" } | { via: "phone"; device: { id: string; name: string } };
+export type Caller = { via: "web" } | { via: "phone"; device: { id: string; name: string; kind: string } };
 /** A route may answer with bytes (a picture) instead of JSON. */
 export type Raw = { raw: Buffer; type: string; cache: string };
 type Route = (m: RegExpMatchArray, req: http.IncomingMessage, url: URL, who: Caller) => Promise<unknown> | unknown;
@@ -177,7 +177,8 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       : { ...c, args: JSON.parse(c.args), status: connectorStatus(c.id) }),
     claudeModels: CLAUDE_MODELS,
     // Where a paired phone can reach this Mac from away, so it need not be paired again to learn it.
-    ...(who.via === "phone" ? { remote: remoteAddress() } : {}),
+    // `limited` tells this interface, opened from another Mac through the same door, to leave out what the door refuses.
+    ...(who.via === "phone" ? { remote: remoteAddress(), limited: true } : {}),
   })],
 
   ["bots.create", "POST", /^\/api\/bots$/, async (_m, req) => {
@@ -340,7 +341,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), bot.id);
     badgeSoon();
     const wasBusy = isRunning(bot.id);
-    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, via: who.via === "phone" ? "iPhone" : undefined });
+    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
     return { queued: wasBusy };
   }],
   ["bots.read", "POST", /^\/api\/bots\/([\w-]+)\/read$/, (m) => { run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), m[1]); badgeSoon(); return {}; }],
@@ -708,7 +709,7 @@ export function writeError(res: http.ServerResponse, e: unknown) {
  * table as "/api/...", but only the routes named in PHONE_ALLOW exist here: anything else is "not found",
  * decided before any of the request's body is read.
  */
-export async function servePhone(req: http.IncomingMessage, res: http.ServerResponse, url: URL, device: { id: string; name: string }) {
+export async function servePhone(req: http.IncomingMessage, res: http.ServerResponse, url: URL, device: { id: string; name: string; kind: string }) {
   try {
     const pathname = url.pathname.slice(2); // "/m/api/x" -> "/api/x"
     const route = findRoute(req.method ?? "GET", pathname);

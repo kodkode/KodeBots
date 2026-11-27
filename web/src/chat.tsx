@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
+import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Pictures, isImageName, Avatar, Icon, Md, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
 
@@ -138,7 +138,7 @@ export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: B
           {d.warning && <div className="card-warning">{d.warning}</div>}
           <div className="row">
             <button className="primary" onClick={() => decide("once")}>Allow once</button>
-            {d.rule && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : "on this site"}</button>}
+            {d.rule && !door.limited && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : "on this site"}</button>}
             <button onClick={() => decide("deny")}>Deny</button>
           </div>
         </div>
@@ -158,7 +158,8 @@ export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: B
 // Asks for a login without the Bot seeing it: what is typed here goes to the app and straight into the page.
 function SecureForm({ item, onError }: { item: Item; onError: (m: string) => void }) {
   const d = item.data;
-  const [v, setV] = useState({ username: "", password: "", save: true });
+  // From another Mac a login can be typed for this one sign-in, but saving it to the vault stays on that Mac.
+  const [v, setV] = useState({ username: "", password: "", save: !door.limited });
   const [busy, setBusy] = useState(false);
   if (d.status !== "pending") {
     return <div className={"decided " + (d.status === "filled" ? "auto" : "deny")}><span>{d.status === "filled" ? "Filled into the page" : "Sign-in form closed"}</span> · {d.site}{d.status === "filled" ? <span className="muted"> · secret values were never shown to your Bot</span> : null}</div>;
@@ -171,7 +172,7 @@ function SecureForm({ item, onError }: { item: Item; onError: (m: string) => voi
       <div className="card-reason">Never shown to your Bot. Filled directly to {d.site}.</div>
       <input placeholder="Username or email" autoComplete="off" value={v.username} onChange={(e) => setV({ ...v, username: e.target.value })} required aria-label="Username or email" />
       <input type="password" placeholder="Password" autoComplete="off" value={v.password} onChange={(e) => setV({ ...v, password: e.target.value })} required aria-label="Password" />
-      <label className="check small"><input type="checkbox" checked={v.save} onChange={(e) => setV({ ...v, save: e.target.checked })} /><span>Securely save to the Bots' vault</span></label>
+      {!door.limited && <label className="check small"><input type="checkbox" checked={v.save} onChange={(e) => setV({ ...v, save: e.target.checked })} /><span>Securely save to the Bots' vault</span></label>}
       <div className="row">
         <button className="primary" disabled={busy}>Fill</button>
         <button type="button" disabled={busy} onClick={() => answer({ cancel: true })}>Cancel</button>

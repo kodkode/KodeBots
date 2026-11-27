@@ -29,6 +29,8 @@
 	</dict>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Used to show the KodeBots that runs on another Mac on your network, once you pair with it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Used when you talk to a Bot instead of typing.</string>
 	<key>NSPrincipalClass</key>

@@ -21,6 +21,15 @@ import { pushReady, setPushAddress, validPushAddress } from "./push.ts";
 //    phone-policy.ts. Keys, the vault, connector and channel setup, phone pairing, wiping the workspace
 //    and anything that needs the Mac's screen are not among them, and never will be.
 //
+// Another Mac pairs the same way (its KodeBots app pastes the pairing text instead of scanning the code) and
+// then opens this Mac's own interface through this door, with the same limits as a phone:
+//  - the interface's files, "/api/..." (the same routes as "/m/api/...", so the interface works unchanged)
+//    and "/api/events" are served here only to a paired device;
+//  - a web view cannot add a header to every request (pictures, the live stream), so the token may also come
+//    in the "kb_device" cookie. The Mac app sets that cookie itself, marked HttpOnly, Secure and SameSite=Strict,
+//    so the page's own scripts never see the token. Because a cookie travels by itself, a request carrying
+//    one is refused if it says it comes from any other page than this door's own.
+//
 // Away from home, an already paired phone reaches the same door through a Cloudflare tunnel
 // (scripts/tunnel.sh). The tunnel's program runs on this Mac and hands requests to a third listener that
 // only this Mac can connect to. That listener:
@@ -91,24 +100,48 @@ export async function phoneStatus() {
     enabled, listening: !!server, address: lanAddress(), port: MOBILE_PORT,
     fingerprint: enabled && fs.existsSync(CERT) ? ensureCert().fingerprint : "",
     // "notified" says whether a phone asked for notifications; its push address itself stays in the database.
-    devices: all("SELECT id, name, created, last_seen, push_token != '' AS notified FROM phone_devices ORDER BY created"),
+    devices: all("SELECT id, name, kind, created, last_seen, push_token != '' AS notified FROM phone_devices ORDER BY created"),
     push: pushReady(),
     remote: { host: remoteHost(), enabled: getSetting("phone_remote") === "1", listening: !!remoteServer, connected },
   };
 }
 export function removeDevice(id: string) { run("DELETE FROM phone_devices WHERE id = ?", id); }
 
-type Device = { id: string; name: string };
-/** The paired phone a request comes from, by its token, or null. */
-function deviceFor(req: http.IncomingMessage): Device | null {
-  const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+type Device = { id: string; name: string; kind: string };
+const COOKIE = "kb_device";
+/** The paired phone or Mac a request comes from, by its token, or null. `byCookie` says the token came in the cookie. */
+function deviceFor(req: http.IncomingMessage): (Device & { byCookie: boolean }) | null {
+  let token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""), byCookie = false;
+  if (!token) {
+    const found = (req.headers.cookie ?? "").split(";").map((c) => c.trim()).find((c) => c.startsWith(COOKIE + "="));
+    if (found) { token = decodeURIComponent(found.slice(COOKIE.length + 1)); byCookie = true; }
+  }
   if (token.length < 20) return null;
   const want = Buffer.from(hash(token));
-  for (const d of all<{ id: string; name: string; token_hash: string }>("SELECT id, name, token_hash FROM phone_devices")) {
+  for (const d of all<{ id: string; name: string; kind: string; token_hash: string }>("SELECT id, name, kind, token_hash FROM phone_devices")) {
     const have = Buffer.from(d.token_hash);
-    if (have.length === want.length && timingSafeEqual(have, want)) { run("UPDATE phone_devices SET last_seen = ? WHERE id = ?", Date.now(), d.id); return { id: d.id, name: d.name }; }
+    if (have.length === want.length && timingSafeEqual(have, want)) { run("UPDATE phone_devices SET last_seen = ? WHERE id = ?", Date.now(), d.id); return { id: d.id, name: d.name, kind: d.kind, byCookie }; }
   }
   return null;
+}
+
+// The interface's own files, handed over by index.ts like the routes are. Served only to a paired device.
+type Files = (req: http.IncomingMessage, res: http.ServerResponse, pathname: string) => void;
+let files: Files | null = null;
+export function attachInterface(serve: Files) { files = serve; }
+
+/** The live stream: only the kinds of event a phone shows, with chat items cut the same way as when it asks for a chat. */
+function stream(req: http.IncomingMessage, res: http.ServerResponse) {
+  // "no-transform" and the accel header keep anything in between from holding the stream back to compress or batch it.
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
+  res.write(": connected\n\n");
+  const onEvent = (e: any) => {
+    if (!PHONE_EVENTS.has(e.type)) return;
+    res.write(`data: ${JSON.stringify(e.type === "item" && e.item ? { ...e, item: trimForPhone(e.item) } : e)}\n\n`);
+  };
+  const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
+  bus.on("event", onEvent);
+  req.on("close", () => { bus.off("event", onEvent); clearInterval(ping); });
 }
 
 // --- What a phone can see and do -----------------------------------------------------------
@@ -148,29 +181,25 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, away 
       if (!pairing || pairing.until < now || given.length !== want.length || !timingSafeEqual(given, want)) return send(403, { error: "That pairing code is not valid. Start pairing again on the Mac." });
       pairing = null; // single use
       const token = randomBytes(32).toString("base64url");
-      run("INSERT INTO phone_devices (id, name, token_hash, created, last_seen) VALUES (?, ?, ?, ?, ?)", uid(), String(body.name ?? "iPhone").slice(0, 60), hash(token), now, now);
+      const kind = body.kind === "mac" ? "mac" : "phone";
+      run("INSERT INTO phone_devices (id, name, kind, token_hash, created, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
+        uid(), String(body.name ?? (kind === "mac" ? "Mac" : "iPhone")).slice(0, 60), kind, hash(token), now, now);
       bus.emit("event", { botId: "*", type: "phone" });
       return send(200, { token });
     }
     const device = deviceFor(req);
-    if (!device) return send(401, { error: "This phone is not paired, or was removed on the Mac." });
-
-    // How the phone app finds out which way it can reach this Mac: any answer here means "this way works".
-    if (req.method === "GET" && url.pathname === "/m/ping") return send(200, { ok: true });
-    if (req.method === "GET" && url.pathname === "/m/events") {
-      // "no-transform" and the accel header keep anything in between from holding the stream back to compress or batch it.
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
-      res.write(": connected\n\n");
-      const onEvent = (e: any) => {
-        // Only the kinds of event a phone shows, with chat items cut the same way as when it asks for a chat.
-        if (!PHONE_EVENTS.has(e.type)) return;
-        res.write(`data: ${JSON.stringify(e.type === "item" && e.item ? { ...e, item: trimForPhone(e.item) } : e)}\n\n`);
-      };
-      const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
-      bus.on("event", onEvent);
-      req.on("close", () => { bus.off("event", onEvent); clearInterval(ping); });
-      return;
+    if (!device) return send(401, { error: "This device is not paired, or was removed on the Mac." });
+    if (device.byCookie) {
+      // A cookie goes along by itself, so only this door's own page may use it: a change must say it comes from
+      // here, and nothing may say it comes from anywhere else.
+      const origin = req.headers.origin, own = `https://${req.headers.host ?? ""}`;
+      if (origin ? origin !== own : !["GET", "HEAD"].includes(req.method ?? "GET")) return send(403, { error: "forbidden origin" });
     }
+
+    // How the apps find out which way they can reach this Mac: any answer here means "this way works".
+    // The tunnel address rides along, for a Mac app to learn over its pinned connection at home.
+    if (req.method === "GET" && url.pathname === "/m/ping") return send(200, { ok: true, remote: remoteAddress() });
+    if (req.method === "GET" && (url.pathname === "/m/events" || url.pathname === "/api/events")) return stream(req, res);
     // A phone's own Notifications switch: on hands over the address Apple reaches it at, off takes it back.
     // The answer says whether this Mac can send notifications at all, so the app can say so honestly.
     if (url.pathname === "/m/push" && (req.method === "PUT" || req.method === "DELETE")) {
@@ -181,6 +210,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, away 
       return send(200, { ok: true, push: pushReady() });
     }
     if (url.pathname.startsWith("/m/api/") && phoneApi) return await phoneApi(req, res, url, device);
+    // The interface opened from another Mac asks for "/api/...": the same routes, with the same limits.
+    if (url.pathname.startsWith("/api/") && phoneApi) { url.pathname = "/m" + url.pathname; return await phoneApi(req, res, url, device); }
+    if ((req.method === "GET" || req.method === "HEAD") && !url.pathname.startsWith("/m/") && files) return files(req, res, url.pathname);
     send(404, { error: "not found" });
   } catch (e) {
     send(400, { error: e instanceof Error ? e.message : "error" });

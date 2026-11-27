@@ -26,7 +26,18 @@ export type State = {
   groups: GroupChat[];
   bots: Bot[]; providers: Provider[]; skills: Skill[]; connectors: Connector[]; templates: Template[];
   settings: Settings; claudeModels: string[];
+  /** Set when this interface is opened from another Mac through the phone door (see server/mobile.ts). */
+  limited?: boolean;
 };
+
+/** True when this interface is opened from another Mac through the phone door. That door refuses the Mac-only
+ *  parts (keys, the vault, connector and channel setup, pairing, backups, the Mac's screen), so they are left out. */
+// The Mac's own interface is always plain http on this Mac; the door is always https, so this is known before the first answer.
+export const door = { limited: location.protocol === "https:" };
+// Through the door, this window's theme and accent are its own, kept in this browser: the Mac's are the Mac's.
+const LOOK = "botclaw.look";
+export function localLook(): Partial<Settings> { try { return JSON.parse(localStorage.getItem(LOOK) ?? "{}"); } catch { return {}; } }
+export function saveLocalLook(p: Partial<Settings>) { try { localStorage.setItem(LOOK, JSON.stringify({ ...localLook(), ...p })); } catch { /* not kept */ } }
 export type Detail = {
   bot: Bot; items: Item[]; memory: { id: string; text: string }[];
   rules: { id: string; kind: string; pattern: string }[]; routines: Routine[];

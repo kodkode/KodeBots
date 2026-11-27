@@ -4,7 +4,7 @@ import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { ROOT, get } from "./db.ts";
 import { bus } from "./agent.ts";
-import { applyPhoneAccess, attachPhoneApi } from "./mobile.ts";
+import { applyPhoneAccess, attachInterface, attachPhoneApi } from "./mobile.ts";
 import { startChannels } from "./channels.ts";
 import { shutdownBrowser } from "./browser.ts";
 import { REDIRECT_PATH, finishOAuth, setRedirectBase, shutdownConnectors } from "./connectors.ts";
@@ -128,6 +128,8 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
 
 setRedirectBase(`http://localhost:${PORT}`);
 attachPhoneApi(servePhone);
+// The same interface files, for another Mac that opens this one through the phone door (see mobile.ts).
+attachInterface((req, res, pathname) => { if (vite) vite.middlewares(req, res); else serveBuilt(pathname, res); });
 server.listen(PORT, "127.0.0.1", () => {
   priceOldUsage();
   startScheduler();

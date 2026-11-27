@@ -32,6 +32,9 @@ enum MainMenu {
         let app = NSMenu()
         app.addItem(withTitle: "About \(name)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
+        app.addItem(withTitle: "Connect to Another Mac…", action: #selector(MainWindowController.connectToAnotherMac(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "Use This Mac's KodeBots", action: #selector(MainWindowController.useThisMac(_:)), keyEquivalent: "")
+        app.addItem(.separator())
         app.addItem(withTitle: "Hide \(name)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
             .keyEquivalentModifierMask = [.command, .option]

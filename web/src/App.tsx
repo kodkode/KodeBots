@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type Bot, type Detail, type Item, type State } from "./api.ts";
+import { api, door, localLook, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Menu, type MenuItem } from "./ui.tsx";
 import { Chat } from "./chat.tsx";
 import { RightPanel, type PanelTab } from "./panels.tsx";
@@ -69,6 +69,8 @@ export function App() {
 
   const loadState = useCallback(async () => {
     const s = await api<State>("GET", "/api/state");
+    door.limited = !!s.limited;
+    if (s.limited) s.settings = { ...s.settings, ...localLook() };
     setState(s);
     setSelected((cur) => (cur && s.bots.some((b) => b.id === cur) ? cur : (s.bots.find((b) => b.is_primary) ?? s.bots[0])?.id ?? null));
   }, []);
@@ -96,7 +98,8 @@ export function App() {
   useEffect(() => {
     let touched = Date.now();
     const touch = () => { touched = Date.now(); };
-    const say = (here: boolean) => { api("PUT", "/api/presence", { here }).catch(() => {}); };
+    // From another Mac this window is not "at the Mac", so it says nothing (and the door would refuse it).
+    const say = (here: boolean) => { if (!door.limited) api("PUT", "/api/presence", { here }).catch(() => {}); };
     const check = () => { if (document.visibilityState === "visible" && document.hasFocus() && Date.now() - touched < 60_000) say(true); };
     const left = () => say(false);
     const moves = ["pointermove", "pointerdown", "keydown", "wheel"];
@@ -316,7 +319,9 @@ export function App() {
           )}
         </nav>
         <div className="side-bottom">
-          <button className="side-link" onClick={() => setModal("connectors")}><Icon name="plug" /><span>Connect apps</span>{state.connectors.length > 0 && <span className="count">{state.connectors.length}</span>}</button>
+          {state.limited
+            ? <div className="side-note muted small" title="Keys, saved logins, connecting apps and other setup are done on that Mac.">Showing the Bots on another Mac</div>
+            : <button className="side-link" onClick={() => setModal("connectors")}><Icon name="plug" /><span>Connect apps</span>{state.connectors.length > 0 && <span className="count">{state.connectors.length}</span>}</button>}
           <button className="side-link" onClick={() => setModal("settings")}><Icon name="gear" /><span>Settings</span></button>
         </div>
       </aside>

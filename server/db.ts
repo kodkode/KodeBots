@@ -121,6 +121,8 @@ try { db.exec("ALTER TABLE rules ADD COLUMN kind TEXT NOT NULL DEFAULT 'command'
 try { db.exec("ALTER TABLE bots ADD COLUMN browser INTEGER NOT NULL DEFAULT 0"); } catch {}
 // Where Apple reaches this phone with a notification ("" = it has not asked for any). See push.ts.
 try { db.exec("ALTER TABLE phone_devices ADD COLUMN push_token TEXT NOT NULL DEFAULT ''"); } catch {}
+// "phone" or "mac": another Mac pairs through the same door and opens this Mac's interface in its KodeBots app.
+try { db.exec("ALTER TABLE phone_devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone'"); } catch {}
 
 const seed: [string, string, string, string | null][] = [
   ["anthropic", "Claude (Anthropic)", "anthropic", null],

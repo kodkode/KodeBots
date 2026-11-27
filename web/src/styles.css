@@ -541,3 +541,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .today-time { margin-left: auto; flex: none; font-size: 13px; padding-left: 8px; }
 .today-text .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; }
 .today-line .run-status { font-size: 12px; }
+
+/* Through the phone door from another Mac (see server/mobile.ts): where the Mac-only setup would be, say so. */
+.side-note { padding: 6px 10px; line-height: 1.35; }
+.settings nav .door-note { margin: 14px 8px 0; line-height: 1.4; white-space: normal; }

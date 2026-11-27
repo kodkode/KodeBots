@@ -196,6 +196,19 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (November 28): the Mac app can show the KodeBots on another Mac (a MacBook showing the Bots on the Mac
+at home). See "Showing another Mac's KodeBots" under Mac app. Tested on this Mac with a separate test copy of
+the app (its own bundle id) and the development copy of KodeBots: pairing from the pasted text, the page, live
+stream, a change and a message ("via" the Mac's name) through the pinned door, reopening from the saved pairing,
+the "can't reach" screen with phone access off and recovery when it came back (on a re-check, as after waking
+or changing network), the "removed" screen, a used code and a wrong certificate refused, a workspace picture
+loading through the door, the built interface as `release.sh` serves it, no token left in the web view's files
+after quitting, limited Settings and the window's own theme (in headless Chrome through the same door), security
+check. Not tested: a second physical Mac, the macOS local network prompt (it does not appear when both are the
+same Mac), away access through the tunnel, the re-check actually fired by waking, a network change or switching
+back to the app (the test sent it a test-only signal), the pairing dialog and buttons clicked by hand (the test
+used a launch option), and the release build installed in /Applications.
+
 Built (November 27, third batch): a Today screen (Mac sidebar and iPhone home: cards waiting for your OK,
 answerable there, routine runs of the last 24 hours with cost, each Bot's latest reply, Pages of the week,
 today's spending; routes `today` and `search`, both allowed to a phone, read-only); a Bot's working steps folded
@@ -250,6 +263,28 @@ arriving in Safari, the title bar following a light and dark switch, the not-run
 reopening the window, and zooming from the View menu. Not tested:
 notifications (macOS asks the first time), voice input (the web view offers it, but the microphone was not
 tried), actually choosing a file, and the copy buttons.
+
+### Showing another Mac's KodeBots
+
+The Mac app can show the KodeBots that runs on another Mac instead, for example a MacBook showing the Bots that
+live on the Mac at home. It goes through that Mac's phone door (`server/mobile.ts`), the same encrypted, paired
+connection as the iPhone, with the same limits: keys, the vault, connecting apps and channels, pairing phones,
+backups, the Bots' browser window and importing memory stay on the Mac that runs KodeBots, and are left out of
+the interface (the page is told by `limited` in its state). The theme and accent there are the window's own.
+
+- On the Mac that runs KodeBots: Settings → Phone, switch phone access on, Pair a phone or Mac, Copy pairing text.
+- On the other Mac: KodeBots menu → Connect to Another Mac…, paste, Connect. Both Macs must be on the same Wi-Fi
+  for pairing. "Use This Mac's KodeBots" in the same menu goes back.
+- The other Mac keeps the address and certificate fingerprint in its settings and its token in the Keychain. The
+  web view gets the token as an HttpOnly, Secure, SameSite=Strict cookie that the app sets itself, so the page's
+  scripts never see it; with a cookie, the door refuses any request that says it comes from another page.
+- Away from home it uses the tunnel address, if the Mac at home has away access set up (`scripts/tunnel.sh`).
+  After waking, joining another network or coming back to the front, it checks again which way works.
+- It is listed under Paired phones and Macs on the Mac at home, and Remove there cuts it off at once.
+- For testing: `-ServerURL <url>` points the app at another local copy, `-PairText '"{\"host\": …}"'` pairs at
+  launch (quoted, because macOS reads launch values as property lists), and `-Diagnose YES` prints a report.
+  Build a test copy with its own bundle id (`PRODUCT_BUNDLE_IDENTIFIER=app.botclaw.mac.test`) so the installed
+  app's pairing is not touched.
 
 ## iPhone app
 

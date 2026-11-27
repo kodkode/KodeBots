@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
+import { api, door, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
 import { Avatar, COLORS, Icon, Md, Modal, SHAPES, Toggle, dollars } from "./ui.tsx";
 
 export type PanelTab = "computer" | "pages" | "details";
@@ -86,6 +86,8 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
         </div>
         {!bot.browser ? (
           <p className="muted small">The browser is off for {bot.name.trim()}. Turn it on under Details.</p>
+        ) : door.limited && (status.recording || status.headed) ? (
+          <p className="muted small">{status.recording ? "Someone is teaching a task" : "Someone is in control of the browser"} on the Mac that runs KodeBots. It is finished there.</p>
         ) : status.recording ? (
           <>
             <p className="small"><strong>Recording.</strong> Do the task in the Chrome window that opened. Your clicks and what you type are noted ({status.recording.steps} step{status.recording.steps === 1 ? "" : "s"} so far); passwords and codes are not. Up to 10 minutes.</p>
@@ -100,11 +102,15 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
           <>
             <p className="muted small clamp">{status.open && status.url !== "about:blank" ? status.url : "No page open yet."}</p>
             {status.hasShot && <img className="shot" alt={`What ${bot.name.trim()}'s browser shows`} src={`/api/bots/${bot.id}/browser/shot?t=${tick}`} />}
-            <div className="row">
-              <button disabled={busy || anyRunning} onClick={() => mode(true)}>Take control</button>
-              <button disabled={busy || anyRunning} onClick={() => teach(true)} title="Show the Bot a browser task once; it writes a skill from it">Teach a task</button>
-              <span className="muted small">{anyRunning ? "Available when no Bot is working." : "Opens the browser as a window so you can sign in."}</span>
-            </div>
+            {door.limited ? (
+              <p className="muted small">Taking control of the browser and teaching a task are done on the Mac that runs KodeBots: the browser opens as a window there.</p>
+            ) : (
+              <div className="row">
+                <button disabled={busy || anyRunning} onClick={() => mode(true)}>Take control</button>
+                <button disabled={busy || anyRunning} onClick={() => teach(true)} title="Show the Bot a browser task once; it writes a skill from it">Teach a task</button>
+                <span className="muted small">{anyRunning ? "Available when no Bot is working." : "Opens the browser as a window so you can sign in."}</span>
+              </div>
+            )}
           </>
         )}
       </section>

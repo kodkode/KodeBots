@@ -21,6 +21,8 @@ targets:
         NSMicrophoneUsageDescription: Used when you talk to a Bot instead of typing.
         NSSpeechRecognitionUsageDescription: Used to turn what you say to a Bot into text.
         # The window shows the KodeBots that runs on this Mac, at a plain http://localhost address.
+        # Or another Mac's KodeBots, straight to it on the same Wi-Fi once paired (see Remote.swift).
+        NSLocalNetworkUsageDescription: Used to show the KodeBots that runs on another Mac on your network, once you pair with it.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:
