@@ -196,6 +196,19 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (November 27, third batch): a Today screen (Mac sidebar and iPhone home: cards waiting for your OK,
+answerable there, routine runs of the last 24 hours with cost, each Bot's latest reply, Pages of the week,
+today's spending; routes `today` and `search`, both allowed to a phone, read-only); a Bot's working steps folded
+into one "N steps" line in chats and group chats on both (a pending card, a running or failed step, a step's
+pictures and a written Page's "Open" link stay outside the fold); search inside chats and Pages (Cmd+K on the
+Mac jumps to the message or opens the Page; on the iPhone a result opens its chat or Page but does not scroll
+to the message, since the phone loads only the newest part of a chat); the Mac's message box no longer keeps
+the tall height it could get when the chat opened in a narrow window, and the group chat's box now grows too.
+Tested against a copy of the real database with routines off: folding, search and jump on the Mac (light and
+dark), Today with a live card answered on the Mac and on the iPhone simulator, phone search and Page opening,
+iPhone dark mode, security check. Not tested: the real iPhone, the old tall message box reproduced (seen once in
+a screenshot; the fix makes an empty box always one line).
+
 Built (November 27, second batch): costs in dollars (today, the last 7 days by day and by Bot, each routine
 run) on the Mac and the iPhone; the daily cap in dollars with a notice at 80% and at the cap; prices for
 non-Claude models set on the Mac (a phone is refused). Tested: the pricing of each kind of token, the Haiku 5.5

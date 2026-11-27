@@ -10,6 +10,26 @@ private let toolLabels: [String: String] = [
 ]
 private let decided: [String: String] = ["once": "Allowed", "always": "Always allowed", "deny": "Denied", "expired": "Expired", "stopped": "Stopped", "auto": "Auto-approved"]
 
+/// A Bot's working steps (thinking, tool calls, approvals already decided) come in runs between messages. A run
+/// of two or more shows as one "N steps" line, as on the Mac. A pending card is never a step.
+func isStep(_ item: ChatItem) -> Bool {
+    item.kind == "thinking" || item.kind == "tool" || (item.kind == "approval" && item.status != "pending")
+}
+enum ChatEntry: Identifiable {
+    case item(ChatItem), steps([ChatItem])
+    var id: String { switch self { case .item(let item): item.id; case .steps(let steps): "steps-" + (steps.first?.id ?? "") } }
+    var first: ChatItem { switch self { case .item(let item): item; case .steps(let steps): steps[0] } }
+    var last: ChatItem { switch self { case .item(let item): item; case .steps(let steps): steps[steps.count - 1] } }
+}
+func withSteps(_ items: [ChatItem]) -> [ChatEntry] {
+    var runs: [[ChatItem]] = []
+    for item in items {
+        if isStep(item), let lastRun = runs.last, isStep(lastRun[0]), lastRun[0].botId == item.botId { runs[runs.count - 1].append(item) }
+        else { runs.append([item]) }
+    }
+    return runs.map { $0.count > 1 ? .steps($0) : .item($0[0]) }
+}
+
 /// "Today 8:00 AM", "Yesterday 2:24 PM", "Tuesday 8:57 PM", then "12 Nov, 9:00 AM".
 func stampText(_ ts: Double) -> String {
     let date = Date(timeIntervalSince1970: ts / 1000), calendar = Calendar.current
@@ -43,16 +63,16 @@ struct ChatView: View {
     private var waitingOnCard: Bool { items.contains { ($0.kind == "approval" || $0.kind == "secure_form") && $0.status == "pending" } }
 
     private enum Row: Identifiable {
-        case stamp(Double), item(ChatItem)
-        var id: String { switch self { case .stamp(let ts): "stamp-\(ts)"; case .item(let item): item.id } }
+        case stamp(Double), entry(ChatEntry)
+        var id: String { switch self { case .stamp(let ts): "stamp-\(ts)"; case .entry(let entry): entry.id } }
     }
     /// The conversation with a time stamp wherever more than half an hour passed, as on the Mac.
     private var rows: [Row] {
         var out: [Row] = [], last = 0.0
-        for item in items {
-            if item.ts - last > 30 * 60 * 1000 { out.append(.stamp(item.ts)) }
-            last = item.ts
-            out.append(.item(item))
+        for entry in withSteps(items) {
+            if entry.first.ts - last > 30 * 60 * 1000 { out.append(.stamp(entry.first.ts)) }
+            last = entry.last.ts
+            out.append(.entry(entry))
         }
         return out
     }
@@ -84,8 +104,10 @@ struct ChatView: View {
                             case .stamp(let ts):
                                 Text(stampText(ts)).font(.tiny).foregroundStyle(Theme.muted)
                                     .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 2)
-                            case .item(let item):
+                            case .entry(.item(let item)):
                                 ItemRow(item: item, bot: bot).id(item.id)
+                            case .entry(.steps(let steps)):
+                                StepsRow(steps: steps, bot: bot).id("steps-" + steps[0].id)
                             }
                         }
                         if let text = model.streaming[botId], !text.isEmpty {
@@ -457,6 +479,56 @@ struct SecureFormCard: View {
             password = ""
             if await model.answerForm(item.id, username: username.trimmingCharacters(in: .whitespaces), password: secret) { username = "" }
             busy = false
+        }
+    }
+}
+
+/// A run of steps folded into one line: how many, and what kinds. A tap opens them all. While folded, a step
+/// still running or one that did not finish stays visible under the line, as do pictures the steps made.
+struct StepsRow: View {
+    let steps: [ChatItem]
+    let bot: Bot?
+    @State private var open = false
+
+    private func label(_ item: ChatItem) -> String {
+        if item.kind == "thinking" { return "Thought" }
+        if item.kind == "approval" { return decided[item.status ?? ""] ?? item.status ?? "" }
+        if item.status == "running" { return "Working" }
+        if item.status == "error" { return "Did not finish" }
+        return toolLabels[item.tool ?? ""] ?? item.tool ?? ""
+    }
+    private var outline: String {
+        var order: [String] = [], counts: [String: Int] = [:]
+        for step in steps { let l = label(step); if counts[l] == nil { order.append(l) }; counts[l, default: 0] += 1 }
+        return order.map { counts[$0]! > 1 ? "\($0) ×\(counts[$0]!)" : $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(.snappy(duration: 0.18)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.trim)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text("\(steps.count) steps").font(.small).foregroundStyle(Theme.muted).fixedSize()
+                    Text(outline).font(.small).foregroundStyle(Theme.faint).lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(steps.count) steps: \(outline)")
+            .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
+            if open {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(steps) { ItemRow(item: $0, bot: bot) }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 2).padding(.leading, 4) }
+            } else {
+                ForEach(steps.filter { $0.kind == "tool" && ($0.status == "running" || $0.status == "error") }) { ItemRow(item: $0, bot: bot) }
+                let pics = steps.flatMap { $0.kind == "tool" ? $0.pics : [] }
+                if !pics.isEmpty { PictureStrip(paths: pics) }
+            }
         }
     }
 }

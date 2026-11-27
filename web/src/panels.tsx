@@ -5,7 +5,7 @@ import { Avatar, COLORS, Icon, Md, Modal, SHAPES, Toggle, dollars } from "./ui.t
 export type PanelTab = "computer" | "pages" | "details";
 type Common = { bot: Bot; detail: Detail; state: State; refresh: () => Promise<void>; onError: (m: string) => void };
 
-export function RightPanel({ tab, setTab, tick, ...p }: Common & { tab: PanelTab; setTab: (t: PanelTab | null) => void; tick: number }) {
+export function RightPanel({ tab, setTab, tick, pageId, onPageOpened, ...p }: Common & { tab: PanelTab; setTab: (t: PanelTab | null) => void; tick: number; pageId?: string | null; onPageOpened?: () => void }) {
   return (
     <aside className="panel">
       <div className="tabs">
@@ -14,7 +14,7 @@ export function RightPanel({ tab, setTab, tick, ...p }: Common & { tab: PanelTab
         ))}
         <button className="round quiet close" onClick={() => setTab(null)} aria-label="Close panel"><Icon name="x" /></button>
       </div>
-      {tab === "computer" ? <ComputerTab {...p} tick={tick} /> : tab === "pages" ? <PagesTab key={p.bot.id} {...p} /> : <DetailsTab key={p.bot.id} {...p} />}
+      {tab === "computer" ? <ComputerTab {...p} tick={tick} /> : tab === "pages" ? <PagesTab key={p.bot.id} {...p} openId={pageId} onOpened={onPageOpened} /> : <DetailsTab key={p.bot.id} {...p} />}
     </aside>
   );
 }
@@ -137,11 +137,13 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
 
 // ---------------------------------------------------------------- Pages
 
-function PagesTab({ bot, detail, refresh, onError }: Common) {
+function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & { openId?: string | null; onOpened?: () => void }) {
   const [open, setOpen] = useState<any>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: "", content: "" });
   const load = (id: string) => api("GET", `/api/pages/${id}`).then((p) => { setOpen(p); setEditing(false); }).catch((e) => onError(e.message));
+  // A Page found by a search, or picked on Today, opens straight away.
+  useEffect(() => { if (openId) { void load(openId); onOpened?.(); } }, [openId]); // eslint-disable-line
   // A Bot may rewrite the open Page while it is on screen: follow it unless the user is editing.
   const updated = detail.pages.find((p) => p.id === open?.id)?.updated;
   useEffect(() => { if (open && updated && updated !== open.updated && !editing) void load(open.id); }, [updated]); // eslint-disable-line

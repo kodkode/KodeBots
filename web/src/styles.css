@@ -492,3 +492,52 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .settings nav button, .tabs button:not(.close), .seg button { font-size: 14px; }
 .settings nav button.on, .tabs button.on, .seg button.on { color: var(--text); }
 .fold > summary { font-size: 14px; }
+
+/* Steps folded into one line (2026-11-27): "6 steps  Thought ×3 · Ran a command ×2", opening to the detail. */
+.stepfold { align-self: stretch; font-size: 14px; color: var(--muted); padding-left: 4px; }
+.stepfold-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.stepfold-head { border: 0; background: none; padding: 0; display: flex; gap: 8px; align-items: baseline; min-width: 0; color: inherit; text-align: left; }
+.stepfold-head::before { content: "›"; display: inline-block; transition: transform 0.12s; color: var(--faint); }
+.stepfold.open .stepfold-head::before { transform: rotate(90deg); }
+.stepfold-head:hover .stepfold-count { color: var(--text); }
+.stepfold-count { flex: none; }
+.stepfold-outline { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.stepfold-line .link { flex: none; font-size: 13px; }
+.stepfold-body { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px 5px; padding-left: 10px; border-left: 2px solid var(--line); }
+.msg.found { outline: 2px solid var(--mention); outline-offset: 2px; transition: outline-color 0.6s; }
+
+/* Search results in the palette: where, who and when, then the words around what was found. */
+.palette-section { font-size: 12px; color: var(--muted); padding: 10px 10px 4px; }
+.palette-list button.found-row { grid-template-columns: 24px auto minmax(0, 1fr); row-gap: 3px; }
+.palette-snippet { grid-column: 2 / -1; white-space: normal; overflow-wrap: anywhere; font-weight: 400; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.palette-snippet mark { background: color-mix(in srgb, var(--mention) 28%, transparent); color: var(--text); border-radius: 3px; padding: 0 1px; }
+
+/* Today */
+.today-link .today-icon { width: 34px; height: 34px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; color: var(--text); }
+.today-link { margin-bottom: 6px; }
+.compact .today-link .badge { display: none; }
+.chat header .title.static { cursor: default; }
+.chat header .title.static:hover { background: transparent; }
+.today-col { gap: 0; padding-bottom: 40px; }
+.today-head { padding: 18px 0 8px; }
+.today-head h1 { font-size: 26px; font-weight: 650; margin: 0 0 4px; letter-spacing: -0.01em; }
+.today-head p { margin: 0; }
+.today-head .warn { color: var(--warn); font-weight: 600; }
+.today-section { margin-top: 22px; display: flex; flex-direction: column; gap: 10px; }
+.today-section h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0; }
+.today-card { display: flex; flex-direction: column; gap: 6px; }
+.today-card .card.approval { margin: 0; }
+.today-who { border: 0; background: none; padding: 0; display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 550; align-self: flex-start; }
+.today-who .muted { font-weight: 400; }
+.today-list { display: flex; flex-direction: column; background: var(--surface); border-radius: 14px; padding: 4px; }
+.today-row { border: 0; background: none; border-radius: 11px; display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 9px 10px; width: 100%; }
+.today-row:hover { background: var(--raised); }
+.today-row > .avatar, .today-page { margin-top: 1px; flex: none; }
+.today-page { width: 28px; height: 28px; border-radius: 8px; background: var(--raised); display: grid; place-items: center; color: var(--muted); }
+.today-text { white-space: normal; display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.today-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.today-line strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-line .dot.unread { align-self: center; }
+.today-time { margin-left: auto; flex: none; font-size: 13px; padding-left: 8px; }
+.today-text .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; }
+.today-line .run-status { font-size: 12px; }

@@ -17,18 +17,21 @@ struct GroupChatView: View {
     private var items: [ChatItem] { model.groupItems[groupId] ?? [] }
 
     private struct Row: Identifiable {
-        let item: ChatItem
+        let entry: ChatEntry
         var stamp: Double?
         var speaker: Bot?
-        var id: String { item.id }
+        var item: ChatItem { entry.first }
+        var id: String { entry.id }
     }
-    /// The conversation with time stamps, and a Bot's name wherever the speaker changes.
+    /// The conversation with time stamps, and a Bot's name wherever the speaker changes. Runs of steps fold
+    /// into one line, as in a Bot's own chat.
     private var rows: [Row] {
         var out: [Row] = [], lastTs = 0.0, lastSpeaker = ""
-        for item in items {
-            var row = Row(item: item)
+        for entry in withSteps(items) {
+            let item = entry.first
+            var row = Row(entry: entry)
             if item.ts - lastTs > 30 * 60 * 1000 { row.stamp = item.ts }
-            lastTs = item.ts
+            lastTs = entry.last.ts
             let speaks = ["assistant", "tool", "thinking"].contains(item.kind)
             if speaks, lastSpeaker != item.botId { row.speaker = model.bots.first { $0.id == item.botId } }
             if speaks || item.kind == "user" { lastSpeaker = item.kind == "user" ? "" : item.botId }
@@ -62,7 +65,10 @@ struct GroupChatView: View {
                                 }
                                 .padding(.leading, 4).padding(.top, 4)
                             }
-                            ItemRow(item: row.item, bot: model.bots.first { $0.id == row.item.botId }).id(row.item.id)
+                            switch row.entry {
+                            case .item(let item): ItemRow(item: item, bot: model.bots.first { $0.id == item.botId }).id(item.id)
+                            case .steps(let steps): StepsRow(steps: steps, bot: model.bots.first { $0.id == steps[0].botId }).id(row.id)
+                            }
                         }
                         let working = members.filter(\.running)
                         if !working.isEmpty {

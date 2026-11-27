@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { api, type Settings, type State, type Template } from "./api.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type Bot, type Settings, type State, type Template } from "./api.ts";
 import { Avatar, COLORS, Icon, Modal, SHAPES, dollars } from "./ui.tsx";
 import { AvatarPicker, BotForm, type BotValues } from "./panels.tsx";
 
@@ -75,27 +75,72 @@ export function PrimaryIntro({ state, onClose, onPick, onCreate }: { state: Stat
 
 // ---------------------------------------------------------------- Search palette
 
-export function Palette({ state, onClose, onPick, onAction }: {
-  state: State; onClose: () => void; onPick: (botId: string) => void; onAction: (m: "new" | "settings" | "connectors") => void;
+export type Found = { kind: "message"; botId: string; groupId: string; itemId: string } | { kind: "page"; botId: string; pageId: string };
+type Hit = { id: string; bot_id: string; group_id?: string; ts?: number; updated?: number; kind?: string; origin?: string; title?: string; snippet: string };
+
+/** The words found, marked inside a snippet. */
+function Marked({ text, q }: { text: string; q: string }) {
+  const at = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (at < 0) return <>{text}</>;
+  return <>{text.slice(0, at)}<mark>{text.slice(at, at + q.length)}</mark>{text.slice(at + q.length)}</>;
+}
+const shortDay = (ts: number) => new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" });
+
+export function Palette({ state, onClose, onPick, onAction, onFound }: {
+  state: State; onClose: () => void; onPick: (botId: string) => void; onAction: (m: "new" | "settings" | "connectors" | "today") => void; onFound: (f: Found) => void;
 }) {
   const [q, setQ] = useState("");
   const [index, setIndex] = useState(0);
-  const results = useMemo(() => {
+  // What the chats and Pages hold is asked of the Mac a moment after typing stops; an answer to an older
+  // query that arrives late is dropped.
+  const [found, setFound] = useState<{ q: string; messages: Hit[]; pages: Hit[] }>({ q: "", messages: [], pages: [] });
+  const asked = useRef("");
+  useEffect(() => {
+    const needle = q.trim();
+    asked.current = needle;
+    if (needle.length < 2) { setFound({ q: needle, messages: [], pages: [] }); return; }
+    const t = setTimeout(() => {
+      api("GET", `/api/search?q=${encodeURIComponent(needle)}`).then((r) => { if (asked.current === needle) setFound({ q: needle, messages: r.messages, pages: r.pages }); }).catch(() => {});
+    }, 180);
+    return () => clearTimeout(t);
+  }, [q]);
+  const botName = (id: string) => state.bots.find((b) => b.id === id)?.name.trim() ?? "Deleted Bot";
+  const groupName = (id: string) => state.groups.find((g) => g.id === id)?.name ?? "Group chat";
+  type Row = { key: string; label: string; hint: string; bot?: Bot; section?: string; snippet?: string; run: () => void };
+  const results = useMemo<Row[]>(() => {
     const needle = q.trim().toLowerCase();
-    const bots = state.bots.filter((b) => !needle || b.name.toLowerCase().includes(needle) || b.job.toLowerCase().includes(needle))
+    const bots: Row[] = state.bots.filter((b) => !needle || b.name.toLowerCase().includes(needle) || b.job.toLowerCase().includes(needle))
       .map((b) => ({ key: b.id, label: b.name.trim(), hint: b.preview || b.job.split("\n")[0], bot: b, run: () => onPick(b.id) }));
-    const actions = [
+    const actions: Row[] = [
+      { key: "today", label: "Today", hint: "What waits for you, routine runs, latest replies", run: () => onAction("today") },
       { key: "new", label: "New Bot", hint: "Create a Bot", run: () => onAction("new") },
       { key: "apps", label: "Connect apps", hint: "Add or manage connectors", run: () => onAction("connectors") },
       { key: "settings", label: "Settings", hint: "Appearance, Auto Review, keys, usage", run: () => onAction("settings") },
-    ].filter((a) => !needle || a.label.toLowerCase().includes(needle)).map((a) => ({ ...a, bot: undefined }));
-    return [...bots, ...actions];
-  }, [q, state.bots]); // eslint-disable-line
+    ].filter((a) => !needle || a.label.toLowerCase().includes(needle));
+    const live = found.q.toLowerCase() === needle;
+    const messages: Row[] = (live ? found.messages : []).filter((m) => state.bots.some((b) => b.id === m.bot_id) || m.group_id).map((m, i) => {
+      const where = m.group_id ? groupName(m.group_id) : botName(m.bot_id);
+      const who = m.kind === "user" ? "You" : m.kind === "handoff" ? "Between Bots" : botName(m.bot_id);
+      return {
+        key: "m" + m.id, label: where, hint: who === where ? shortDay(m.ts!) : `${who} · ${shortDay(m.ts!)}`, snippet: m.snippet, section: i === 0 ? "In chats" : undefined,
+        bot: m.group_id ? undefined : state.bots.find((b) => b.id === m.bot_id),
+        run: () => onFound({ kind: "message", botId: m.bot_id, groupId: m.group_id ?? "", itemId: m.id }),
+      };
+    });
+    const pages: Row[] = (live ? found.pages : []).filter((p) => state.bots.some((b) => b.id === p.bot_id)).map((p, i) => ({
+      key: "p" + p.id, label: p.title ?? "Page", hint: `${botName(p.bot_id)} · ${shortDay(p.updated!)}`, snippet: p.snippet, section: i === 0 ? "In Pages" : undefined,
+      bot: state.bots.find((b) => b.id === p.bot_id), run: () => onFound({ kind: "page", botId: p.bot_id, pageId: p.id }),
+    }));
+    return [...bots, ...actions, ...messages, ...pages];
+  }, [q, state.bots, state.groups, found]); // eslint-disable-line
   useEffect(() => setIndex(0), [q]);
+  useEffect(() => { document.querySelector(".palette-list .active")?.scrollIntoView({ block: "nearest" }); }, [index]);
+  const needle = q.trim();
+  const searching = needle.length >= 2 && found.q !== needle;
   return (
     <div className="overlay top" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="palette" role="dialog" aria-label="Search">
-        <input autoFocus value={q} placeholder="Search Bots and actions" onChange={(e) => setQ(e.target.value)}
+        <input autoFocus value={q} placeholder="Search Bots, chats and Pages" onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") onClose();
             else if (e.key === "ArrowDown") { e.preventDefault(); setIndex((i) => Math.min(i + 1, results.length - 1)); }
@@ -103,13 +148,16 @@ export function Palette({ state, onClose, onPick, onAction }: {
             else if (e.key === "Enter") results[index]?.run();
           }} />
         <div className="palette-list">
-          {results.map((r, i) => (
-            <button key={r.key} className={i === index ? "active" : ""} onMouseEnter={() => setIndex(i)} onClick={r.run}>
+          {results.map((r, i) => [
+            r.section ? <div className="palette-section" key={"s" + r.key}>{r.section}</div> : null,
+            <button key={r.key} className={(i === index ? "active" : "") + (r.snippet !== undefined ? " found-row" : "")} onMouseEnter={() => setIndex(i)} onClick={r.run}>
               {r.bot ? <Avatar bot={r.bot} size={24} /> : <span className="palette-dot" />}
               <span>{r.label}</span><span className="muted clamp1">{r.hint}</span>
-            </button>
-          ))}
-          {results.length === 0 && <p className="muted small pad">Nothing found.</p>}
+              {r.snippet !== undefined && <span className="palette-snippet"><Marked text={r.snippet} q={needle} /></span>}
+            </button>,
+          ])}
+          {searching && <p className="muted small pad">Searching chats and Pages…</p>}
+          {results.length === 0 && !searching && <p className="muted small pad">Nothing found.</p>}
         </div>
       </div>
     </div>

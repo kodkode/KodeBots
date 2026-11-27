@@ -414,3 +414,82 @@ struct Connection: Codable, Equatable {
 
 /// The Mac's answer when this phone hands over, or takes back, its push address.
 struct PushResponse: Decodable { let push: Bool }
+
+/// Today: what waits for your OK, what ran without you in the last day, each Bot's latest reply, and the
+/// Pages written this week, with today's spending. Read-only; cards are answered as in a chat.
+struct TodayReport: Decodable {
+    struct Run: Decodable, Identifiable {
+        let ts: Double, status: String, summary: String, cost: Double?, routineId: String, name: String, botId: String
+        var id: String { "\(routineId)-\(ts)" }
+        enum CodingKeys: String, CodingKey { case ts, status, summary, cost, name, routineId = "routine_id", botId = "bot_id" }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            ts = c.number(.ts); status = c.text(.status); summary = c.text(.summary); name = c.text(.name)
+            routineId = c.text(.routineId); botId = c.text(.botId); cost = try? c.decodeIfPresent(Double.self, forKey: .cost)
+        }
+    }
+    struct Reply: Decodable, Identifiable {
+        let id: String, botId: String, ts: Double, unread: Bool, preview: String
+        enum CodingKeys: String, CodingKey { case id, ts, unread, preview, botId = "bot_id" }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.text(.id); botId = c.text(.botId); ts = c.number(.ts); preview = c.text(.preview)
+            unread = (try? c.decode(Bool.self, forKey: .unread)) ?? false
+        }
+    }
+    struct PageRow: Decodable, Identifiable {
+        let id: String, botId: String, title: String, updated: Double
+        enum CodingKeys: String, CodingKey { case id, title, updated, botId = "bot_id" }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.text(.id); botId = c.text(.botId); title = c.text(.title); updated = c.number(.updated)
+        }
+    }
+    let waiting: [ChatItem]
+    let runs: [Run]
+    let replies: [Reply]
+    let pages: [PageRow]
+    let spent: Double
+    let cap: Double
+    enum CodingKeys: String, CodingKey { case waiting, runs, replies, pages, spend }
+    enum SpendKeys: String, CodingKey { case today, cap }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        waiting = (try? c.decode(LenientList<ChatItem>.self, forKey: .waiting))?.values ?? []
+        runs = (try? c.decode(LenientList<Run>.self, forKey: .runs))?.values ?? []
+        replies = (try? c.decode(LenientList<Reply>.self, forKey: .replies))?.values ?? []
+        pages = (try? c.decode(LenientList<PageRow>.self, forKey: .pages))?.values ?? []
+        let s = try? c.nestedContainer(keyedBy: SpendKeys.self, forKey: .spend)
+        spent = s?.number(.today) ?? 0; cap = s?.number(.cap) ?? 0
+    }
+}
+
+/// What a search found in the chats and Pages, newest first, each with the words around the match.
+struct SearchReport: Decodable {
+    struct Message: Decodable, Identifiable {
+        let id: String, botId: String, groupId: String, ts: Double, kind: String, snippet: String
+        enum CodingKeys: String, CodingKey { case id, ts, kind, snippet, botId = "bot_id", groupId = "group_id" }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.text(.id); botId = c.text(.botId); groupId = c.text(.groupId); ts = c.number(.ts); kind = c.text(.kind); snippet = c.text(.snippet)
+        }
+    }
+    struct PageHit: Decodable, Identifiable {
+        let id: String, botId: String, title: String, updated: Double, snippet: String
+        enum CodingKeys: String, CodingKey { case id, title, updated, snippet, botId = "bot_id" }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.text(.id); botId = c.text(.botId); title = c.text(.title); updated = c.number(.updated); snippet = c.text(.snippet)
+        }
+    }
+    let q: String
+    let messages: [Message]
+    let pages: [PageHit]
+    enum CodingKeys: String, CodingKey { case q, messages, pages }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        q = c.text(.q)
+        messages = (try? c.decode(LenientList<Message>.self, forKey: .messages))?.values ?? []
+        pages = (try? c.decode(LenientList<PageHit>.self, forKey: .pages))?.values ?? []
+    }
+}

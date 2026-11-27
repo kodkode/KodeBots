@@ -23,6 +23,8 @@ struct BotsView: View {
     @FocusState private var searchFocused: Bool
     @State private var showHidden = false
     @StateObject private var dialogs = BotDialogs()
+    /// What the chats and Pages hold for the current search, asked of the Mac a moment after typing stops.
+    @State private var found: SearchReport?
 
     private var wanted: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
     /// What a search finds, hidden Bots included: looking for one by name is how you get it back.
@@ -43,8 +45,30 @@ struct BotsView: View {
                 LazyVStack(spacing: 0) {
                     if !wanted.isEmpty {
                         ForEach(matches) { row($0) }
-                        if matches.isEmpty { emptyNote }
+                        if let found, found.q.lowercased() == wanted {
+                            if !found.messages.isEmpty {
+                                SectionLabel("In chats").frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 2)
+                                ForEach(found.messages) { hit in
+                                    NavigationLink(value: hit.groupId.isEmpty ? Route.chat(hit.botId) : Route.group(hit.groupId)) { messageHit(hit) }
+                                        .buttonStyle(RowButtonStyle())
+                                }
+                            }
+                            if !found.pages.isEmpty {
+                                SectionLabel("In Pages").frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 2)
+                                ForEach(found.pages) { hit in
+                                    NavigationLink(value: Route.page(bot: hit.botId, id: hit.id)) { pageHit(hit) }
+                                        .buttonStyle(RowButtonStyle())
+                                }
+                            }
+                            if matches.isEmpty, found.messages.isEmpty, found.pages.isEmpty { emptyNote }
+                        } else if matches.isEmpty {
+                            Text(wanted.count < 2 ? "No Bot matches “\(query)”." : "Searching chats and Pages…").font(.reading).foregroundStyle(Theme.muted)
+                                .frame(maxWidth: .infinity).padding(.top, 60).padding(.horizontal, 30)
+                        }
                     } else {
+                        if !model.bots.isEmpty {
+                            NavigationLink(value: Route.today) { TodayRow(waiting: model.bots.filter(\.attention).count) }.buttonStyle(RowButtonStyle())
+                        }
                         if !pinned.isEmpty { tiles }
                         ForEach(model.groups) { group in
                             NavigationLink(value: Route.group(group.id)) { GroupRow(group: group) }.buttonStyle(RowButtonStyle())
@@ -72,6 +96,14 @@ struct BotsView: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.immediately)
+            .task(id: wanted) {
+                // Wait for typing to pause; a newer search cancels this one, so a late answer never replaces a newer one.
+                guard wanted.count >= 2 else { found = nil; return }
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let q = wanted.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) else { return }
+                let result = await model.fetch("/search?q=\(q)", as: SearchReport.self)
+                if !Task.isCancelled { found = result }
+            }
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .background(Theme.bg)
             .toolbar(.hidden, for: .navigationBar)
@@ -83,6 +115,7 @@ struct BotsView: View {
                 case .routine(let bot, let id): RoutineView(botId: bot, routineId: id)
                 case .page(let bot, let id): PageView(botId: bot, pageId: id)
                 case .group(let id): GroupChatView(groupId: id)
+                case .today: TodayView()
                 case .computer(let id): ComputerView(botId: id)
                 case .folder(let path): FolderView(path: path)
                 case .file(let path): FileView(path: path)
@@ -111,6 +144,17 @@ struct BotsView: View {
             #endif
         }
         .environmentObject(nav)
+    }
+
+    /// A message a search found: where it was said, who said it and when, then the words around the match.
+    private func messageHit(_ hit: SearchReport.Message) -> some View {
+        let bot = model.bots.first { $0.id == hit.botId }
+        let place = hit.groupId.isEmpty ? (bot?.name ?? "Deleted Bot") : (model.groups.first { $0.id == hit.groupId }?.name ?? "Group chat")
+        let who = hit.kind == "user" ? "You" : hit.kind == "handoff" ? "Between Bots" : (bot?.name ?? "")
+        return FoundRow(face: bot, title: place, detail: (who == place ? "" : who + " · ") + shortTime(hit.ts), snippet: hit.snippet, needle: wanted)
+    }
+    private func pageHit(_ hit: SearchReport.PageHit) -> some View {
+        FoundRow(face: nil, title: hit.title, detail: (model.bots.first { $0.id == hit.botId }?.name ?? "") + " · " + shortTime(hit.updated), snippet: hit.snippet, needle: wanted)
     }
 
     private func row(_ bot: Bot) -> some View {
@@ -160,7 +204,7 @@ struct BotsView: View {
             if searching {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
-                    TextField("Search Bots", text: $query).focused($searchFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Search Bots, chats and Pages", text: $query).focused($searchFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.search).font(.callout)
                 }
                 .padding(.horizontal, 16).frame(height: 46)
@@ -173,7 +217,7 @@ struct BotsView: View {
     }
 
     @ViewBuilder private var emptyNote: some View {
-        let text = !wanted.isEmpty ? "No Bot matches “\(query)”."
+        let text = !wanted.isEmpty ? "Nothing matches “\(query)”."
             : model.online ? "No Bots yet. Tap + to create your first one."
             : "Looking for your Mac…"
         Text(text).font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
@@ -327,3 +371,36 @@ struct BotRow: View {
     }
 }
 
+
+/// A search result: a face (or a page icon), where and when, and the found words in bold within their sentence.
+struct FoundRow: View {
+    let face: Bot?
+    let title: String
+    let detail: String
+    let snippet: String
+    let needle: String
+
+    private var marked: Text {
+        guard let range = snippet.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) else { return Text(snippet) }
+        return Text(snippet[..<range.lowerBound]) + Text(snippet[range]).fontWeight(.semibold).foregroundStyle(Theme.text) + Text(snippet[range.upperBound...])
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            if let face { BotAvatar(bot: face, size: 36) } else {
+                Image(systemName: "doc.text").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.muted)
+                    .frame(width: 36, height: 36).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(title).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).layoutPriority(1)
+                    Text(detail).font(.footnote).foregroundStyle(Theme.faint).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                marked.font(.small).foregroundStyle(Theme.muted).lineLimit(3).multilineTextAlignment(.leading)
+            }
+        }
+        .padding(.horizontal, 22).padding(.vertical, 12)
+        .contentShape(Rectangle())
+    }
+}

@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState } from "react";
+import { api, type Bot, type Item, type State } from "./api.ts";
+import { Avatar, Icon, dollars } from "./ui.tsx";
+import { ItemView } from "./chat.tsx";
+
+type Run = { ts: number; status: string; summary: string; cost: number | null; routine_id: string; name: string; bot_id: string };
+type Reply = { id: string; bot_id: string; ts: number; unread: boolean; preview: string };
+type PageRow = { id: string; bot_id: string; title: string; updated: number };
+type TodayData = { waiting: Item[]; runs: Run[]; replies: Reply[]; pages: PageRow[]; spend: { today: number; cap: number } };
+
+const clock = (ts: number) => {
+  const d = new Date(ts), now = new Date();
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  return d.toDateString() === y.toDateString() ? `Yesterday ${time}` : d.toLocaleDateString([], { month: "short", day: "numeric" });
+};
+const RUN_STATUS: Record<string, string> = { done: "Done", error: "Failed", stopped: "Stopped", skipped: "Skipped" };
+
+/** One place for the start of the day: what waits for your OK, what ran without you in the last 24 hours,
+ *  each Bot's latest reply, and the Pages written this week. Everything opens where it lives. */
+export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
+  state: State; tick: number; openBot: (id: string, itemId?: string) => void; openGroup: (id: string) => void;
+  openPage: (botId: string, pageId: string) => void; onError: (m: string) => void;
+}) {
+  const [data, setData] = useState<TodayData | null>(null);
+  const first = useRef(true);
+  // Anything that changes what this shows (a card answered, a reply, a routine finishing) bumps `tick`;
+  // a burst of them reloads once.
+  useEffect(() => {
+    const t = setTimeout(() => api<TodayData>("GET", "/api/today").then(setData).catch((e) => onError(e.message)), first.current ? 0 : 400);
+    first.current = false;
+    return () => clearTimeout(t);
+  }, [tick]); // eslint-disable-line
+  const bot = (id: string) => state.bots.find((b) => b.id === id);
+  const who = (b: Bot | undefined, ts: number, onClick: () => void) => (
+    <button className="today-who" onClick={onClick}>{b && <Avatar bot={b} size={20} />}<span>{b?.name.trim() ?? "Deleted Bot"}</span><span className="muted">{clock(ts)}</span></button>
+  );
+  const now = new Date();
+  const waiting = data?.waiting.filter((i) => bot(i.bot_id)) ?? [];
+  const share = data && data.spend.cap > 0 ? data.spend.today / data.spend.cap : 0;
+
+  return (
+    <main className="chat today">
+      <header>
+        <span className="spacer" />
+        <span className="title static"><Icon name="sun" size={18} /><span>Today</span></span>
+        <span className="spacer right" />
+      </header>
+      <div className="transcript">
+        <div className="column today-col">
+          <div className="today-head">
+            <h1>{now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</h1>
+            {data && (
+              <p className="muted">
+                {waiting.length ? `${waiting.length} waiting for your OK` : "Nothing is waiting for your OK"}
+                {` · ${data.runs.length} routine run${data.runs.length === 1 ? "" : "s"} in the last day`}
+                {" · "}<span className={share >= 0.8 ? "warn" : ""}>{dollars(data.spend.today)} spent today{data.spend.cap > 0 ? ` of ${dollars(data.spend.cap)}` : ""}</span>
+              </p>
+            )}
+          </div>
+          {!data && <p className="muted">Loading…</p>}
+
+          {waiting.length > 0 && (
+            <section className="today-section">
+              <h3>Needs your OK</h3>
+              {waiting.map((i) => (
+                <div className="today-card" key={i.id}>
+                  {who(bot(i.bot_id), i.ts, () => (i.group_id ? openGroup(i.group_id) : openBot(i.bot_id)))}
+                  <ItemView item={i} bot={bot(i.bot_id)!} onError={onError} openPages={() => {}} />
+                </div>
+              ))}
+            </section>
+          )}
+
+          {data && data.runs.length > 0 && (
+            <section className="today-section">
+              <h3>Routines, last 24 hours</h3>
+              <div className="today-list">
+                {data.runs.map((r) => {
+                  const b = bot(r.bot_id);
+                  return (
+                    <button className="today-row" key={r.routine_id + r.ts} onClick={() => openBot(r.bot_id)}>
+                      {b ? <Avatar bot={b} size={28} /> : <span className="palette-dot" />}
+                      <span className="today-text">
+                        <span className="today-line">
+                          <strong>{r.name}</strong><span className="muted">· {b?.name.trim() ?? "Deleted Bot"}</span>
+                          <span className={"run-status " + r.status}>{RUN_STATUS[r.status] ?? r.status}</span>
+                          <span className="today-time muted">{r.cost != null ? `${dollars(r.cost)} · ` : ""}{clock(r.ts)}</span>
+                        </span>
+                        {r.summary && <span className="muted clamp2">{r.summary}</span>}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {data && data.replies.length > 0 && (
+            <section className="today-section">
+              <h3>Latest replies</h3>
+              <div className="today-list">
+                {data.replies.filter((r) => bot(r.bot_id)).map((r) => {
+                  const b = bot(r.bot_id)!;
+                  return (
+                    <button className="today-row" key={r.id} onClick={() => openBot(r.bot_id, r.id)}>
+                      <Avatar bot={b} size={28} />
+                      <span className="today-text">
+                        <span className="today-line">
+                          <strong>{b.name.trim()}</strong>
+                          {r.unread && <span className="dot unread" title="Unread" />}
+                          <span className="today-time muted">{clock(r.ts)}</span>
+                        </span>
+                        <span className="muted clamp2">{r.preview}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {data && data.pages.length > 0 && (
+            <section className="today-section">
+              <h3>Pages this week</h3>
+              <div className="today-list">
+                {data.pages.filter((p) => bot(p.bot_id)).map((p) => {
+                  const b = bot(p.bot_id)!;
+                  return (
+                    <button className="today-row" key={p.id} onClick={() => openPage(p.bot_id, p.id)}>
+                      <span className="today-page"><Icon name="file" size={16} /></span>
+                      <span className="today-text">
+                        <span className="today-line"><strong>{p.title}</strong><span className="muted">· {b.name.trim()}</span><span className="today-time muted">{clock(p.updated)}</span></span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {data && !waiting.length && !data.runs.length && !data.replies.length && !data.pages.length && (
+            <p className="muted">A quiet day so far: no routine has run and no Bot has replied in the last 24 hours.</p>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}

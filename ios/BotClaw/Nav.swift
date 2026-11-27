@@ -8,6 +8,8 @@ enum Route: Hashable {
     case routine(bot: String, id: String?)
     case page(bot: String, id: String)
     case group(String)
+    /// What waits for you, what ran without you, the latest replies and Pages.
+    case today
     /// A Bot's computer: its browser and the workspace.
     case computer(String)
     /// A folder or a file of the workspace, by its path inside it.

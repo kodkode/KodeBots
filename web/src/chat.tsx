@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
-import { Pictures, isImageName, Avatar, Icon, Md, timeLabel } from "./ui.tsx";
+import { Pictures, isImageName, Avatar, Icon, Md, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
 
 const TOOL_LABEL: Record<string, string> = {
@@ -13,6 +13,66 @@ const TOOL_LABEL: Record<string, string> = {
 const DECIDED: Record<string, string> = { once: "Allowed", always: "Always allowed", deny: "Denied", expired: "Expired", stopped: "Stopped", auto: "Auto-approved" };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// A Bot's working steps (thinking, tool calls, approvals already decided) come in runs between messages. A run
+// of two or more shows as one "N steps" line that opens to the detail. What still needs you, or should not be
+// missed, stays out of the fold: a pending card is never a step, and a step still running or one that did not
+// finish shows under the line, as do pictures a step made and the "Open" link of a Page it wrote.
+const isStep = (i: Item) => i.kind === "thinking" || i.kind === "tool" || (i.kind === "approval" && i.data.status !== "pending");
+export type Entry = { item: Item } | { steps: Item[] };
+export function withSteps(items: Item[]): Entry[] {
+  const out: Entry[] = [];
+  for (const item of items) {
+    const last = out[out.length - 1];
+    if (isStep(item) && last && "steps" in last && last.steps[0].bot_id === item.bot_id) last.steps.push(item);
+    else out.push(isStep(item) ? { steps: [item] } : { item });
+  }
+  return out.map((e) => ("steps" in e && e.steps.length === 1 ? { item: e.steps[0] } : e));
+}
+const stepLabel = (i: Item) =>
+  i.kind === "thinking" ? "Thought" : i.kind === "approval" ? DECIDED[i.data.status] ?? i.data.status
+    : i.data.status === "running" ? "Working" : i.data.status === "error" ? "Did not finish" : TOOL_LABEL[i.data.tool] ?? i.data.tool;
+
+export function StepGroup({ steps, bot, onError, openPages }: { steps: Item[]; bot: Bot; onError: (m: string) => void; openPages: () => void }) {
+  const [open, setOpen] = useState(false);
+  const counts = new Map<string, number>();
+  for (const st of steps) { const l = stepLabel(st); counts.set(l, (counts.get(l) ?? 0) + 1); }
+  const outline = [...counts].map(([l, n]) => (n > 1 ? `${l} ×${n}` : l)).join(" · ");
+  const loose = open ? [] : steps.filter((st) => st.kind === "tool" && (st.data.status === "running" || st.data.status === "error"));
+  const pages = open ? [] : steps.filter((st, i) => st.kind === "tool" && st.data.tool === "page_save" && st.data.status === "done"
+    && !steps.slice(i + 1).some((later) => later.kind === "tool" && later.data.tool === "page_save" && later.data.summary === st.data.summary)); // a Page written twice: one link
+  const pics: string[] = open ? [] : steps.flatMap((st) => (st.kind === "tool" ? st.data.pics ?? [] : []));
+  return (
+    <>
+      <div className={"stepfold" + (open ? " open" : "")}>
+        <div className="stepfold-line">
+          <button className="stepfold-head" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Hide the steps" : "Show the steps"}>
+            <span className="stepfold-count">{steps.length} steps</span><span className="stepfold-outline">{outline}</span>
+          </button>
+          {pages.map((pg) => <button key={pg.id} className="link" onClick={openPages}>Open {pg.data.summary || "the Page"}</button>)}
+        </div>
+        {open && <div className="stepfold-body">{steps.map((st) => <ItemView key={st.id} item={st} bot={bot} onError={onError} openPages={openPages} />)}</div>}
+      </div>
+      {loose.map((st) => <ItemView key={st.id} item={st} bot={bot} onError={onError} openPages={openPages} />)}
+      {pics.length > 0 && <Pictures paths={pics} />}
+    </>
+  );
+}
+
+/** After a search: scroll the found message into the middle and mark it for a moment. */
+export function useFocusItem(scroller: React.RefObject<HTMLDivElement | null>, stick: React.MutableRefObject<boolean>, focus: string | null | undefined, ready: unknown, done?: () => void) {
+  useEffect(() => {
+    if (!focus) return;
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(focus)}"]`);
+    if (!el) return;
+    stick.current = false;
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("found");
+    const t = setTimeout(() => el.classList.remove("found"), 2400);
+    done?.();
+    return () => clearTimeout(t);
+  }, [focus, ready]); // eslint-disable-line
+}
+
 // Tint @mentions in plain message text.
 function withMentions(text: string) {
   return text.split(/(@[\w-]+)/g).map((part, i) => (/^@[\w-]+$/.test(part) ? <span key={i} className="mention">{part}</span> : part));
@@ -23,7 +83,7 @@ export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: B
   switch (item.kind) {
     case "user":
       return (
-        <div className={"msg user" + (d.origin !== "chat" ? " auto" : "")}>
+        <div className={"msg user" + (d.origin !== "chat" ? " auto" : "")} data-item={item.id}>
           {d.origin === "routine" && <div className="tag">Routine · {d.routineName}</div>}
           {d.origin === "webhook" && <div className="tag">Webhook · {d.routineName}</div>}
           {d.origin === "bot" && <div className="tag">From {d.from}</div>}
@@ -34,10 +94,10 @@ export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: B
         </div>
       );
     case "assistant":
-      return <><div className="msg bot"><Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}</>;
+      return <><div className="msg bot" data-item={item.id}><Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}</>;
     case "handoff":
       return (
-        <div className="msg bot handoff">
+        <div className="msg bot handoff" data-item={item.id}>
           <div className="tag">{d.to ? `Sent to ${d.to}` : `Answer from ${d.from}`}</div>
           {d.text}
         </div>
@@ -201,9 +261,10 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
 type Attachment = { path: string; name: string; image: boolean };
 type Suggestion = { kind: string; name: string; insert: string; hint: string };
 
-export function Chat({ bot, detail, state, stream, panel, setPanel, onError, refresh }: {
+export function Chat({ bot, detail, state, stream, panel, setPanel, onError, refresh, focus, onFocused }: {
   bot: Bot; detail: Detail; state: State; stream: { text: string; thinking: string; activity: string };
   panel: PanelTab | null; setPanel: (p: PanelTab | null) => void; onError: (m: string) => void; refresh: () => Promise<void>;
+  focus?: string | null; onFocused?: () => void;
 }) {
   const [draft, setDraft] = useState(() => sessionStorage.getItem(`draft.${bot.id}`) ?? "");
   const [files, setFiles] = useState<Attachment[]>([]);
@@ -222,12 +283,8 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [detail.items, stream]);
-  useEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 200) + "px";
-  }, [draft]);
+  useFocusItem(scroller, stick, focus, detail.items.length, onFocused);
+  useAutoGrow(input, draft);
   useEffect(() => () => recog.current?.stop(), []);
 
   const suggestions = useMemo<Suggestion[]>(() => {
@@ -319,10 +376,13 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
               <p className="muted">Give {bot.name.trim()} one job in your first message: what you want back, where to look, and when to check with you. Ask it to remember how you like the work done.</p>
             </div>
           )}
-          {detail.items.map((item) => {
-            const stamp = item.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + item.id}>{timeLabel(item.ts)}</div> : null;
-            lastTs = item.ts;
-            return [stamp, <ItemView key={item.id} item={item} bot={bot} onError={onError} openPages={() => setPanel("pages")} />];
+          {withSteps(detail.items).map((e) => {
+            const first = "item" in e ? e.item : e.steps[0];
+            const stamp = first.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + first.id}>{timeLabel(first.ts)}</div> : null;
+            lastTs = "item" in e ? e.item.ts : e.steps[e.steps.length - 1].ts;
+            return [stamp, "item" in e
+              ? <ItemView key={e.item.id} item={e.item} bot={bot} onError={onError} openPages={() => setPanel("pages")} />
+              : <StepGroup key={"steps" + first.id} steps={e.steps} bot={bot} onError={onError} openPages={() => setPanel("pages")} />];
           })}
           {stream.text && <div className="msg bot"><Md>{stream.text}</Md></div>}
           {bot.running && !stream.text && !waiting && (

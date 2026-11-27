@@ -135,6 +135,21 @@ function botSummary(b: BotRow) {
   };
 }
 
+/** A short stretch of text around the first place `needle` occurs, for a search result. */
+function snippet(text: string, needle: string, before = 50, after = 130) {
+  const flat = text.replace(/```[^]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
+  const at = flat.toLowerCase().indexOf(needle.toLowerCase());
+  if (at < 0) return flat.slice(0, before + after) + (flat.length > before + after ? "…" : "");
+  let start = Math.max(0, at - before);
+  let end = Math.min(flat.length, at + needle.length + after);
+  // Start and end on whole words.
+  if (start > 0) { const sp = flat.indexOf(" ", start); if (sp >= 0 && sp < at) start = sp + 1; }
+  if (end < flat.length) { const sp = flat.lastIndexOf(" ", end); if (sp > at + needle.length) end = sp; }
+  return (start > 0 ? "…" : "") + flat.slice(start, end) + (end < flat.length ? "…" : "");
+}
+/** SQL LIKE pattern for text containing `q`, with LIKE's own wildcards taken literally (used with ESCAPE '\'). */
+const containing = (q: string) => "%" + q.replace(/[\\%_]/g, (c) => "\\" + c) + "%";
+
 /** Who is asking: this Mac's own browser tab, or a paired phone. A few routes answer a phone more narrowly. */
 export type Caller = { via: "web" } | { via: "phone"; device: { id: string; name: string } };
 /** A route may answer with bytes (a picture) instead of JSON. */
@@ -239,6 +254,39 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     run("DELETE FROM conversations WHERE bot_id = ?", m[1]);
     run("DELETE FROM bots WHERE id = ?", m[1]);
     return {};
+  }],
+  // Search inside chats and Pages: what was said (by you, a Bot, or one Bot to another) and what Pages hold.
+  // Tool output and the Bots' own thinking are left out. Newest first; the phone gets the same answer.
+  ["search", "GET", /^\/api\/search$/, (_m, _req, url) => {
+    const q = (url.searchParams.get("q") ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
+    if (q.length < 2) return { q, messages: [], pages: [] };
+    const like = containing(q);
+    const messages = all(`SELECT i.id, i.bot_id, i.group_id, i.ts, i.kind, json_extract(i.data, '$.text') AS text, json_extract(i.data, '$.origin') AS origin
+      FROM items i WHERE i.kind IN ('user', 'assistant', 'handoff') AND json_extract(i.data, '$.text') LIKE ? ESCAPE '\\'
+      ORDER BY i.ts DESC LIMIT 30`, like)
+      .map((r) => ({ id: r.id, bot_id: r.bot_id, group_id: r.group_id, ts: r.ts, kind: r.kind, origin: r.origin ?? "", snippet: snippet(String(r.text ?? ""), q) }));
+    const pages = all("SELECT id, bot_id, title, content, updated FROM pages WHERE title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' ORDER BY updated DESC LIMIT 15", like, like)
+      .map((p) => ({ id: p.id, bot_id: p.bot_id, title: p.title, updated: p.updated, snippet: snippet(String(p.content), q, 40, 110) }));
+    return { q, messages, pages };
+  }],
+  // Today: what waits for you, what ran without you in the last day, each Bot's latest reply, and fresh Pages.
+  ["today", "GET", /^\/api\/today$/, (_m, _req, _url, who) => {
+    const day = Date.now() - 24 * 3600_000;
+    const visible = new Set(all<{ id: string }>("SELECT id FROM bots").map((b) => b.id));
+    const waiting = all("SELECT * FROM items WHERE kind IN ('approval', 'secure_form') AND json_extract(data, '$.status') = 'pending' ORDER BY ts")
+      .filter((i) => visible.has(i.bot_id))
+      .map((i) => ({ id: i.id, bot_id: i.bot_id, conv_id: i.conv_id, ts: i.ts, kind: i.kind, group_id: i.group_id, data: JSON.parse(i.data) }));
+    const runs = all(`SELECT rr.ts, rr.status, rr.summary, rr.cost, r.id AS routine_id, r.name, r.bot_id FROM routine_runs rr
+      JOIN routines r ON r.id = rr.routine_id WHERE rr.ts > ? ORDER BY rr.ts DESC LIMIT 30`, day)
+      .map((r) => ({ ...r, summary: snippet(String(r.summary ?? ""), "", 0, 260) }));
+    const replies = all<BotRow>("SELECT * FROM bots WHERE hidden = 0").flatMap((b) => {
+      const last = get("SELECT id, ts, data FROM items WHERE bot_id = ? AND group_id = '' AND kind = 'assistant' AND ts > ? ORDER BY ts DESC, rowid DESC LIMIT 1", b.id, day);
+      if (!last) return [];
+      const text = String(JSON.parse(last.data).text ?? "");
+      return [{ id: last.id, bot_id: b.id, ts: last.ts, unread: last.ts > b.read_at, preview: snippet(text, "", 0, 220) }];
+    }).sort((a, b) => b.ts - a.ts);
+    const pages = all("SELECT id, bot_id, title, updated FROM pages WHERE updated > ? ORDER BY updated DESC LIMIT 8", Date.now() - 7 * 24 * 3600_000);
+    return { waiting: who.via === "phone" ? waiting.map(trimForPhone) : waiting, runs, replies, pages, spend: { today: spentToday(), cap: capDollars() } };
   }],
   ["usage", "GET", /^\/api\/usage$/, () => {
     const since = new Date(Date.now() - 6 * 86400_000);

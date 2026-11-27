@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useState, useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Bot } from "./api.ts";
@@ -70,6 +70,7 @@ const ICONS: Record<string, ReactNode> = {
   key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 8-8M16 7l2.500 2.500" /></>,
   chat: <path d="M5 5.500h14a1.500 1.500 0 0 1 1.500 1.500v9a1.500 1.500 0 0 1-1.500 1.500h-7l-4.500 3.500v-3.500H5A1.500 1.500 0 0 1 3.500 16V7A1.500 1.500 0 0 1 5 5.500Z" />,
   sidebar: <><rect x="3" y="4.500" width="18" height="15" rx="2.500" /><path d="M9 4.500v15" /></>,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4" /></>,
 };
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
   return (
@@ -77,6 +78,27 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
       {ICONS[name]}
     </svg>
   );
+}
+
+/** A message box that starts at one line and grows with what is typed, up to about a third of the window.
+ *  Measured again whenever its width changes too: measured once while the window was still narrow, an empty
+ *  box would otherwise keep the height its wrapped placeholder had. */
+export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, value: string) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = "";
+      if (!el.value) return; // one row, as the rows attribute says; a long placeholder must not stretch it
+      el.style.height = Math.min(el.scrollHeight + 1, Math.max(120, Math.round(window.innerHeight * 0.3))) + "px";
+    };
+    fit();
+    let width = el.clientWidth;
+    const watch = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit(); } });
+    watch.observe(el);
+    window.addEventListener("resize", fit);
+    return () => { watch.disconnect(); window.removeEventListener("resize", fit); };
+  }, [ref, value]);
 }
 
 export function Modal({ title, wide, onClose, children }: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {

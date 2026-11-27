@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type GroupChat, type Item, type State } from "./api.ts";
-import { Avatar, Icon, Modal, timeLabel } from "./ui.tsx";
-import { ItemView } from "./chat.tsx";
+import { Avatar, Icon, Modal, timeLabel, useAutoGrow } from "./ui.tsx";
+import { ItemView, StepGroup, useFocusItem, withSteps } from "./chat.tsx";
 
 export function NewGroup({ state, onClose, onCreated }: { state: State; onClose: () => void; onCreated: (id: string) => void }) {
   const [name, setName] = useState("");
@@ -32,8 +32,9 @@ export function NewGroup({ state, onClose, onCreated }: { state: State; onClose:
   );
 }
 
-export function GroupView({ group, items, state, onError, refresh, onDeleted }: {
+export function GroupView({ group, items, state, onError, refresh, onDeleted, focus, onFocused }: {
   group: GroupChat; items: Item[]; state: State; onError: (m: string) => void; refresh: () => Promise<void>; onDeleted: () => void;
+  focus?: string | null; onFocused?: () => void;
 }) {
   const [draft, setDraft] = useState("");
   const [mention, setMention] = useState<{ query: string; index: number } | null>(null);
@@ -43,7 +44,8 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted }: 
   const members = useMemo(() => group.memberIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is NonNullable<typeof b> => !!b), [group.memberIds, state.bots]);
   const byId = useMemo(() => new Map(state.bots.map((b) => [b.id, b])), [state.bots]);
   useEffect(() => { const el = scroller.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [items]);
-  useEffect(() => { const el = input.current; if (el) { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 200) + "px"; } }, [draft]);
+  useFocusItem(scroller, stick, focus, items.length, onFocused);
+  useAutoGrow(input, draft);
 
   const suggestions = useMemo(() => {
     if (!mention) return [];
@@ -87,14 +89,17 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted }: 
               <p className="muted">Write to the group. {members[0]?.name.trim()} answers unless you mention someone with @Name, or @everyone. Approval cards appear in each Bot's own chat.</p>
             </div>
           )}
-          {items.map((item) => {
+          {withSteps(items).map((e) => {
+            const item = "item" in e ? e.item : e.steps[0];
             const stamp = item.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + item.id}>{timeLabel(item.ts)}</div> : null;
-            lastTs = item.ts;
+            lastTs = "item" in e ? item.ts : e.steps[e.steps.length - 1].ts;
             const bot = byId.get(item.bot_id);
             const speaks = item.kind === "assistant" || item.kind === "tool" || item.kind === "thinking";
             const label = speaks && bot && lastSpeaker !== item.bot_id ? <div className="speaker" key={"s" + item.id}><Avatar bot={bot} size={18} />{bot.name.trim()}</div> : null;
             if (speaks || item.kind === "user") lastSpeaker = item.kind === "user" ? "" : item.bot_id;
-            return [stamp, label, <ItemView key={item.id} item={item} bot={bot ?? members[0]} onError={onError} openPages={() => {}} />];
+            return [stamp, label, "item" in e
+              ? <ItemView key={item.id} item={item} bot={bot ?? members[0]} onError={onError} openPages={() => {}} />
+              : <StepGroup key={"steps" + item.id} steps={e.steps} bot={bot ?? members[0]} onError={onError} openPages={() => {}} />];
           })}
           {working.length > 0 && <div className="activity"><span className="stack">{working.map((b) => <span className="bob" key={b.id}><Avatar bot={b} size={20} /></span>)}</span><span>{working.map((b) => b.name.trim()).join(", ")} working</span></div>}
         </div>

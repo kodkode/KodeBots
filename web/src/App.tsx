@@ -4,7 +4,8 @@ import { Avatar, Icon, Menu, type MenuItem } from "./ui.tsx";
 import { Chat } from "./chat.tsx";
 import { RightPanel, type PanelTab } from "./panels.tsx";
 import { Connectors } from "./connectors.tsx";
-import { NewBot, Palette, PrimaryIntro, SettingsDialog } from "./dialogs.tsx";
+import { NewBot, Palette, PrimaryIntro, SettingsDialog, type Found } from "./dialogs.tsx";
+import { Today } from "./today.tsx";
 import { GroupView, NewGroup } from "./group.tsx";
 
 type ModalName = "new" | "new-primary" | "new-group" | "settings" | "connectors" | "palette" | "primary" | null;
@@ -29,7 +30,16 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(() => localStorage.getItem("botclaw.selected"));
   const [detail, setDetail] = useState<Detail | null>(null);
   // A group chat can be open instead of a Bot. Opening one closes the other.
-  const [groupId, setGroupId] = useState<string | null>(null);
+  const [groupId, setGroupIdRaw] = useState<string | null>(null);
+  // The Today screen replaces the chat in the middle. Opening a Bot or a group leaves it; the app reopens on it
+  // if that is where you were.
+  const [today, setTodayRaw] = useState(() => localStorage.getItem("botclaw.view") === "today");
+  const setToday = (on: boolean) => { setTodayRaw(on); localStorage.setItem("botclaw.view", on ? "today" : ""); };
+  const setGroupId = (id: string | null) => { if (id) setToday(false); setGroupIdRaw(id); };
+  const [todayTick, setTodayTick] = useState(0);
+  // After a search or a tap on Today: the message to scroll to, and the Page to open in the panel.
+  const [focus, setFocus] = useState<string | null>(null);
+  const [pageTarget, setPageTarget] = useState<string | null>(null);
   const [groupItems, setGroupItems] = useState<Item[]>([]);
   const groupRef = useRef(groupId);
   groupRef.current = groupId;
@@ -113,6 +123,7 @@ export function App() {
       const e = JSON.parse(msg.data);
       const mine = e.botId === selectedRef.current;
       const bot = stateRef.current?.bots.find((b) => b.id === e.botId);
+      if (e.type === "status" || e.type === "item" || e.type === "spending") setTodayTick((t) => t + 1);
       if (e.type === "status") {
         soon();
         if (mine && !e.running) {
@@ -195,9 +206,17 @@ export function App() {
   }, [state?.bots]);
 
   if (!state) return <div className="empty">{error || "Loading…"}</div>;
-  const group = state.groups.find((g) => g.id === groupId) ?? null;
-  const bot = group ? null : state.bots.find((b) => b.id === selected) ?? null;
-  const openBot = (id: string) => { setGroupId(null); setSelected(id); };
+  const group = today ? null : state.groups.find((g) => g.id === groupId) ?? null;
+  const bot = group || today ? null : state.bots.find((b) => b.id === selected) ?? null;
+  const openBot = (id: string, itemId?: string) => { setGroupId(null); setToday(false); setSelected(id); setFocus(itemId ?? null); };
+  const openPage = (botId: string, pageId: string) => { openBot(botId); setPageTarget(pageId); setPanel("pages"); };
+  const onFound = (f: Found) => {
+    setModal(null);
+    if (f.kind === "page") openPage(f.botId, f.pageId);
+    else if (f.groupId) { setGroupId(f.groupId); setFocus(f.itemId); }
+    else openBot(f.botId, f.itemId);
+  };
+  const waitingCount = state.bots.filter((b) => b.attention).length;
   const act = (p: Promise<unknown>) => p.then(refresh).catch((e) => setError(e.message));
   const patch = (b: Bot, body: Record<string, unknown>) => act(api("PATCH", `/api/bots/${b.id}`, body));
 
@@ -228,7 +247,7 @@ export function App() {
     <span className={"face" + (b.running ? " busy" : "")}><Avatar bot={b} size={size} />{b.running && <span className="dot working" title="Working" />}</span>
   );
   const row = (b: Bot) => (
-    <button key={b.id} className={"bot-row" + (b.id === selected && !group ? " active" : "")} onClick={() => openBot(b.id)} onContextMenu={(e) => botMenu(b, e)} title={compact ? b.name : undefined}>
+    <button key={b.id} className={"bot-row" + (b.id === selected && !group && !today ? " active" : "")} onClick={() => openBot(b.id)} onContextMenu={(e) => botMenu(b, e)} title={compact ? b.name : undefined}>
       {face(b, 34)}
       <span className="bot-text">
         <span className="bot-line">
@@ -251,10 +270,15 @@ export function App() {
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 6, items: [{ label: "New Bot", onClick: () => setModal("new") }, { label: "New group chat", onClick: () => setModal("new-group") }] }); }}><Icon name="plus" /></button>
         </div>
         <nav>
+          <button className={"bot-row today-link" + (today ? " active" : "")} onClick={() => { setGroupId(null); setToday(true); }} title={compact ? "Today" : undefined}>
+            <span className="face today-icon"><Icon name="sun" size={18} /></span>
+            <span className="bot-text"><span className="bot-line"><span className="bot-name">Today</span>
+              <span className="bot-time">{waitingCount > 0 ? <span className="badge" title="Waiting for your OK">{waitingCount}</span> : null}</span></span></span>
+          </button>
           {groups.pinned.length > 0 && (
             <div className="tiles">
               {groups.pinned.map((b) => (
-                <button key={b.id} className={"tile" + (b.id === selected && !group ? " active" : "")} onClick={() => openBot(b.id)} onContextMenu={(e) => botMenu(b, e)}>
+                <button key={b.id} className={"tile" + (b.id === selected && !group && !today ? " active" : "")} onClick={() => openBot(b.id)} onContextMenu={(e) => botMenu(b, e)}>
                   <span className="tile-avatar">{face(b, compact ? 34 : 54)}{mark(b)}</span>
                   <span className="tile-name">{b.name.trim()}</span>
                 </button>
@@ -265,7 +289,7 @@ export function App() {
             <div className="section first-section">
               <div className="section-name">Groups</div>
               {state.groups.map((g) => (
-                <button key={g.id} className={"bot-row" + (g.id === groupId ? " active" : "")} onClick={() => setGroupId(g.id)} title={compact ? g.name : undefined}>
+                <button key={g.id} className={"bot-row" + (g.id === groupId && !today ? " active" : "")} onClick={() => setGroupId(g.id)} title={compact ? g.name : undefined}>
                   <span className="stack two">{g.memberIds.slice(0, 2).map((id) => { const b = state.bots.find((x) => x.id === id); return b ? <Avatar key={id} bot={b} size={24} /> : null; })}</span>
                   <span className="bot-text">
                     <span className="bot-line"><span className="bot-name">{g.name}</span><span className="bot-time">{g.unread && g.id !== groupId ? <span className="dot unread" /> : shortTime(g.lastTs)}</span></span>
@@ -297,10 +321,14 @@ export function App() {
         </div>
       </aside>
 
-      {group ? (
-        <GroupView key={group.id} group={group} items={groupItems} state={state} onError={setError} refresh={refresh} onDeleted={() => { setGroupId(null); void loadState(); }} />
-      ) : bot && detail ? (
-        <Chat key={bot.id} bot={bot} detail={detail} state={state} stream={stream} panel={panel} setPanel={setPanel} onError={setError} refresh={refresh} />
+      {today ? (
+        <Today state={state} tick={todayTick} onError={setError} openBot={openBot} openGroup={(id) => setGroupId(id)} openPage={openPage} />
+      ) : group ? (
+        <GroupView key={group.id} group={group} items={groupItems} state={state} onError={setError} refresh={refresh} onDeleted={() => { setGroupId(null); void loadState(); }}
+          focus={focus} onFocused={() => setFocus(null)} />
+      ) : bot && detail?.bot.id === bot.id ? (
+        <Chat key={bot.id} bot={bot} detail={detail} state={state} stream={stream} panel={panel} setPanel={setPanel} onError={setError} refresh={refresh}
+          focus={focus} onFocused={() => setFocus(null)} />
       ) : (
         <main className="empty">
           {state.bots.length === 0 ? (
@@ -313,8 +341,9 @@ export function App() {
         </main>
       )}
 
-      {bot && detail && panel && (
-        <RightPanel tab={panel} setTab={setPanel} bot={bot} detail={detail} state={state} tick={tick} refresh={refresh} onError={setError} />
+      {bot && detail?.bot.id === bot.id && panel && (
+        <RightPanel tab={panel} setTab={setPanel} bot={bot} detail={detail} state={state} tick={tick} refresh={refresh} onError={setError}
+          pageId={pageTarget} onPageOpened={() => setPageTarget(null)} />
       )}
 
       {(modal === "new" || modal === "new-primary") && (
@@ -329,7 +358,8 @@ export function App() {
       )}
       {modal === "connectors" && <Connectors state={state} refresh={refresh} close={() => setModal(null)} />}
       {modal === "settings" && <SettingsDialog state={state} refresh={refresh} onClose={() => setModal(null)} onError={setError} openBot={(id) => { openBot(id); setModal(null); }} />}
-      {modal === "palette" && <Palette state={state} onClose={() => setModal(null)} onPick={(id) => { openBot(id); setModal(null); }} onAction={(m) => setModal(m)} />}
+      {modal === "palette" && <Palette state={state} onClose={() => setModal(null)} onPick={(id) => { openBot(id); setModal(null); }}
+        onAction={(m) => { if (m === "today") { setModal(null); setGroupId(null); setToday(true); } else setModal(m); }} onFound={onFound} />}
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
       {error && <div className="toast" role="alert" onClick={() => setError("")}>{error}</div>}
       {!error && notice && <div className="toast notice" role="status" onClick={() => setNotice("")}>{notice}</div>}
