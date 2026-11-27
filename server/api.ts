@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { randomBytes } from "node:crypto";
 import { DATA_DIR, WORKSPACE, all, get, getKey, getSetting, run, setKey, setSetting, tokensToday, uid } from "./db.ts";
+import { capDollars, customPriced, spentToday } from "./costs.ts";
 import { TEMPLATES } from "./templates.ts";
 import { anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, stopBot, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, type Group } from "./groups.ts";
@@ -83,16 +84,18 @@ const routineInput = z.object({
   name: z.string().min(1).max(80), prompt: z.string().min(1).max(20000),
   kind: z.enum(["schedule", "webhook"]).default("schedule"), schedule: scheduleSchema.optional(),
 });
-const SETTING_KEYS = ["about_you", "review_rules", "theme", "accent", "daily_cap", "rollover_tokens"] as const;
+const SETTING_KEYS = ["about_you", "review_rules", "theme", "accent", "daily_cap_usd", "model_prices", "rollover_tokens"] as const;
 const settingsInput = z.object({
   about_you: z.string().max(4000), theme: z.enum(["dark", "light", "system"]), accent: z.enum(["bot", "neutral"]),
-  daily_cap: z.number().int().min(0).max(1_000_000_000),
+  daily_cap_usd: z.number().min(0).max(100_000),
+  // Prices per million tokens for models the app has no price for (not Claude). Set on the Mac only.
+  model_prices: z.record(z.string().min(1).max(200), z.object({ input: z.number().min(0).max(10_000), output: z.number().min(0).max(10_000) })),
   rollover_tokens: z.number().int().min(0).max(900_000),
   review_rules: z.array(z.object({ mode: z.enum(["allow", "ask"]), text: z.string().min(1).max(1000) })).max(40),
 }).partial();
 const settingsOut = () => ({
   about_you: getSetting("about_you"), theme: getSetting("theme"), accent: getSetting("accent"),
-  daily_cap: Number(getSetting("daily_cap")), rollover_tokens: Number(getSetting("rollover_tokens")), review_rules: JSON.parse(getSetting("review_rules") || "[]"),
+  daily_cap_usd: capDollars(), model_prices: JSON.parse(getSetting("model_prices") || "{}"), rollover_tokens: Number(getSetting("rollover_tokens")), review_rules: JSON.parse(getSetting("review_rules") || "[]"),
 });
 
 const AVATARS = path.join(DATA_DIR, "avatars");
@@ -205,7 +208,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
         return {
           ...r, schedule, scheduleText: r.kind === "webhook" ? "when its webhook is called" : describeSchedule(schedule),
           hook_key: undefined, hookUrl: r.kind === "webhook" ? `http://localhost:${PORT}/hooks/${r.id}` : undefined,
-          runs: all("SELECT ts, status, summary FROM routine_runs WHERE routine_id = ? ORDER BY ts DESC LIMIT 20", r.id),
+          runs: all("SELECT ts, status, summary, cost FROM routine_runs WHERE routine_id = ? ORDER BY ts DESC LIMIT 20", r.id),
         };
       }),
     };
@@ -241,7 +244,9 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const since = new Date(Date.now() - 6 * 86400_000);
     const from = `${since.getFullYear()}-${String(since.getMonth() + 1).padStart(2, "0")}-${String(since.getDate()).padStart(2, "0")}`;
     return {
-      cap: Number(getSetting("daily_cap")), today: tokensToday(),
+      // Dollars: what all Bots spent today and the cap for unattended work. Tokens are kept for the detail.
+      cap: capDollars(), today: spentToday(), todayTokens: tokensToday(),
+      prices: customPriced(),
       rows: all("SELECT u.*, b.name FROM usage u LEFT JOIN bots b ON b.id = u.bot_id WHERE u.day >= ? ORDER BY u.day DESC, u.input + u.output DESC", from),
     };
   }],
@@ -259,6 +264,8 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const sent = parse(settingsInput, await body(req));
     // The theme and accent are how this Mac's window looks. The phone app has its own.
     if (who.via === "phone" && (sent.theme !== undefined || sent.accent !== undefined)) throw new HttpError(403, "The Mac's appearance is set on the Mac.");
+    // A price of 0 would make spending invisible to the cap, so prices are set at the Mac.
+    if (who.via === "phone" && sent.model_prices !== undefined) throw new HttpError(403, "Model prices are set on the Mac.");
     for (const key of SETTING_KEYS) {
       const v = sent[key];
       if (v !== undefined) setSetting(key, typeof v === "string" ? v : JSON.stringify(v));

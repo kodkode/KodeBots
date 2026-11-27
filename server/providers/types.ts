@@ -24,7 +24,9 @@ export type TurnResult = {
   stop: "end" | "tool_use" | "max_tokens" | "refusal";
   note?: string; // shown to the user, e.g. which fallback model answered
   // Tokens this call used. "input" is what was newly processed; "cached" was read back from the prompt cache.
-  usage?: { input: number; output: number; cached: number };
+  // input: tokens read at full price plus any written to the prompt cache (cacheWrite says how many of them);
+  // cached: tokens read from the cache.
+  usage?: { input: number; output: number; cached: number; cacheWrite?: number };
 };
 
 export type ImageInput = { mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif"; data: string }; // base64

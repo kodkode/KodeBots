@@ -99,6 +99,7 @@ export function anthropicAdapter(apiKey: string | undefined): ProviderAdapter {
             input: (message.usage.input_tokens ?? 0) + (message.usage.cache_creation_input_tokens ?? 0),
             output: message.usage.output_tokens ?? 0,
             cached: message.usage.cache_read_input_tokens ?? 0,
+            cacheWrite: message.usage.cache_creation_input_tokens ?? 0,
           },
           note: fallback ? `${fallback.from?.model} declined; ${fallback.to?.model} continued this turn.` : undefined,
         };

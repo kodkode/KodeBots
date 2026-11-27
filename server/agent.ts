@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { addUsage, all, db, get, getKey, getSetting, hasRule, run, tokensToday, uid } from "./db.ts";
+import { all, db, get, getKey, getSetting, hasRule, run, uid } from "./db.ts";
+import { charge, endRunCost, overCap as capReached, startRunCost } from "./costs.ts";
 import { DENIED, EXPIRED, type ApprovalRequest, type Ctx, type Decision } from "./tool-types.ts";
 import { TOOLS, TOOL_SPECS, type BotRow } from "./tools.ts";
 import { workspaceRoot } from "./sandbox.ts";
@@ -172,7 +173,7 @@ export async function reviewAction(bot: BotRow, adapter: ProviderAdapter, req: A
   try {
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(45_000)]);
     const res = await adapter.complete({ model: bot.model, system, prompt, signal: timeout });
-    if (res.usage) addUsage(bot.id, res.usage);
+    if (res.usage) charge(bot.id, bot.provider_id, bot.model, res.usage);
     const m = /\{[^]*\}/.exec(res.text);
     const parsed = m ? JSON.parse(m[0]) : null;
     if (!parsed || (parsed.decision !== "allow" && parsed.decision !== "ask")) return null;
@@ -261,7 +262,7 @@ export type Job = {
   via?: string;            // "Telegram", "Slack", "Email": the user wrote from a paired channel
   groupId?: string;        // the run belongs to a group chat; `text` is then the prepared group context
 };
-export type RunResult = { status: "done" | "error" | "stopped" | "skipped"; text: string };
+export type RunResult = { status: "done" | "error" | "stopped" | "skipped"; text: string; cost?: number };
 
 const running = new Map<string, AbortController>();
 const queues = new Map<string, { job: Job; done: (r: RunResult) => void }[]>();
@@ -305,6 +306,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
 
   const abort = new AbortController();
   running.set(botId, abort);
+  startRunCost(botId);
   const group = job.groupId ?? "";
   if (group) runGroup.set(botId, group); else runGroup.delete(botId);
   emit(botId, { type: "status", running: true, queued: queued(botId), groupId: group });
@@ -335,10 +337,10 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
     // In a group the message is already in the shared transcript; in a Bot's own chat it is added here.
     if (!group) addItem(botId, conv.id, "user", { text: job.text, origin, routineName: job.label, from: origin === "bot" ? job.label : undefined, files: job.files, images: job.images?.length, via: job.via });
     // Work nobody is watching stops at the daily cap, so a runaway routine cannot run up a bill. Chat is never blocked.
-    const overCap = () => origin !== "chat" && tokensToday() >= Number(getSetting("daily_cap"));
+    const overCap = () => origin !== "chat" && capReached();
     if (overCap()) {
-      addItem(botId, conv.id, "error", { text: "Today's usage cap for unattended work has been reached, so this run was skipped. You can raise the cap under Settings → Usage, or run it yourself from chat." });
-      return (result = { status: "skipped", text: "Daily usage cap reached." });
+      addItem(botId, conv.id, "error", { text: "Today's spending cap for unattended work has been reached, so this run was skipped. You can raise the cap under Settings → Usage, or run it yourself from chat." });
+      return (result = { status: "skipped", text: "Daily spending cap reached." });
     }
 
     // What the model is told. Only the user's own chat messages are instructions; everything else is labelled.
@@ -371,7 +373,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
       });
       emit(botId, { type: "delta", kind: "clear" });
       if (res.usage) {
-        addUsage(botId, res.usage);
+        charge(botId, bot.provider_id, bot.model, res.usage);
         size = res.usage.input + res.usage.cached + res.usage.output;
         run("UPDATE conversations SET tokens = ? WHERE id = ?", size, conv.id);
       }
@@ -406,8 +408,8 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
         break;
       }
       if (overCap()) {
-        addItem(botId, conv.id, "error", { text: "Today's usage cap for unattended work was reached partway through. The run stopped here; continue it from chat if you want." });
-        result = { status: "skipped", text: "Daily usage cap reached partway through." };
+        addItem(botId, conv.id, "error", { text: "Today's spending cap for unattended work was reached partway through. The run stopped here; continue it from chat if you want." });
+        result = { status: "skipped", text: "Daily spending cap reached partway through." };
         break;
       }
     }
@@ -428,7 +430,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
           model: bot.model, effort: bot.effort, system: conv.system, tools: TOOL_SPECS, history: [...history(), ask],
           signal: abort.signal, onText: () => {}, onThinking: () => {},
         });
-        if (res.usage) addUsage(botId, res.usage);
+        if (res.usage) charge(botId, bot.provider_id, bot.model, res.usage);
         if (res.stop === "end" && res.text.trim() && !res.toolCalls.length) {
           newConversation(bot, "This conversation got long, so a fresh one started from the Bot's own summary. Memory and Pages carry over.");
           run("INSERT INTO inbox (id, bot_id, text, ts, group_id) VALUES (?, ?, ?, ?, ?)", uid(), botId, `Your own handover notes from the earlier conversation:\n${res.text.trim()}`, Date.now(), group);
@@ -448,6 +450,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
     }
   } finally {
     running.delete(botId);
+    result.cost = endRunCost(botId);
     // The answer to a Bot's message goes back to the Bot that sent it: shown in its chat now, and given to
     // its model as a note on its next turn. It does not wake that Bot, so two Bots cannot keep each other busy.
     runGroup.delete(botId);

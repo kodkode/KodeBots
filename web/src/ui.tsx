@@ -143,6 +143,9 @@ export function Md({ children }: { children: string }) {
   );
 }
 
+/** Dollars as the app shows them: cents below $100, whole dollars above, and a floor for tiny amounts. */
+export const dollars = (x: number) => x === 0 ? "$0" : x < 0.01 ? "<$0.01" : x < 100 ? `$${x.toFixed(2)}` : `$${Math.round(x).toLocaleString()}`;
+
 export const timeLabel = (ts: number) => {
   const d = new Date(ts), now = new Date();
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });

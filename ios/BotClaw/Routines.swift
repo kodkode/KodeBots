@@ -138,6 +138,8 @@ struct RoutineView: View {
                                 Text(run.status).font(.system(.caption, weight: .semibold))
                                     .foregroundStyle(run.status == "done" ? Theme.ok : run.status == "error" ? Theme.danger : Theme.muted)
                                 Text(Date(timeIntervalSince1970: run.ts / 1000).formatted(.dateTime.day().month(.abbreviated).hour().minute())).font(.tiny).foregroundStyle(Theme.muted)
+                                Spacer(minLength: 8)
+                                if let cost = run.cost { Text(dollars(cost)).font(.tiny).monospacedDigit().foregroundStyle(Theme.muted) }
                             }
                             if let summary = run.summary, !summary.isEmpty { Text(summary).font(.small).foregroundStyle(Theme.text).lineLimit(2) }
                         }

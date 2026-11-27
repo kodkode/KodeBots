@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
-import { Avatar, COLORS, Icon, Md, Modal, SHAPES, Toggle } from "./ui.tsx";
+import { Avatar, COLORS, Icon, Md, Modal, SHAPES, Toggle, dollars } from "./ui.tsx";
 
 export type PanelTab = "computer" | "pages" | "details";
 type Common = { bot: Bot; detail: Detail; state: State; refresh: () => Promise<void>; onError: (m: string) => void };
@@ -333,7 +333,7 @@ function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; ca
         <section>
           <div className="field-label">Run history</div>
           {r.runs.length === 0 && <p className="muted small">No runs yet</p>}
-          {r.runs.map((x) => <div key={x.ts} className="run"><span className={"run-status " + x.status}>{x.status}</span><span className="muted">{fmt(x.ts)}</span><span className="clamp1">{x.summary}</span></div>)}
+          {r.runs.map((x) => <div key={x.ts} className="run"><span className={"run-status " + x.status}>{x.status}</span><span className="muted">{fmt(x.ts)}</span><span className="clamp1">{x.summary}</span><span className="muted run-cost">{x.cost == null ? "" : dollars(x.cost)}</span></div>)}
         </section>
       )}
     </div>

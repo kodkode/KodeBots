@@ -195,7 +195,7 @@ struct Template: Decodable, Hashable, Identifiable {
     var id: String { name }
 }
 struct Routine: Decodable, Identifiable, Hashable {
-    struct Run: Decodable, Hashable { let ts: Double; let status: String; let summary: String? }
+    struct Run: Decodable, Hashable { let ts: Double; let status: String; let summary: String?; let cost: Double? }
     let id: String
     let name: String
     let prompt: String
@@ -284,10 +284,10 @@ struct ReviewRule: Codable, Hashable {
 /// The settings kept on the Mac that a phone may see and change. The Mac's own look is not among them.
 struct MacSettings: Decodable, Equatable {
     var aboutYou = ""
-    var dailyCap = 0.0
+    var dailyCap = 0.0          // dollars per day for unattended work, all Bots together; 0 = no cap
     var rolloverTokens = 0.0
     var reviewRules: [ReviewRule] = []
-    enum CodingKeys: String, CodingKey { case aboutYou = "about_you", dailyCap = "daily_cap", rolloverTokens = "rollover_tokens", reviewRules = "review_rules" }
+    enum CodingKeys: String, CodingKey { case aboutYou = "about_you", dailyCap = "daily_cap_usd", rolloverTokens = "rollover_tokens", reviewRules = "review_rules" }
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -295,28 +295,42 @@ struct MacSettings: Decodable, Equatable {
         reviewRules = (try? c.decode(LenientList<ReviewRule>.self, forKey: .reviewRules))?.values ?? []
     }
 }
-/// Tokens the Bots used: today's total, the daily cap for unattended work, and the last seven days by Bot.
+/// What the Bots' model calls cost: today in dollars, the daily cap for unattended work (dollars), and the
+/// last seven days by Bot and by day. Tokens are kept for the detail.
 struct UsageReport: Decodable {
     struct Row: Decodable {
         let botId: String
         let name: String
+        let day: String
         let tokens: Double
         let calls: Double
-        enum CodingKeys: String, CodingKey { case botId = "bot_id", name, input, output, calls }
+        let cost: Double
+        let unpriced: Double
+        enum CodingKeys: String, CodingKey { case botId = "bot_id", name, day, input, output, cached, calls, cost, unpriced }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            botId = c.text(.botId); name = c.text(.name); tokens = c.number(.input) + c.number(.output); calls = c.number(.calls)
+            botId = c.text(.botId); name = c.text(.name); day = c.text(.day)
+            tokens = c.number(.input) + c.number(.output) + c.number(.cached); calls = c.number(.calls)
+            cost = c.number(.cost); unpriced = c.number(.unpriced)
         }
     }
     let cap: Double
     let today: Double
+    let todayTokens: Double
     let rows: [Row]
-    enum CodingKeys: String, CodingKey { case cap, today, rows }
+    enum CodingKeys: String, CodingKey { case cap, today, todayTokens, rows }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        cap = c.number(.cap); today = c.number(.today)
+        cap = c.number(.cap); today = c.number(.today); todayTokens = c.number(.todayTokens)
         rows = (try? c.decode(LenientList<Row>.self, forKey: .rows))?.values ?? []
     }
+}
+
+/// Dollars as the app shows them: cents below $100, whole dollars above, and a floor for tiny amounts.
+func dollars(_ x: Double) -> String {
+    if x == 0 { return "$0" }
+    if x < 0.01 { return "<$0.01" }
+    return x < 100 ? String(format: "$%.2f", x) : "$" + Int(x.rounded()).formatted()
 }
 
 struct StateResponse: Decodable {

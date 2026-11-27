@@ -84,6 +84,11 @@ for (const ddl of [
   "ALTER TABLE inbox ADD COLUMN group_id TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE routines ADD COLUMN kind TEXT NOT NULL DEFAULT 'schedule'", // 'schedule' or 'webhook'
   "ALTER TABLE routines ADD COLUMN hook_key TEXT",
+  // Costs (2026-11-27): dollars per Bot and day, priced per call (see costs.ts); cache writes kept apart from
+  // other input; tokens from models whose price is unknown.
+  "ALTER TABLE usage ADD COLUMN cost REAL NOT NULL DEFAULT 0",
+  "ALTER TABLE usage ADD COLUMN cache_write INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE usage ADD COLUMN unpriced INTEGER NOT NULL DEFAULT 0",
 ]) { try { db.exec(ddl); } catch {} }
 // Shape names from before the avatar redesign.
 // The Bot colours were replaced with the reference's own, brighter ones (2026-11-25). A Bot wearing an old
@@ -207,10 +212,15 @@ export function hasRule(botId: string, kind: string, pattern: string): boolean {
   return !!get("SELECT 1 FROM rules WHERE bot_id = ? AND kind = ? AND pattern = ?", botId, kind, pattern);
 }
 
+// What each routine run cost, in dollars (2026-11-27).
+try { db.exec("ALTER TABLE routine_runs ADD COLUMN cost REAL"); } catch {}
+
 // --- App settings and usage ----------------------------------------------------------------
 const DEFAULTS: Record<string, string> = {
-  // Tokens (input + output, all Bots) per day after which unattended work pauses. Chat is never blocked.
-  daily_cap: "2000000",
+  // Dollars (all Bots together) per day after which unattended work pauses. Chat is never blocked. 0 = no cap.
+  // It replaced a cap counted in tokens ("daily_cap", no longer read) on 2026-11-27.
+  daily_cap_usd: "5",
+  model_prices: "{}",  // prices per million tokens for models the app has no price for: { model: { input, output } }
   phone_access: "0",   // the separate, paired-phone listener: off until switched on in Settings
   phone_remote: "1",   // let paired phones in from away too, once a tunnel is set up (scripts/tunnel.sh); nothing without one
   about_you: "",       // facts about the user shared by every Bot
@@ -231,11 +241,7 @@ export const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
-export function addUsage(botId: string, u: { input: number; output: number; cached: number }) {
-  run("INSERT INTO usage (bot_id, day, input, output, cached, calls) VALUES (?, ?, ?, ?, ?, 1) " +
-    "ON CONFLICT(bot_id, day) DO UPDATE SET input = input + excluded.input, output = output + excluded.output, cached = cached + excluded.cached, calls = calls + 1",
-    botId, today(), u.input, u.output, u.cached);
-}
+// Usage is recorded, and priced, by charge() in costs.ts.
 export function tokensToday(): number {
   return get<{ t: number }>("SELECT COALESCE(SUM(input + output), 0) AS t FROM usage WHERE day = ?", today())!.t;
 }

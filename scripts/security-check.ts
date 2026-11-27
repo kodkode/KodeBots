@@ -374,10 +374,11 @@ console.log("-- Bot behaviour (mock model)");
         fsMod.rmSync(`${DATA_DIR}/workspace/.phone-pics`, { recursive: true, force: true });
         check("the image route serves real workspace images and nothing else", good.status === 200 && refused.length === 0 && fakeOnMac === 404, `${good.status} ${refused.join(", ")} mac:${fakeOnMac}`);
         const before = (await call("GET", "/api/state")).json.settings;
-        check("a phone can read usage and set the daily cap, but not the Mac's appearance",
+        check("a phone can read usage and set the daily cap, but not the Mac's appearance or model prices",
           (await phone("GET", "/m/api/usage", token)).status === 200
           && (await phone("PUT", "/m/api/settings", token, { theme: "light" })).status === 403
-          && (await phone("PUT", "/m/api/settings", token, { daily_cap: before.daily_cap })).status === 200
+          && (await phone("PUT", "/m/api/settings", token, { model_prices: {} })).status === 403
+          && (await phone("PUT", "/m/api/settings", token, { daily_cap_usd: before.daily_cap_usd })).status === 200
           && (await call("GET", "/api/state")).json.settings.theme === before.theme);
         const login = { username: "phone-check-user", password: "phone-check-password-1" };
         check("a phone cannot save a login to the vault", (await phone("POST", "/m/api/secure-forms/none", token, { ...login, save: true })).status === 403

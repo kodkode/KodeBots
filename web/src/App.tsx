@@ -48,6 +48,7 @@ export function App() {
   const [panel, setPanel] = useState<PanelTab | null>(null);
   const [tick, setTick] = useState(0);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [compact, setCompact] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -130,6 +131,11 @@ export function App() {
         if (selectedRef.current) loadDetail(selectedRef.current).catch(() => {});
       } else if (e.type === "connectors") {
         soon();
+      } else if (e.type === "spending") {
+        setNotice(e.kind === "near" ? "Today's spending has reached 80% of your daily cap. See Settings → Usage." : "Today's spending cap is reached: routines and other unattended work stop until tomorrow.");
+        if (typeof Notification !== "undefined" && Notification.permission === "granted" && !(document.visibilityState === "visible" && document.hasFocus())) {
+          new Notification("KodeBots", { body: e.kind === "near" ? "Today's spending has reached 80% of your daily cap." : "Today's spending cap is reached.", tag: "spending" });
+        }
       } else if (e.type === "item" && e.item.group_id) {
         const item: Item = e.item;
         if (item.group_id === groupRef.current) {
@@ -326,6 +332,7 @@ export function App() {
       {modal === "palette" && <Palette state={state} onClose={() => setModal(null)} onPick={(id) => { openBot(id); setModal(null); }} onAction={(m) => setModal(m)} />}
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
       {error && <div className="toast" role="alert" onClick={() => setError("")}>{error}</div>}
+      {!error && notice && <div className="toast notice" role="status" onClick={() => setNotice("")}>{notice}</div>}
     </div>
   );
 }

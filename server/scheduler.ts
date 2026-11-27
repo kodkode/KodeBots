@@ -16,7 +16,7 @@ export async function runRoutine(r: Routine, payload?: string) {
   const text = payload ? `${r.prompt}\n\nPayload:\n${payload}` : r.prompt;
   const res = await submit(r.bot_id, { text, origin: r.kind === "webhook" ? "webhook" : "routine", label: r.name, task: r.prompt })
     .catch((e) => ({ status: "error" as const, text: String(e) }));
-  run("INSERT INTO routine_runs (id, routine_id, ts, status, summary) VALUES (?, ?, ?, ?, ?)", uid(), r.id, now, res.status, res.text.slice(0, 400));
+  run("INSERT INTO routine_runs (id, routine_id, ts, status, summary, cost) VALUES (?, ?, ?, ?, ?, ?)", uid(), r.id, now, res.status, res.text.slice(0, 400), "cost" in res ? res.cost ?? null : null);
   // Keep the last 20 runs of each routine.
   run("DELETE FROM routine_runs WHERE routine_id = ? AND id NOT IN (SELECT id FROM routine_runs WHERE routine_id = ? ORDER BY ts DESC LIMIT 20)", r.id, r.id);
 }

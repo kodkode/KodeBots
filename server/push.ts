@@ -4,6 +4,7 @@ import path from "node:path";
 import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import { DATA_DIR, all, get, run } from "./db.ts";
 import { bus } from "./agent.ts";
+import { onSpending } from "./costs.ts";
 
 // Push notifications to paired phones, through Apple's push service. This is what reaches a phone while the
 // KodeBots app is closed: the Mac asks Apple, and Apple wakes the phone.
@@ -154,6 +155,14 @@ function unlessSeen(send: () => void) {
   setTimeout(() => { if (Date.now() >= atMacUntil && leftAt < happened) send(); }, wait + 500).unref();
 }
 
+// Spending passed 80% of the daily cap, or reached it: the Mac's window shows it, and phones are told unless
+// the person is at the Mac. Fixed words only, like every other notice.
+onSpending((kind) => {
+  bus.emit("event", { botId: "*", type: "spending", kind });
+  const body = kind === "near" ? "Today's spending has reached 80% of your daily cap." : "Today's spending cap is reached: routines and other unattended work stop until tomorrow.";
+  unlessSeen(() => void tell("KodeBots", body, {}, `spend-${kind}`));
+});
+
 const told = new Set<string>(); // items already announced: an item is sent again each time it changes
 bus.on("event", (e: any) => {
   // Whatever is or is not announced below, the number on the icon follows what is unread.
@@ -161,7 +170,7 @@ bus.on("event", (e: any) => {
   if (e.type === "status" && e.finished && e.outcome !== "stopped") {
     const bot = get<{ name: string; notifications: number }>("SELECT name, notifications FROM bots WHERE id = ?", e.botId);
     if (!bot?.notifications) return;
-    const body = e.outcome === "error" ? "Ran into a problem." : e.outcome === "skipped" ? "Stopped: the daily usage cap is reached." : e.groupId ? "Replied in a group chat." : "Finished.";
+    const body = e.outcome === "error" ? "Ran into a problem." : e.outcome === "skipped" ? "Stopped: the daily spending cap is reached." : e.groupId ? "Replied in a group chat." : "Finished.";
     unlessSeen(() => void tell(bot.name.trim(), body, e.groupId ? { group: e.groupId } : { bot: e.botId }, `done-${e.botId}`));
   } else if (e.type === "item" && e.item?.data?.status === "pending" && (e.item.kind === "approval" || e.item.kind === "secure_form") && !told.has(e.item.id)) {
     told.add(e.item.id);

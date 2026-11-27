@@ -10,7 +10,7 @@ export type Item = { id: string; bot_id: string; ts: number; kind: string; data:
 export type Routine = {
   id: string; name: string; prompt: string; kind: "schedule" | "webhook"; schedule: any; scheduleText: string;
   enabled: number; next_run: number | null; last_run: number | null; hookUrl?: string;
-  runs: { ts: number; status: string; summary: string }[];
+  runs: { ts: number; status: string; summary: string; cost: number | null }[];
 };
 export type Connector = {
   id: string; name: string; description: string; kind: "remote" | "command"; url: string | null; command: string | null; args: string[];
@@ -18,7 +18,7 @@ export type Connector = {
 };
 export type Template = { name: string; job: string; routine?: { name: string; prompt: string; schedule: any } };
 export type Settings = {
-  about_you: string; theme: "dark" | "light" | "system"; accent: "bot" | "neutral"; daily_cap: number; rollover_tokens: number;
+  about_you: string; theme: "dark" | "light" | "system"; accent: "bot" | "neutral"; daily_cap_usd: number; model_prices: Record<string, { input: number; output: number }>; rollover_tokens: number;
   review_rules: { mode: "allow" | "ask"; text: string }[];
 };
 export type GroupChat = { id: string; name: string; memberIds: string[]; running: boolean; preview: string; lastTs: number; unread: boolean };

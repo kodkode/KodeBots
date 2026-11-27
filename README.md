@@ -48,7 +48,7 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   connector, the tool and the full arguments. Secrets are stored encrypted in `data/secrets.enc` and removed from
   anything shown to a model. A command connector runs with your own access, outside the Bots' sandbox.
 - `server/scheduler.ts`: routines (every N minutes, daily at a time, or when a local webhook is called with
-  the routine's key). Unattended runs stop at the daily usage cap. Their approval cards wait 30 minutes,
+  the routine's key). Unattended runs stop at the daily spending cap (dollars, see `server/costs.ts`). Their approval cards wait 30 minutes,
   then expire. Saved "always allow" answers and Auto Review (if switched on for that Bot) do apply to
   routines and webhooks; they never apply to work started by another Bot's message.
 - `server/vault.ts`: saved website logins for the Bots' browser, in the same encrypted file as the keys.
@@ -100,6 +100,15 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
 - `data/`: database, saved keys and the workspace. Not for version control. Saved keys and connector
   tokens are in `secrets.enc`, encrypted with a key held in the macOS Keychain (the item is still named "BotClaw", from before the rename). Deleting
   that Keychain item makes the file unreadable; you would then delete it and enter your keys again.
+- `server/costs.ts`: what model calls cost. Each call is priced when it is recorded, by the Bot's model, from
+  Anthropic's list prices built into the file (input, output, prompt-cache writes at 1.25 times input, cache reads),
+  and the dollars are kept per Bot and day, and per routine run. Local models (Ollama) and the stand-in are free;
+  other providers' models are priced only once you give their price under Settings, Usage, and until then their
+  tokens are shown as unpriced and not counted in dollars; instead unattended work stops for the day after
+  2,000,000 of them (the app's old token cap). The daily cap is in dollars for all Bots together (default $5;
+  0 means none). Past 80% of it, and again when it is reached, the Mac's window shows a notice and phones get a
+  push with fixed words, once a day each. Usage recorded before this was priced once, by each Bot's current
+  model, with cache writes priced as plain input: an estimate. The provider's own bill is the final word.
 - `server/backup.ts`: a backup every night (2 to 6 am, or as soon as the Mac is awake once the last is
   over 36 hours old) into `~/Library/Application Support/KodeBots/Backups/<date time>/`, outside `data/` so
   losing that folder does not lose them. It holds the database (a consistent copy made while the app runs),
@@ -187,6 +196,16 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (November 27, second batch): costs in dollars (today, the last 7 days by day and by Bot, each routine
+run) on the Mac and the iPhone; the daily cap in dollars with a notice at 80% and at the cap; prices for
+non-Claude models set on the Mac (a phone is refused). Tested: the pricing of each kind of token, the Haiku 5.5
+long-prompt price, free and unpriced models, both notices firing once at the right amounts and the cap stopping
+unattended work, all in a throwaway data folder; the Usage pages on the Mac and the iPhone simulator against a
+copy of the real database (the old usage priced to $2.51 for the week); the cap lowered from the phone; a
+routine skipped over the cap with its cost recorded. Not tested: the notices with a real model call (seen only
+in the test), a phone push for them, raising the cap from the phone (Face ID path unchanged), a non-Claude price
+entered for real.
+
 Built (November 27): tables, strikethrough and task lists in replies and Pages, on the Mac (GitHub-flavoured
 Markdown) and on the iPhone (its own layout: columns up to 220 points wide, long cells wrap, wide tables scroll
 sideways); Auto Review judging a routine's steps against that routine's instructions; nightly backups
@@ -248,7 +267,7 @@ that itself; where it cannot, the voice bar says the audio goes to Apple. Attach
 chat, not for groups, as on the Mac.
 
 Settings on the phone: its own appearance (system, light, dark), notifications, usage (today, the last seven
-days by Bot, the daily cap and rollover size), what Bots are told about you, and your Auto Review rules.
+days by Bot in dollars, the daily spending cap and rollover size), what Bots are told about you, and your Auto Review rules.
 Raising the daily cap, adding an "allow" rule and removing an "ask" rule ask for Face ID. The Mac's own look
 cannot be changed from a phone. Taking control of the browser, teaching a task, saving a login, keys, the
 vault, channels and pairing stay on the Mac.

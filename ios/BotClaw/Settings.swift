@@ -148,53 +148,67 @@ struct SettingsSheet: View {
 
 private func grouped(_ number: Double) -> String { Int(number).formatted(.number.grouping(.automatic)) }
 
-/// Tokens your Bots used, and the two limits that keep unattended work and long conversations in check.
+/// What your Bots cost, and the two limits that keep unattended work and long conversations in check.
 private struct UsagePage: View {
     @EnvironmentObject private var model: AppModel
     @State private var report: UsageReport?
     @State private var cap = ""
     @State private var rollover = ""
+    @FocusState private var typing: Bool   // the number pad has no return key: a Done button above it closes it
 
-    private var byBot: [(name: String, tokens: Double, calls: Double)] {
-        var sums: [String: (name: String, tokens: Double, calls: Double)] = [:]
+    private var byBot: [(name: String, cost: Double, tokens: Double, calls: Double)] {
+        var sums: [String: (name: String, cost: Double, tokens: Double, calls: Double)] = [:]
         for row in report?.rows ?? [] {
-            var entry = sums[row.botId] ?? (row.name.isEmpty ? "Deleted Bot" : row.name.trimmingCharacters(in: .whitespaces), 0, 0)
-            entry.tokens += row.tokens; entry.calls += row.calls
+            var entry = sums[row.botId] ?? (row.name.isEmpty ? "Deleted Bot" : row.name.trimmingCharacters(in: .whitespaces), 0, 0, 0)
+            entry.cost += row.cost; entry.tokens += row.tokens; entry.calls += row.calls
             sums[row.botId] = entry
         }
-        return sums.values.sorted { $0.tokens > $1.tokens }
+        return sums.values.sorted { $0.cost != $1.cost ? $0.cost > $1.cost : $0.tokens > $1.tokens }
     }
+    private var week: Double { (report?.rows ?? []).reduce(0) { $0 + $1.cost } }
+    private var unpriced: Double { (report?.rows ?? []).reduce(0) { $0 + $1.unpriced } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Today").font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.muted)
-                Text(report.map { grouped($0.today) } ?? "…").font(.system(size: 40, weight: .semibold)).foregroundStyle(Theme.text)
-                Text("tokens sent to and received from models. Your provider bills you for these; KodeBots adds nothing.")
-                    .font(.small).foregroundStyle(Theme.muted)
+                Text(report.map { dollars($0.today) } ?? "…").font(.system(size: 40, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text)
+                if let report, report.cap > 0 {
+                    let share = report.today / report.cap
+                    Text("\(Int((share * 100).rounded()))% of the \(dollars(report.cap)) daily cap")
+                        .font(.system(.footnote, weight: share >= 0.8 ? .semibold : .regular))
+                        .foregroundStyle(share >= 0.8 ? Theme.warn : Theme.muted)
+                }
+                Text("At the providers' list prices, worked out from the tokens each call used. Your provider bills you; KodeBots adds nothing. Last 7 days: \(dollars(week)).")
+                    .font(.small).foregroundStyle(Theme.muted).padding(.top, 4)
             }
             .card(padding: 18)
 
             DetailSection(title: "Last 7 days by Bot") {
-                let rows = byBot, most = max(1, rows.map(\.tokens).max() ?? 1)
+                let rows = byBot, most = max(0.0001, rows.map(\.cost).max() ?? 0)
                 if rows.isEmpty {
                     Text(report == nil ? "Loading…" : "Nothing used yet.").font(.small).foregroundStyle(Theme.muted).padding(.leading, 6)
                 } else {
-                    VStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
                         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(row.name).font(.system(.subheadline, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                                     Spacer(minLength: 8)
-                                    Text("\(grouped(row.tokens)) · \(Int(row.calls)) call\(row.calls == 1 ? "" : "s")").font(.tiny).foregroundStyle(Theme.muted)
+                                    Text(dollars(row.cost)).font(.system(.subheadline, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text)
                                 }
                                 GeometryReader { area in
                                     Capsule().fill(Theme.sheetField).overlay(alignment: .leading) {
-                                        Capsule().fill(Theme.text).frame(width: max(6, area.size.width * row.tokens / most))
+                                        Capsule().fill(Theme.text).frame(width: max(6, area.size.width * row.cost / most))
                                     }
                                 }
                                 .frame(height: 6)
+                                Text("\(grouped(row.tokens)) tokens · \(Int(row.calls)) call\(row.calls == 1 ? "" : "s")").font(.tiny).foregroundStyle(Theme.muted)
                             }
+                        }
+                        if unpriced > 0 {
+                            Text("\(grouped(unpriced)) tokens came from models without a price, so they are not counted. Prices are set on the Mac.")
+                                .font(.tiny).foregroundStyle(Theme.muted)
                         }
                     }
                     .card(padding: 16)
@@ -203,15 +217,19 @@ private struct UsagePage: View {
 
             DetailSection(title: "Limits") {
                 VStack(alignment: .leading, spacing: 14) {
-                    limit("Daily cap for unattended work", "Routines, webhooks and Bot-to-Bot work stop for the day at this many tokens. Messages you send yourself are never blocked.", $cap)
+                    limit("Daily spending cap, in dollars", "For all Bots together. Once today's spending reaches it, routines, webhooks and Bot-to-Bot work stop until tomorrow. Messages you send yourself are never blocked. You are told at 80%. 0 means no cap.", $cap)
                     limit("Start a fresh conversation after", "Past this many tokens a Bot writes itself a summary and continues in a new conversation, so the cost per message stays level.", $rollover)
-                    let newCap = Double(cap) ?? model.settings.dailyCap, newRoll = Double(rollover) ?? model.settings.rolloverTokens
+                    let newCap = Double(cap.replacingOccurrences(of: ",", with: ".")) ?? model.settings.dailyCap, newRoll = Double(rollover) ?? model.settings.rolloverTokens
                     Button("Save") {
+                        typing = false
                         Task {
-                            // Raising what unattended work may spend is checked like giving a Bot more reach.
-                            if newCap > model.settings.dailyCap, !(await Auth.confirm("Confirm raising the daily cap.")) { return }
-                            await model.call("PUT", "/settings", ["daily_cap": Int(newCap), "rollover_tokens": Int(min(newRoll, 900_000))])
+                            // Raising what unattended work may spend is checked like giving a Bot more reach, and so is
+                            // turning the cap off.
+                            let raising = model.settings.dailyCap > 0 && (newCap == 0 || newCap > model.settings.dailyCap)
+                            if raising, !(await Auth.confirm("Confirm raising the daily cap.")) { return }
+                            await model.call("PUT", "/settings", ["daily_cap_usd": min(max(newCap, 0), 100_000), "rollover_tokens": Int(min(newRoll, 900_000))])
                             fill()
+                            report = await model.fetch("/usage", as: UsageReport.self)
                         }
                     }
                     .buttonStyle(PillButtonStyle(kind: .primary)).disabled(newCap == model.settings.dailyCap && newRoll == model.settings.rolloverTokens)
@@ -220,16 +238,23 @@ private struct UsagePage: View {
             }
         }
         .padding(.top, 8)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { typing = false }.fontWeight(.semibold) }
+        }
         .task { report = await model.fetch("/usage", as: UsageReport.self); fill() }
     }
 
-    private func fill() { cap = String(Int(model.settings.dailyCap)); rollover = String(Int(model.settings.rolloverTokens)) }
+    private func fill() {
+        let c = model.settings.dailyCap
+        cap = c == c.rounded() ? String(Int(c)) : String(format: "%.2f", c)
+        rollover = String(Int(model.settings.rolloverTokens))
+    }
 
     private func limit(_ title: String, _ hint: String, _ value: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(.subheadline, weight: .medium)).foregroundStyle(Theme.text)
             Text(hint).font(.tiny).foregroundStyle(Theme.muted)
-            TextField("0", text: value).keyboardType(.numberPad).font(.callout).fieldBox()
+            TextField("0", text: value).keyboardType(.decimalPad).focused($typing).font(.callout).fieldBox()
         }
     }
 }

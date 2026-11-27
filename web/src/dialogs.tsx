@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Settings, type State, type Template } from "./api.ts";
-import { Avatar, COLORS, Icon, Modal, SHAPES } from "./ui.tsx";
+import { Avatar, COLORS, Icon, Modal, SHAPES, dollars } from "./ui.tsx";
 import { AvatarPicker, BotForm, type BotValues } from "./panels.tsx";
 
 // ---------------------------------------------------------------- New Bot
@@ -507,45 +507,100 @@ function Keys({ state, refresh }: { state: State; refresh: () => Promise<void> }
 
 const n = (x: number) => (x >= 1_000_000 ? (x / 1_000_000).toFixed(1) + "M" : x >= 1000 ? Math.round(x / 1000) + "k" : String(x));
 
+type UsageRow = { bot_id: string; name: string | null; day: string; input: number; output: number; cached: number; calls: number; cost: number; unpriced: number };
+type UsageData = { cap: number; today: number; todayTokens: number; rows: UsageRow[]; prices: { model: string; provider: string; price: { input: number; output: number } | null }[] };
+
 function Usage({ state, save }: { state: State; save: (p: Partial<Settings>) => Promise<void> }) {
-  const [data, setData] = useState<any>(null);
-  const [cap, setCap] = useState(String(state.settings.daily_cap));
+  const [data, setData] = useState<UsageData | null>(null);
+  const [cap, setCap] = useState(String(state.settings.daily_cap_usd));
   const [roll, setRoll] = useState(String(state.settings.rollover_tokens));
-  useEffect(() => { void api("GET", "/api/usage").then(setData); }, [state.settings.daily_cap]);
+  const [prices, setPrices] = useState<Record<string, { input: string; output: string }>>({});
+  useEffect(() => {
+    void api("GET", "/api/usage").then((d: UsageData) => {
+      setData(d);
+      setPrices(Object.fromEntries(d.prices.map((p) => [p.model, { input: p.price ? String(p.price.input) : "", output: p.price ? String(p.price.output) : "" }])));
+    });
+  }, [state.settings.daily_cap_usd, state.settings.model_prices]);
   const byBot = useMemo(() => {
-    const m = new Map<string, { name: string; tokens: number; calls: number }>();
+    const m = new Map<string, { name: string; cost: number; tokens: number; calls: number; unpriced: number }>();
     for (const r of data?.rows ?? []) {
-      const e = m.get(r.bot_id) ?? { name: r.name ?? "Deleted Bot", tokens: 0, calls: 0 };
-      e.tokens += r.input + r.output; e.calls += r.calls;
+      const e = m.get(r.bot_id) ?? { name: r.name ?? "Deleted Bot", cost: 0, tokens: 0, calls: 0, unpriced: 0 };
+      e.cost += r.cost; e.tokens += r.input + r.output + r.cached; e.calls += r.calls; e.unpriced += r.unpriced;
       m.set(r.bot_id, e);
     }
-    return [...m.values()].sort((a, b) => b.tokens - a.tokens);
+    return [...m.values()].sort((a, b) => b.cost - a.cost || b.tokens - a.tokens);
   }, [data]);
-  const max = Math.max(1, ...byBot.map((b) => b.tokens));
+  const byDay = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of data?.rows ?? []) m.set(r.day, (m.get(r.day) ?? 0) + r.cost);
+    return [...m].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [data]);
+  const week = byDay.reduce((sum, [, c]) => sum + c, 0);
+  const max = Math.max(0.0001, ...byBot.map((b) => b.cost));
+  const maxDay = Math.max(0.0001, ...byDay.map(([, c]) => c));
+  const unpriced = byBot.reduce((sum, b) => sum + b.unpriced, 0);
+  const share = data && data.cap > 0 ? data.today / data.cap : 0;
+  const dayName = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: "short" });
+  const priceDraft = () => Object.fromEntries(Object.entries(prices).filter(([, p]) => p.input !== "" && p.output !== "").map(([m, p]) => [m, { input: Number(p.input), output: Number(p.output) }]));
   return (
     <section>
       <h3>Usage</h3>
-      <p className="muted small">Tokens your Bots sent to and received from models. Your provider bills you for these; KodeBots adds nothing. Cached input is not counted here.</p>
-      {data && <div className="setting"><span>Today</span><strong>{n(data.today)} tokens</strong></div>}
+      <p className="muted small">What your Bots' model calls cost at the providers' list prices, worked out by KodeBots from the tokens each call used. Your provider bills you; KodeBots adds nothing. The provider's own bill is the final word.</p>
+      {data && (
+        <div className="spend">
+          <div><span className="muted small">Today</span><strong>{dollars(data.today)}</strong>
+            {data.cap > 0 && <span className={"small " + (share >= 0.8 ? "warn" : "muted")}>{Math.round(share * 100)}% of the {dollars(data.cap)} cap</span>}</div>
+          <div><span className="muted small">Last 7 days</span><strong>{dollars(week)}</strong><span className="muted small">{n(data.todayTokens)} tokens today</span></div>
+        </div>
+      )}
+      {byDay.length > 0 && (
+        <div className="day-bars" aria-label="Spending by day">
+          {byDay.map(([d, c]) => (
+            <div key={d} className="day-bar" title={`${d}: ${dollars(c)}`}>
+              <span className="muted small">{dollars(c)}</span>
+              <span className="bar-v"><span style={{ height: `${Math.max(2, (c / maxDay) * 100)}%` }} /></span>
+              <span className="muted small">{dayName(d)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <h3>Last 7 days by Bot</h3>
+      {byBot.length === 0 && <p className="muted small">No usage yet.</p>}
+      {byBot.map((b) => (
+        <div className="usage-row" key={b.name}>
+          <span className="clamp1">{b.name}</span>
+          <span className="bar"><span style={{ width: `${(b.cost / max) * 100}%` }} /></span>
+          <span className="muted">{dollars(b.cost)} · {n(b.tokens)} tokens · {b.calls} call{b.calls === 1 ? "" : "s"}</span>
+        </div>
+      ))}
+      {unpriced > 0 && <p className="muted small">{n(unpriced)} tokens were used by models without a price, so they are not in these totals or the cap. Give their prices below. Until then they have a cap of their own: unattended work stops for the day after 2,000,000 such tokens.</p>}
+      <h3>Limits</h3>
       <div className="setting">
-        <span>Daily cap for unattended work<br /><span className="muted small">Routines, webhooks and Bot-to-Bot work stop for the day at this many tokens. Messages you send yourself are never blocked.</span></span>
-        <span className="row"><input type="number" min={0} step={100000} value={cap} onChange={(e) => setCap(e.target.value)} aria-label="Daily token cap" style={{ width: 130, flex: "none" }} />
-          <button disabled={Number(cap) === state.settings.daily_cap} onClick={() => save({ daily_cap: Number(cap) })}>Save</button></span>
+        <span>Daily spending cap for unattended work, in dollars<br /><span className="muted small">For all Bots together. Once today's spending reaches it, routines, webhooks and Bot-to-Bot work stop until tomorrow. Messages you send yourself are never blocked. At 80% your phone is told. 0 means no cap.</span></span>
+        <span className="row"><input type="number" min={0} step={0.5} value={cap} onChange={(e) => setCap(e.target.value)} aria-label="Daily spending cap in dollars" style={{ width: 100, flex: "none" }} />
+          <button disabled={cap === "" || Number(cap) === state.settings.daily_cap_usd} onClick={() => save({ daily_cap_usd: Number(cap) })}>Save</button></span>
       </div>
       <div className="setting">
         <span>Start a fresh conversation after<br /><span className="muted small">Every message re-sends the conversation so far. Past this size the Bot writes itself a summary and continues in a new conversation, so cost per message stops growing. 0 turns this off.</span></span>
         <span className="row"><input type="number" min={0} step={10000} value={roll} onChange={(e) => setRoll(e.target.value)} aria-label="Rollover size in tokens" style={{ width: 130, flex: "none" }} />
           <button disabled={Number(roll) === state.settings.rollover_tokens} onClick={() => save({ rollover_tokens: Number(roll) })}>Save</button></span>
       </div>
-      <h3>Last 7 days by Bot</h3>
-      {byBot.length === 0 && <p className="muted small">No usage yet.</p>}
-      {byBot.map((b) => (
-        <div className="usage-row" key={b.name}>
-          <span className="clamp1">{b.name}</span>
-          <span className="bar"><span style={{ width: `${(b.tokens / max) * 100}%` }} /></span>
-          <span className="muted">{n(b.tokens)} · {b.calls} call{b.calls === 1 ? "" : "s"}</span>
-        </div>
-      ))}
+      {data && data.prices.length > 0 && (
+        <>
+          <h3>Prices of other models</h3>
+          <p className="muted small">Claude prices are built in, and local models cost nothing. For these, give the provider's price in dollars per million tokens, for input and for output.</p>
+          {data.prices.map((p) => (
+            <div className="setting" key={p.model}>
+              <span><code>{p.model}</code> <span className="muted small">· {state.providers.find((x) => x.id === p.provider)?.name ?? p.provider}</span></span>
+              <span className="row">
+                <input type="number" min={0} step={0.01} placeholder="Input" value={prices[p.model]?.input ?? ""} onChange={(e) => setPrices({ ...prices, [p.model]: { ...prices[p.model], input: e.target.value } })} aria-label={`Input price for ${p.model}`} style={{ width: 90, flex: "none" }} />
+                <input type="number" min={0} step={0.01} placeholder="Output" value={prices[p.model]?.output ?? ""} onChange={(e) => setPrices({ ...prices, [p.model]: { ...prices[p.model], output: e.target.value } })} aria-label={`Output price for ${p.model}`} style={{ width: 90, flex: "none" }} />
+              </span>
+            </div>
+          ))}
+          <div className="row end"><button onClick={() => save({ model_prices: priceDraft() })}>Save prices</button></div>
+        </>
+      )}
     </section>
   );
 }
