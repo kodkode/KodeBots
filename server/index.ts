@@ -9,6 +9,7 @@ import { startChannels } from "./channels.ts";
 import { shutdownBrowser } from "./browser.ts";
 import { REDIRECT_PATH, finishOAuth, setRedirectBase, shutdownConnectors } from "./connectors.ts";
 import { runRoutine, startScheduler, type Routine } from "./scheduler.ts";
+import { startBackups } from "./backup.ts";
 import { HttpError, PORT, findRoute, rawBody, servePhone, writeAnswer, writeError } from "./api.ts";
 
 // The web server on this Mac. What the app can do lives in api.ts; this file is the door: who may talk to it,
@@ -128,6 +129,7 @@ setRedirectBase(`http://localhost:${PORT}`);
 attachPhoneApi(servePhone);
 server.listen(PORT, "127.0.0.1", () => {
   startScheduler();
+  startBackups();
   startChannels();
   applyPhoneAccess();
   console.log(`KodeBots is running at http://localhost:${PORT}`);

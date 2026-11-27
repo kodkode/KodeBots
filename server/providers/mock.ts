@@ -11,7 +11,7 @@ export function mockAdapter(): ProviderAdapter {
     userMessage: (text, images): Entry => ({ role: "user", text: images?.length ? `${text}\n[${images.length} image(s) attached]` : text }),
     // Stand-in reviewer: plain read-only commands pass, everything else goes to the user.
     async complete(req) {
-      const action = /ACTION:\n([^]*?)\n\nUSER/.exec(req.prompt)?.[1] ?? req.prompt;
+      const action = /ACTION:\n([^]*?)\n\n(?:ROUTINE|USER)/.exec(req.prompt)?.[1] ?? req.prompt;
       const askRule = /ASK FIRST RULES:\n([^]*?)\n\n/.exec(req.prompt)?.[1] ?? "";
       const safe = /run a command[^]*?\n(ls|cat|pwd|date|echo [\w ]+$|head|wc)\b/m.test(action) && !/[;&|>]/.test(action.split("\n").slice(1).join("\n"));
       const blocked = askRule.split("\n").some((r) => r.trim() && action.toLowerCase().includes(r.replace(/^- /, "").trim().toLowerCase()));

@@ -94,10 +94,22 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
 - `server/team-tools.ts`: Bot-to-Bot messages (one hop only: a Bot woken by a Bot cannot hand work on) and Pages.
 - Auto Review (on for new Bots, switchable per Bot): a model checks each action before it runs and lets low-risk ones
   through; everything else, and any failed or unclear check, still shows a card. Rules are under Settings.
+  For a routine, the check is made against that routine's own instructions (creating a routine always asks
+  you), not against your latest chat messages; a webhook's payload is never treated as your request.
 - `server/index.ts`: local web server. Listens on 127.0.0.1 only and rejects requests from other sites.
 - `data/`: database, saved keys and the workspace. Not for version control. Saved keys and connector
   tokens are in `secrets.enc`, encrypted with a key held in the macOS Keychain (the item is still named "BotClaw", from before the rename). Deleting
   that Keychain item makes the file unreadable; you would then delete it and enter your keys again.
+- `server/backup.ts`: a backup every night (2 to 6 am, or as soon as the Mac is awake once the last is
+  over 36 hours old) into `~/Library/Application Support/KodeBots/Backups/<date time>/`, outside `data/` so
+  losing that folder does not lose them. It holds the database (a consistent copy made while the app runs),
+  `secrets.enc` (still encrypted; it opens only with this Mac's Keychain item), the push key, the tunnel's
+  sign-in, the phone certificate, Bot pictures, the Bots' browser cookies and the workspace (without symlinks,
+  tool caches or files over 100 MB). Left out: the browser profile and the voice model. Seven days are kept,
+  and always the newest three. Settings, Backups shows them and has "Back up now"; each backup has a
+  "HOW TO RESTORE" note. The folder is readable by you only. A development copy (`BOTCLAW_DEV=1`) keeps its
+  backups in its own data folder instead (`BOTCLAW_BACKUPS` overrides both). Backups stay on the Mac and are not offered
+  to phones.
 
 ## Not built yet
 
@@ -174,6 +186,18 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
+
+Built (November 27): tables, strikethrough and task lists in replies and Pages, on the Mac (GitHub-flavoured
+Markdown) and on the iPhone (its own layout: columns up to 220 points wide, long cells wrap, wide tables scroll
+sideways); Auto Review judging a routine's steps against that routine's instructions; nightly backups
+(`server/backup.ts`, Settings, Backups). Tested: tables in chat and in a Page on the Mac in light and dark, on the
+iPhone simulator in light and dark with short and sentence-long cells; the reviewer with the real Opus model on the
+read-only command that stalled a routine on Nov 26 (allowed, citing the routine) and on `rm -rf` (sent to you);
+backups made automatically and with "Back up now" on a test copy, a week's pruning, the database copy's integrity,
+the push key and tunnel files compared byte for byte, and a workspace holding a pipe, a link to the home folder,
+an unreadable file and a 101 MB file (each left out and listed, the rest backed up). Not tested: the old reviewer
+asking again on that command (it allowed it in two replays, so the Nov 26 stall did not reproduce), a restore
+done for real, the first nightly backup of the live app, "Show in Finder", tables in the iPhone's Pages screen.
 
 Long conversations: past a set size (Settings → Usage, default 150,000 tokens) the Bot writes handover notes
 and continues in a fresh conversation. The old conversation is never edited.
@@ -303,4 +327,4 @@ voice chat act as if that was heard.
   app is closed; `status` and `remove` do what they say. `remove` leaves revoking the key at Apple to you.
 - `scripts/login-item.sh on` makes that released copy start when you log in and restart if it stops;
   `scripts/login-item.sh off` undoes it. Logs go to `data/logs/`.
-- Routines and channels only work while the Mac is awake.
+- Routines, channels and the nightly backup only work while the Mac is awake.

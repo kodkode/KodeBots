@@ -14,7 +14,7 @@ export async function runRoutine(r: Routine, payload?: string) {
     run("UPDATE routines SET last_run = ?, next_run = ? WHERE id = ?", now, r.enabled ? nextRun(JSON.parse(r.schedule) as Schedule, now) : null, r.id);
   } else run("UPDATE routines SET last_run = ? WHERE id = ?", now, r.id);
   const text = payload ? `${r.prompt}\n\nPayload:\n${payload}` : r.prompt;
-  const res = await submit(r.bot_id, { text, origin: r.kind === "webhook" ? "webhook" : "routine", label: r.name })
+  const res = await submit(r.bot_id, { text, origin: r.kind === "webhook" ? "webhook" : "routine", label: r.name, task: r.prompt })
     .catch((e) => ({ status: "error" as const, text: String(e) }));
   run("INSERT INTO routine_runs (id, routine_id, ts, status, summary) VALUES (?, ?, ?, ?, ?)", uid(), r.id, now, res.status, res.text.slice(0, 400));
   // Keep the last 20 runs of each routine.

@@ -197,7 +197,7 @@ final class AppModel: ObservableObject {
         }
         return [
             item(1, "user", text: "What needs me today?", origin: "chat"),
-            item(2, "assistant", text: "Morning. Here's what actually needs you today:\n\n1. **Confirm the dentist.** They sent a reminder for 3:30 (from email).\n2. **Pick up the dry cleaning.** Ready since yesterday.\n3. **Two birthday gifts.** Still need ordering if you want them by the weekend.\n\n## Later this week\n\n- Renew the *car insurance* ([quote](https://example.com))\n- Reply to Dana\n  - she asked about Friday\n\n> Nothing here is urgent before noon.\n\n```\nnpm run report -- --week 48\n```"),
+            item(2, "assistant", text: "Morning. Here's what actually needs you today:\n\n1. **Confirm the dentist.** They sent a reminder for 3:30 (from email).\n2. **Pick up the dry cleaning.** Ready since yesterday.\n3. **Two birthday gifts.** Still need ordering if you want them by the weekend.\n\n## Later this week\n\n- Renew the *car insurance* ([quote](https://example.com))\n- Reply to Dana\n  - she asked about Friday\n\n> Nothing here is urgent before noon.\n\n```\nnpm run report -- --week 48\n```\n\n| Model | Input | Output | Cache hit |\n|---|---:|---:|---:|\n| Claude **Opus** 5.5 | $4 | $20 | $0.20 |\n| Claude Sonnet 5.5 | $2 | $10 | $0.10 |\n\nAfter the table."),
             item(3, "user", text: "Check the inbox every weekday at 8 and draft replies.", origin: "routine", label: "Morning inbox"),
             item(4, "tool", tool: "shell", summary: "git status --short", status: "done"),
             item(5, "tool", tool: "browser_open", summary: "https://example.com/login", status: "error"),

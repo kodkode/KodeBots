@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { Bot } from "./api.ts";
 
 // Avatars in the style the reference app uses: a flat shape in the Bot's colour with two tilted white
@@ -123,13 +124,17 @@ export function Toggle({ checked, onChange, label, hint }: { checked: boolean; o
   );
 }
 
-// Bot-written Markdown, rendered without anything that makes the browser fetch an address by itself.
+// Bot-written Markdown (GitHub flavour, so tables work), rendered without anything that makes the browser fetch an address by itself.
 // A remote image is a request to whatever address the Bot wrote, with whatever it put in that address,
 // so images are shown as a link the user can choose to open instead.
 export function Md({ children }: { children: string }) {
   return (
     <Markdown
+      remarkPlugins={[remarkGfm]}
       components={{
+        // Tables, strikethrough and task lists come from GitHub-flavoured Markdown. A wide table scrolls
+        // inside its own box rather than stretching the message.
+        table: ({ children }) => <div className="md-table"><table>{children}</table></div>,
         img: ({ src, alt }) => <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer noopener">[image: {alt || "open"}]</a>,
         a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
       }}>

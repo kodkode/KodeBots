@@ -46,7 +46,9 @@ const MAC_ONLY: Record<string, string> = {
   "phone.get": "a phone must not manage phones", "phone.put": "a phone must not manage phones",
   "phone.pair": "a leaked token must not be able to pair more phones", "phone.devices.delete": "a phone must not remove other phones",
   "computer.reset": "wipes the Bots' workspace", "browser.signout": "signs the Bots' browser out everywhere",
-  "browser.mode": "shows a window on the Mac's screen", "teach.start": "records on the Mac's screen", "teach.stop": "records on the Mac's screen",
+  "browser.mode": "shows a window on the Mac's screen",
+  "backups.get": "where backups are kept on the Mac", "backups.create": "copies the keys, push key and tunnel sign-in",
+  "backups.reveal": "opens Finder on the Mac's screen", "teach.start": "records on the Mac's screen", "teach.stop": "records on the Mac's screen",
 };
 
 /** Routes the phone app does not use yet. Each moves to PHONE_ALLOW with the screen that needs it. */

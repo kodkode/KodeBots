@@ -118,7 +118,7 @@ export function Palette({ state, onClose, onPick, onAction }: {
 
 // ---------------------------------------------------------------- Settings
 
-const PANES = ["General", "Auto Review", "Computer", "Vault", "Channels", "Phone", "Models & keys", "Usage"] as const;
+const PANES = ["General", "Auto Review", "Computer", "Vault", "Channels", "Phone", "Models & keys", "Usage", "Backups"] as const;
 type Pane = typeof PANES[number];
 
 export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
@@ -139,6 +139,7 @@ export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
           {pane === "Phone" && <Phone onError={onError} />}
           {pane === "Models & keys" && <Keys state={state} refresh={refresh} />}
           {pane === "Usage" && <Usage state={state} save={save} />}
+          {pane === "Backups" && <Backups onError={onError} />}
         </div>
       </div>
     </Modal>
@@ -545,6 +546,50 @@ function Usage({ state, save }: { state: State; save: (p: Partial<Settings>) => 
           <span className="muted">{n(b.tokens)} · {b.calls} call{b.calls === 1 ? "" : "s"}</span>
         </div>
       ))}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- Backups
+
+type BackupRow = { name: string; ts: number; bytes: number; reason: string };
+type BackupState = { dir: string; busy: boolean; error: { ts: number; message: string } | null; keepDays: number; backups: BackupRow[] };
+const mb = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const when = (ts: number) => new Date(ts).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+function Backups({ onError }: { onError: (m: string) => void }) {
+  const [st, setSt] = useState<BackupState | null>(null);
+  const [working, setWorking] = useState(false);
+  const load = () => api("GET", "/api/backups").then(setSt).catch((e) => onError(e.message));
+  useEffect(() => { void load(); }, []); // eslint-disable-line
+  const now = () => { setWorking(true); void api("POST", "/api/backups", {}).then(setSt).catch((e) => { onError(e.message); void load(); }).finally(() => setWorking(false)); };
+  const reveal = (name?: string) => void api("POST", "/api/backups/reveal", name ? { name } : {}).catch((e) => onError(e.message));
+  const last = st?.backups[0];
+  return (
+    <section>
+      <h3>Backups</h3>
+      <p className="muted small">
+        Every night KodeBots copies your Bots, chats, memory, routines, Pages and settings, the saved keys (still encrypted),
+        the Apple push key, the tunnel sign-in, the phone certificate and the Bots' workspace into a dated folder on this Mac,
+        outside the app's own folder. Backups older than {st?.keepDays ?? 7} days are removed, but the newest three are always kept.
+        The browser's cookies are kept, but not the rest of its profile, and the voice model is left out: it downloads again by itself.
+      </p>
+      <div className="setting">
+        <span>Last backup<br /><span className="muted small">{last ? `${when(last.ts)} · ${mb(last.bytes)}${last.reason === "manual" ? " · made by you" : ""}` : "None yet. The first one is made about a minute after KodeBots starts."}</span></span>
+        <span className="row">
+          <button onClick={() => reveal()}>Show in Finder</button>
+          <button className="primary" disabled={working || st?.busy} onClick={now}>{working || st?.busy ? "Backing up…" : "Back up now"}</button>
+        </span>
+      </div>
+      {st?.error && (!last || st.error.ts > last.ts) && <p className="error">The last backup failed ({when(st.error.ts)}): {st.error.message}</p>}
+      {st && st.backups.length > 0 && <h3>Kept</h3>}
+      {st?.backups.map((b) => (
+        <div className="line" key={b.name}>
+          <span>{when(b.ts)} <span className="muted small">· {mb(b.bytes)}{b.reason === "manual" ? " · made by you" : ""}</span></span>
+          <button className="link" onClick={() => reveal(b.name)}>Show</button>
+        </div>
+      ))}
+      {st && <p className="muted small">Kept in <code>{st.dir}</code>. To restore one, see the “HOW TO RESTORE” note inside it. Saved keys in a backup open only on this Mac, because their key is in this Mac's Keychain.</p>}
     </section>
   );
 }

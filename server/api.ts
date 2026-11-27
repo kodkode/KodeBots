@@ -21,6 +21,7 @@ import { runRoutine, type Routine } from "./scheduler.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
 import { MAX_SPEECH_CHARS, VOICES, speak, warmSpeech } from "./speech.ts";
+import { backupNow, backupStatus, revealBackup } from "./backup.ts";
 
 // What the app can be asked to do. Two doors lead here: the web server on this Mac (index.ts), which serves
 // every route to this Mac's own browser tabs, and the phone door (mobile.ts), which serves a named few.
@@ -243,6 +244,16 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       cap: Number(getSetting("daily_cap")), today: tokensToday(),
       rows: all("SELECT u.*, b.name FROM usage u LEFT JOIN bots b ON b.id = u.bot_id WHERE u.day >= ? ORDER BY u.day DESC, u.input + u.output DESC", from),
     };
+  }],
+  ["backups.get", "GET", /^\/api\/backups$/, () => backupStatus()],
+  ["backups.create", "POST", /^\/api\/backups$/, async () => {
+    try { await backupNow("manual"); } catch (err) { throw new HttpError(500, `The backup failed: ${err instanceof Error ? err.message : err}`); }
+    return backupStatus();
+  }],
+  ["backups.reveal", "POST", /^\/api\/backups\/reveal$/, async (_m, req) => {
+    const { name } = parse(z.object({ name: z.string().max(100).optional() }), await body(req));
+    try { revealBackup(name); } catch (err) { throw new HttpError(404, err instanceof Error ? err.message : String(err)); }
+    return {};
   }],
   ["settings.put", "PUT", /^\/api\/settings$/, async (_m, req, _url, who) => {
     const sent = parse(settingsInput, await body(req));
