@@ -169,6 +169,7 @@ struct ChatView: View {
             }
         }
         .background(Theme.bg)
+        .environment(\.mineTint, bot?.color)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // As in the reference: the Bot's name sits right after the back button and opens its profile,
@@ -316,12 +317,16 @@ struct Composer: View {
 struct Bubble<Content: View>: View {
     let mine: Bool
     @ViewBuilder var content: Content
+    @Environment(\.mineTint) private var tint
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
+        // In light mode, in a Bot's own chat, yours is in that Bot's colour, as on the Mac.
+        let colored = mine && scheme == .light ? tint : nil
         content
             .font(.reading)
-            .foregroundStyle(mine ? Theme.onBubbleUser : Theme.text)
+            .foregroundStyle(colored.map { Theme.on(hex: $0) } ?? (mine ? Theme.onBubbleUser : Theme.text))
             .padding(.horizontal, 16).padding(.vertical, 11)
-            .background(mine ? Theme.bubbleUser : Theme.bubble, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(colored.map { Color(hex: $0) } ?? (mine ? Theme.bubbleUser : Theme.bubble), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             .padding(mine ? .leading : .trailing, 52)

@@ -54,6 +54,24 @@ extension UIColor {
     }
 }
 
+/// The colour your own messages take in a Bot's chat, in light mode: that Bot's colour. Group chats leave it unset.
+private struct MineTint: EnvironmentKey { static let defaultValue: String? = nil }
+extension EnvironmentValues {
+    var mineTint: String? { get { self[MineTint.self] } set { self[MineTint.self] = newValue } }
+}
+
+extension Theme {
+    /// Text colour for words on a Bot's colour: white where it reads well enough (contrast 3:1 or more), else near black.
+    /// The same rule as the Mac's interface (onColor in web/src/ui.tsx).
+    static func on(hex: String) -> Color {
+        var value: UInt64 = 0
+        guard hex.count == 7, Scanner(string: String(hex.dropFirst())).scanHexInt64(&value) else { return .white }
+        func lin(_ c: UInt64) -> Double { let v = Double(c) / 255; return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let lum = 0.2126 * lin((value >> 16) & 0xff) + 0.7152 * lin((value >> 8) & 0xff) + 0.0722 * lin(value & 0xff)
+        return 1.05 / (lum + 0.05) >= 3 ? .white : Color(hex: "#141414")
+    }
+}
+
 extension Color {
     /// "#5f8df0" -> Color
     init(hex: String) {
