@@ -37,6 +37,7 @@ final class VoiceSession: NSObject, ObservableObject {
     private var afterSpeech: [ObjectIdentifier: () -> Void] = [:]
     private var pause: Task<Void, Never>?
     private var partial = ""
+    private var transcript = Transcript()
     private var lastSeen: String?
     private var sentFromEmpty = false
     private var alive = false
@@ -124,6 +125,7 @@ final class VoiceSession: NSObject, ObservableObject {
             if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
             self.request = request
             partial = ""
+            transcript.reset()
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
             // With no usable microphone the format is empty, and listening to it would stop the app, not raise an error.
@@ -137,9 +139,9 @@ final class VoiceSession: NSObject, ObservableObject {
             engine.prepare()
             try engine.start()
             task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-                let text = result?.bestTranscription.formattedString
+                let heard = result.map(Transcript.Heard.init)
                 let ended = (result?.isFinal ?? false) || error != nil
-                Task { @MainActor in self?.recognised(text, ended: ended) }
+                Task { @MainActor in self?.recognised(heard, ended: ended) }
             }
         } catch {
             stopListening()
@@ -147,9 +149,11 @@ final class VoiceSession: NSObject, ObservableObject {
         }
     }
 
-    private func recognised(_ text: String?, ended: Bool) {
+    private func recognised(_ result: Transcript.Heard?, ended: Bool) {
         guard alive, phase == .listening, task != nil else { return }
-        if let text, !text.isEmpty {
+        if let result, !result.text.isEmpty {
+            transcript.add(result)
+            let text = transcript.text
             partial = text
             heard = text
             // A pause of a second and a half ends what you are saying.
@@ -413,6 +417,7 @@ final class Dictation: ObservableObject {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var quiet: Task<Void, Never>?
+    private var transcript = Transcript()
 
     func start() async {
         guard !on else { return }
@@ -438,14 +443,19 @@ final class Dictation: ObservableObject {
             engine.prepare()
             try engine.start()
             self.request = request
+            transcript.reset()
             on = true
             restartQuietTimer()
             task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-                let text = result?.bestTranscription.formattedString
+                let heard = result.map(Transcript.Heard.init)
                 let ended = (result?.isFinal ?? false) || error != nil
                 Task { @MainActor in
                     guard let self, self.on else { return }
-                    if let text, !text.isEmpty { self.heard(text); self.restartQuietTimer() }
+                    if let heard, !heard.text.isEmpty {
+                        self.transcript.add(heard)
+                        self.heard(self.transcript.text)
+                        self.restartQuietTimer()
+                    }
                     if ended { self.stop() }
                 }
             }
@@ -473,5 +483,15 @@ final class Dictation: ObservableObject {
             try? await Task.sleep(for: .seconds(8))
             if !Task.isCancelled { self?.stop() }
         }
+    }
+}
+
+extension Transcript.Heard {
+    init(_ result: SFSpeechRecognitionResult) {
+        let segments = result.bestTranscription.segments
+        self.init(text: result.bestTranscription.formattedString,
+                  start: segments.first?.timestamp ?? 0,
+                  end: segments.last.map { $0.timestamp + $0.duration } ?? 0,
+                  endsUtterance: result.speechRecognitionMetadata != nil)
     }
 }
