@@ -47,9 +47,12 @@ if (!DEV) {
   };
   walk(dist);
 }
-function serveBuilt(pathname: string, res: http.ServerResponse) {
+// Through the phone door the files go only to a paired device, so they are marked private: the tunnel's
+// Cloudflare would otherwise keep a copy of the scripts and hand it to anyone.
+function serveBuilt(pathname: string, res: http.ServerResponse, door = false) {
   const file = built.get(pathname) ?? built.get("/index.html")!;
-  res.writeHead(200, { "content-type": file.type, "cache-control": pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache" }).end(file.body);
+  const cache = pathname.startsWith("/assets/") ? `${door ? "private" : "public"}, max-age=31536000, immutable` : door ? "private, no-cache" : "no-cache";
+  res.writeHead(200, { "content-type": file.type, "cache-control": cache }).end(file.body);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -129,7 +132,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
 setRedirectBase(`http://localhost:${PORT}`);
 attachPhoneApi(servePhone);
 // The same interface files, for another Mac that opens this one through the phone door (see mobile.ts).
-attachInterface((req, res, pathname) => { if (vite) vite.middlewares(req, res); else serveBuilt(pathname, res); });
+attachInterface((req, res, pathname) => { if (vite) vite.middlewares(req, res); else serveBuilt(pathname, res, true); });
 server.listen(PORT, "127.0.0.1", () => {
   priceOldUsage();
   startScheduler();

@@ -202,6 +202,16 @@ console.log("-- Bot behaviour (mock model)");
             && (await withCookie("POST", "/api/bots/none/read", { host: `127.0.0.1:${PORT + 10}`, origin: own })) === 200);
           check("with the token in a cookie, another site cannot even read", (await withCookie("GET", "/api/state", { origin: "https://evil.example" })) === 403);
           check("a cookie does not open Mac-only routes either", (await withCookie("GET", "/api/vault", {})) === 404);
+          {
+            // Away, Cloudflare sits in between: nothing the door serves may be kept there for others.
+            const cacheOf = (path: string) => new Promise<string>((resolve) => {
+              const rq = https.request({ host: "127.0.0.1", port: PORT + 10, path, method: "GET", rejectUnauthorized: false, headers: { cookie: `kb_device=${token}` } },
+                (rs) => { rs.resume(); resolve(String(rs.headers["cache-control"] ?? "")); });
+              rq.on("error", () => resolve("error")); rq.end();
+            });
+            const seen = [await cacheOf("/"), await cacheOf("/assets/index.js")];
+            check("the interface's files are never marked cacheable by others", seen.every((c) => !/public/.test(c)), seen.join(" | "));
+          }
         }
 
         // Away from home: the tunnel's side of the door (this Mac only; a Cloudflare tunnel hands requests to it).
