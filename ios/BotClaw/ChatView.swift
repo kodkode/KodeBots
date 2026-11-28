@@ -224,7 +224,8 @@ extension ChatView {
         voice.send = { text in await model.send(text, to: botId) }
         voice.newestItem = { model.items[botId]?.last?.id }
         voice.speech = { text in await model.speech(text) }
-        voice.warm = { await model.warmSpeech() }
+        voice.warm = { await model.warmSpeech(listen: true) }
+        voice.transcribe = { wav in await model.transcribe(wav) }
         voiceOn = true
         Task { await voice.start() }
     }

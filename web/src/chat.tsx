@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Pictures, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
+import { MicListener, parts, speakOnMac, stopSpeaking, transcribe, voiceAudio } from "./voice.ts";
 
 const TOOL_LABEL: Record<string, string> = {
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
@@ -268,9 +269,10 @@ function SecureForm({ item, onError }: { item: Item; onError: (m: string) => voi
   );
 }
 
-// Voice chat: a spoken back-and-forth with one Bot. The browser turns speech into text and reads replies
-// aloud. What is said is sent as an ordinary message, so everything stays in the transcript. Speech never
-// answers an approval card: the Bot says it is waiting and the card is answered on screen.
+// Voice chat: a spoken back-and-forth with one Bot. This Mac's own Hebrew and English models turn speech into text
+// and read replies aloud (server/voice.ts); until they are ready, the browser does both. What is said is sent as an
+// ordinary message, so everything stays in the transcript. Speech never answers an approval card: the Bot says it
+// is waiting and the card is answered on screen.
 const plain = (md: string) => md.replace(/```[^]*?```/g, " (code omitted) ").replace(/[*_`#>|]/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
 
 function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail; onClose: () => void; onError: (m: string) => void }) {
@@ -278,20 +280,38 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
   const [muted, setMuted] = useState(false);
   const [heard, setHeard] = useState("");
   const [started] = useState(() => Date.now());
+  /** Who hears you: the Mac's models, or the browser while they are not ready. Null while the Mac is asked. */
+  const [hearing, setHearing] = useState<"mac" | "browser" | null>(null);
+  const [writing, setWriting] = useState(false);
   const recog = useRef<any>(null);
+  const mic = useRef<MicListener | null>(null);
   const sentAt = useRef(0);
   const alive = useRef(true);
+  const saying = useRef(0);
   const phaseRef = useRef(phase); phaseRef.current = phase;
   const mutedRef = useRef(muted); mutedRef.current = muted;
+  const hearingRef = useRef(hearing); hearingRef.current = hearing;
   const Speech = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
 
-  const say = (text: string, then: () => void) => {
+  const sayInBrowser = (text: string, then: () => void) => {
     if (!("speechSynthesis" in window)) { then(); return; }
-    const u = new SpeechSynthesisUtterance(text.slice(0, 1500));
-    u.lang = navigator.language;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = /[\u0590-\u05FF]/.test(text) ? "he-IL" : navigator.language;
     u.onend = u.onerror = () => { if (alive.current) then(); };
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
+  };
+  // The Mac's voices first, a sentence or two at a time; whatever they cannot read, the browser reads.
+  const say = (text: string, then: () => void) => {
+    stopSpeaking();
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    const pieces = parts(text.slice(0, 1500));
+    const mine = ++saying.current;
+    const gone = () => !alive.current || saying.current !== mine;
+    void speakOnMac(pieces, gone).then((spoken) => {
+      if (gone()) return;
+      if (spoken >= pieces.length) then(); else sayInBrowser(pieces.slice(spoken).join(" "), then);
+    });
   };
   const send = (text: string) => {
     if (!text.trim()) return;
@@ -300,8 +320,11 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
     setPhase("thinking");
     api("POST", `/api/bots/${bot.id}/messages`, { text: text.trim() }).catch((e) => { onError(e.message); setPhase("listening"); });
   };
+  const stopHearing = () => { mic.current?.listen(false); try { recog.current?.abort(); } catch {} };
   const listen = () => {
-    if (!alive.current || !Speech || mutedRef.current) return;
+    if (!alive.current || mutedRef.current || phaseRef.current !== "listening") return;
+    if (hearingRef.current === "mac") { mic.current?.listen(true); return; }
+    if (hearingRef.current !== "browser" || !Speech) return;
     try { recog.current?.abort(); } catch {}
     const r = new Speech();
     r.continuous = false; r.interimResults = false; r.lang = navigator.language;
@@ -309,19 +332,50 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
     // "?voicetest" keeps the voice bar open without a microphone, so the loop can be checked with botclawVoiceSay().
     const testing = location.search.includes("voicetest");
     r.onerror = (e: any) => { if (!testing && (e.error === "not-allowed" || e.error === "service-not-allowed")) { onError("Microphone access was not allowed, so voice chat cannot hear you."); onClose(); } };
-    r.onend = () => { if (alive.current && phaseRef.current === "listening" && !mutedRef.current && !testing) setTimeout(listen, 250); };
+    r.onend = () => { if (alive.current && phaseRef.current === "listening" && !mutedRef.current && !testing && hearingRef.current === "browser") setTimeout(listen, 250); };
     recog.current = r;
     try { r.start(); } catch {}
+  };
+  // Something was said: the Mac writes it down. If the Mac cannot, the browser hears the rest of this call.
+  const saidToMac = async (samples: Float32Array) => {
+    if (phaseRef.current !== "listening" || mutedRef.current) return;
+    setWriting(true);
+    const text = await transcribe(samples);
+    setWriting(false);
+    if (!alive.current || phaseRef.current !== "listening" || mutedRef.current) return;
+    if (text === null) { mic.current?.close(); mic.current = null; hearingRef.current = "browser"; setHearing("browser"); listen(); return; }
+    if (text.trim()) send(text); else listen();
   };
 
   useEffect(() => {
     alive.current = true;
-    listen();
+    const testing = location.search.includes("voicetest");
+    void (async () => {
+      let mac = false;
+      try { mac = !testing && !!(await api<{ hearing?: boolean }>("POST", "/api/speech/warm", { listen: true })).hearing; } catch {}
+      if (!alive.current) return;
+      if (mac) {
+        const m = new MicListener((samples) => void saidToMac(samples));
+        try { await m.open(); } catch { m.close(); onError("Microphone access was not allowed, so voice chat cannot hear you."); onClose(); return; }
+        if (!alive.current) { m.close(); return; }
+        mic.current = m;
+      }
+      hearingRef.current = mac ? "mac" : "browser";
+      setHearing(hearingRef.current);
+      listen();
+    })();
     // For checking voice chat without a microphone: window.botclawVoiceSay("...") acts as if it was heard.
     (window as any).botclawVoiceSay = (t: string) => { if (phaseRef.current === "listening") send(t); };
-    return () => { alive.current = false; try { recog.current?.abort(); } catch {} ; if ("speechSynthesis" in window) speechSynthesis.cancel(); delete (window as any).botclawVoiceSay; };
+    return () => {
+      alive.current = false;
+      try { recog.current?.abort(); } catch {}
+      mic.current?.close(); mic.current = null;
+      stopSpeaking();
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+      delete (window as any).botclawVoiceSay;
+    };
   }, []); // eslint-disable-line
-  useEffect(() => { if (phase === "listening") listen(); else { try { recog.current?.abort(); } catch {} } }, [phase, muted]); // eslint-disable-line
+  useEffect(() => { if (phase === "listening" && !muted) listen(); else stopHearing(); }, [phase, muted]); // eslint-disable-line
 
   // When the Bot finishes, read its answer aloud, then listen again. If it is waiting for an OK, say so once.
   const pendingCard = detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending");
@@ -335,11 +389,13 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
     say(plain(reply.data.text), () => setPhase("listening"));
   }, [phase, bot.running, detail.items, pendingCard]); // eslint-disable-line
 
-  const label = muted && phase === "listening" ? "Muted" : phase === "listening" ? "Listening" : phase === "thinking" ? `${bot.name.trim()} is working` : phase === "speaking" ? "Speaking" : "Waiting for your OK on screen";
+  const label = muted && phase === "listening" ? "Muted" : phase === "listening" ? (writing ? "Writing down what you said" : "Listening") : phase === "thinking" ? `${bot.name.trim()} is working` : phase === "speaking" ? "Speaking" : "Waiting for your OK on screen";
+  const hint = hearing === "mac" ? "Say something, in Hebrew or English. This Mac turns your speech into text; it is not sent anywhere."
+    : hearing === "browser" ? "Say something. Your browser turns speech into text and may send the audio to its maker to do so." : "Getting ready…";
   return (
     <div className="voicebar" role="status">
       <span className={"bob" + (phase === "listening" && !muted ? "" : " still")}><Avatar bot={bot} size={30} /></span>
-      <span className="voice-text"><strong>Voice chat · {label}</strong><span className="muted small clamp1">{heard ? `You: ${heard}` : "Say something. Your browser turns speech into text and may send the audio to its maker to do so."}</span></span>
+      <span className="voice-text"><strong>Voice chat · {label}</strong><span className="muted small clamp1">{heard ? `You: ${heard}` : hint}</span></span>
       <button onClick={() => setMuted((m) => !m)}>{muted ? "Unmute" : "Mute"}</button>
       <button className="danger" onClick={() => { void started; onClose(); }}>Hang up</button>
     </div>
@@ -536,7 +592,7 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
               ? <button className="round solid" onClick={() => api("POST", `/api/bots/${bot.id}/stop`, {}).catch((e) => onError(e.message))} aria-label="Stop" title="Stop"><Icon name="stop" /></button>
               : hasText || !Speech || voice
                 ? <button className="round solid" disabled={!hasText || uploading > 0} onClick={send} aria-label="Send" title={bot.running ? "Send (waits until the Bot is free)" : "Send"}><Icon name="send" /></button>
-                : <button className="round solid" onClick={() => { recog.current?.stop(); setVoice(true); }} aria-label="Start voice chat" title="Start voice chat"><Icon name="wave" /></button>}
+                : <button className="round solid" onClick={() => { recog.current?.stop(); voiceAudio(); setVoice(true); }} aria-label="Start voice chat" title="Start voice chat"><Icon name="wave" /></button>}
           </div>
         </div>
       </footer>

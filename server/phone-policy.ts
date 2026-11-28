@@ -35,6 +35,7 @@ export const PHONE_ALLOW = new Set([
   "search",             // finds messages and Pages by their words; the phone could read all of them already
   "today",              // what waits for an OK, routine runs, latest replies and Pages, read-only
   "speech", "speech.warm", // voice chat's natural voice: text in, audio out, made on the Mac. Nothing is stored.
+  "speech.transcribe", // voice chat's hearing: a recording in, its words out, worked out on the Mac. Nothing is stored.
   "items.react",
   "teams.create",
   "bots.template",      // a Bot's job, look and routines as a template to share; never memory, chats, logins or webhooks

@@ -24,6 +24,7 @@ import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
 import { MAX_SPEECH_CHARS, VOICES, speak, warmSpeech } from "./speech.ts";
+import { isHebrew, isWav, prepareVoice, speakHebrew, transcribe, voiceProblem, voiceState } from "./voice.ts";
 import { backupNow, backupStatus, revealBackup } from "./backup.ts";
 
 // What the app can be asked to do. Two doors lead here: the web server on this Mac (index.ts), which serves
@@ -815,13 +816,31 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   }],
   // Natural voices for voice chat (see speech.ts). "warm" starts loading the model when voice chat opens, so the
   // first answer is not kept waiting for it.
-  ["speech.warm", "POST", /^\/api\/speech\/warm$/, () => { warmSpeech(); return { ok: true }; }],
+  // "hearing" says whether this Mac's own models hear voice chat now (voice.ts); until they are ready the apps use
+  // their own speech recognition, and warming starts fetching them.
+  ["speech.warm", "POST", /^\/api\/speech\/warm$/, async (_m, req) => {
+    const w = parse(z.object({ listen: z.boolean().default(false) }), await body(req));
+    warmSpeech();
+    if (w.listen) void prepareVoice();
+    const state = voiceState();
+    return { ok: true, hearing: state === "ready", voice: state, problem: state === "unavailable" ? voiceProblem() : "" };
+  }],
+  // Hebrew is read by the Hebrew voice (voice.ts), everything else by the English one (speech.ts).
   ["speech", "POST", /^\/api\/speech$/, async (_m, req): Promise<Raw> => {
     const s = parse(z.object({ text: z.string().trim().min(1).max(MAX_SPEECH_CHARS), voice: z.enum(VOICES).default("af_heart") }), await body(req));
     let raw: Buffer;
-    try { raw = await speak(s.text, s.voice); }
-    catch { throw new HttpError(503, "The natural voice is not available on the Mac right now."); }
+    try { raw = isHebrew(s.text) ? (voiceState() === "ready" ? await speakHebrew(s.text) : Buffer.alloc(0)) : await speak(s.text, s.voice); }
+    catch { raw = Buffer.alloc(0); }
+    if (!raw.length) throw new HttpError(503, "The natural voice is not available on the Mac right now.");
     return { raw, type: "audio/wav", cache: "no-store" };
+  }],
+  // What was said in voice chat: a WAV recording in, the words and their language out. Nothing is kept.
+  ["speech.transcribe", "POST", /^\/api\/speech\/transcribe$/, async (_m, req) => {
+    const wav = await rawBody(req, 4_000_000);
+    if (!isWav(wav)) throw new HttpError(415, "WAV recordings only");
+    if (voiceState() !== "ready") throw new HttpError(503, "The Mac's speech models are not ready yet.");
+    try { return await transcribe(wav); }
+    catch { throw new HttpError(503, "The Mac could not turn that speech into text."); }
   }],
   ["bots.browser.shot", "GET", /^\/api\/bots\/([\w-]+)\/browser\/shot$/, (m): Raw => {
     const raw = screenshot(m[1]);

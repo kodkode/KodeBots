@@ -3,10 +3,10 @@ import Speech
 import AVFoundation
 import NaturalLanguage
 
-/// Voice chat: a spoken back-and-forth with one Bot, as on the Mac. The phone turns what you say into text and
-/// sends it as an ordinary message, so everything stays in the conversation; the Bot's answer is read aloud and
-/// then the phone listens again. Speech never answers an approval card or a sign-in form: the phone says it is
-/// waiting, and the card is answered on screen.
+/// Voice chat: a spoken back-and-forth with one Bot, as on the Mac. What you say is turned into text by the Mac's
+/// own Hebrew and English models (or, until they are ready, by this phone) and sent as an ordinary message, so
+/// everything stays in the conversation; the Bot's answer is read aloud and then the phone listens again. Speech
+/// never answers an approval card or a sign-in form: the phone says it is waiting, and the card is answered on screen.
 @MainActor
 final class VoiceSession: NSObject, ObservableObject {
     enum Phase { case listening, thinking, speaking, waitingOK }
@@ -19,6 +19,10 @@ final class VoiceSession: NSObject, ObservableObject {
     @Published var problem: String?
     /// True when the last answer was read with a basic voice because no Enhanced or Premium one is installed.
     @Published private(set) var basicVoice = false
+    /// True when the Mac turns what you say into text; false while its models are not ready and the phone does it.
+    @Published private(set) var macHears = false
+    /// True while the Mac is writing down what you just said.
+    @Published private(set) var transcribing = false
 
     /// Sends what was heard as a message; false if it did not go out.
     var send: (String) async -> Bool = { _ in false }
@@ -26,13 +30,16 @@ final class VoiceSession: NSObject, ObservableObject {
     var newestItem: () -> String? = { nil }
     /// A sentence or two in the Mac's natural voice, as audio; nil if the Mac cannot make it.
     var speech: (String) async -> Data? = { _ in nil }
-    /// Has the Mac load its voice, so the first answer is not kept waiting.
-    var warm: () async -> Void = {}
+    /// Has the Mac load its voices and models, so the first turn is not kept waiting. True if the Mac can hear.
+    var warm: () async -> Bool = { false }
+    /// What was said in a WAV recording, worked out by the Mac; nil if the Mac could not.
+    var transcribe: (Data) async -> String? = { _ in nil }
 
     private let recognizer = SFSpeechRecognizer()
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
+    private var recorder: SpeechRecorder?
     private let synth = AVSpeechSynthesizer()
     private var afterSpeech: [ObjectIdentifier: () -> Void] = [:]
     private var pause: Task<Void, Never>?
@@ -54,7 +61,7 @@ final class VoiceSession: NSObject, ObservableObject {
         heard = ""
         synth.delegate = self
         naturalVoice = true
-        Task { await warm() }
+        transcribing = false
         onDevice = recognizer?.supportsOnDeviceRecognition ?? false
         #if DEBUG
         // For checking the loop where there is no microphone: "-voiceSay <text>" acts as if that was heard.
@@ -65,6 +72,22 @@ final class VoiceSession: NSObject, ObservableObject {
             return
         }
         #endif
+        macHears = await warm()
+        guard alive else { return }
+        if macHears {
+            guard await AVAudioApplication.requestRecordPermission() else {
+                problem = "Microphone access was not allowed, so voice chat cannot hear you. You can allow it in the Settings app, under KodeBots."
+                return
+            }
+            listen()
+            return
+        }
+        await listenOnPhone()
+    }
+
+    /// Until the Mac's models are ready, or if the Mac cannot hear for a moment, this phone turns speech into text.
+    private func listenOnPhone() async {
+        macHears = false
         guard let recognizer, recognizer.isAvailable else {
             problem = "Voice chat needs speech recognition, which is not available on this phone right now."
             return
@@ -114,7 +137,9 @@ final class VoiceSession: NSObject, ObservableObject {
     }
 
     private func listen() {
-        guard alive, !muted, !scripted, phase == .listening, task == nil, let recognizer else { return }
+        guard alive, !muted, !scripted, phase == .listening, task == nil, recorder == nil, !transcribing else { return }
+        if macHears { listenForMac(); return }
+        guard let recognizer else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers, .allowBluetoothHFP])
@@ -147,6 +172,41 @@ final class VoiceSession: NSObject, ObservableObject {
             stopListening()
             problem = "The microphone could not be started, so voice chat cannot hear you."
         }
+    }
+
+    /// Records what you say, and once you pause, has the Mac write it down.
+    private func listenForMac() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers, .allowBluetoothHFP])
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            let recorder = SpeechRecorder(engine: engine)
+            recorder.finished = { [weak self, weak recorder] samples in
+                guard let self, let recorder, self.recorder === recorder else { return }
+                Task { await self.heardForMac(samples) }
+            }
+            try recorder.start()
+            self.recorder = recorder
+        } catch {
+            stopListening()
+            problem = "The microphone could not be started, so voice chat cannot hear you."
+        }
+    }
+
+    private func heardForMac(_ samples: [Float]) async {
+        guard alive, phase == .listening, !muted else { return }
+        stopListening()
+        transcribing = true
+        let text = await transcribe(SpeechRecorder.wav(samples))
+        transcribing = false
+        guard alive, phase == .listening, !muted else { return }
+        guard let text else {
+            // The Mac could not hear this time: the phone hears the rest of this call.
+            await listenOnPhone()
+            return
+        }
+        let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if said.isEmpty { listen() } else { await self.said(said) }
     }
 
     private func recognised(_ result: Transcript.Heard?, ended: Bool) {
@@ -193,6 +253,7 @@ final class VoiceSession: NSObject, ObservableObject {
     }
 
     private func stopListening() {
+        recorder?.stop(); recorder = nil
         pause?.cancel(); pause = nil
         partial = ""
         if engine.isRunning { engine.stop() }
@@ -206,8 +267,9 @@ final class VoiceSession: NSObject, ObservableObject {
         stopPlayback()
         let line = String(text.prefix(1500))
         guard !line.isEmpty else { then(); return }
-        // English is read by the Mac's natural voice. Other languages, and any time the Mac cannot, by the phone's own.
-        guard naturalVoice, Self.language(of: line) == nil else { sayOnPhone(line, then: then); return }
+        // English and Hebrew are read by the Mac's natural voices. Other languages, and any time the Mac cannot, by the phone's own.
+        let language = Self.language(of: line)
+        guard naturalVoice, language == nil || language == .hebrew else { sayOnPhone(line, then: then); return }
         let parts = Self.parts(of: line)
         playback = Task { [weak self] in
             guard let self else { return }
@@ -363,7 +425,7 @@ struct VoiceBar: View {
 
     private var label: String {
         switch voice.phase {
-        case .listening: return voice.muted ? "Muted" : "Listening"
+        case .listening: return voice.muted ? "Muted" : voice.transcribing ? "Writing down what you said" : "Listening"
         case .thinking: return "\(bot.name) is working"
         case .speaking: return "Speaking"
         case .waitingOK: return "Waiting for your OK on screen"
@@ -379,6 +441,7 @@ struct VoiceBar: View {
                     Text("Voice chat · \(label)").font(.system(.footnote, weight: .semibold)).foregroundStyle(Theme.text)
                     Text(voice.muted && voice.phase == .listening ? "The microphone is off until you unmute."
                          : !voice.heard.isEmpty ? "You: \(voice.heard)"
+                         : voice.macHears ? "Say something, in Hebrew or English. Your Mac turns your speech into text."
                          : voice.onDevice ? "Say something. Your speech is turned into text on this phone."
                          : "Say something. To turn speech into text, this phone sends the audio to Apple.")
                         .font(.tiny).foregroundStyle(Theme.muted).lineLimit(3)

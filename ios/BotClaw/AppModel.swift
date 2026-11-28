@@ -367,10 +367,21 @@ final class AppModel: ObservableObject {
         return try? await client.fetch("POST", "/m/api/speech", body: ["text": text])
     }
 
-    /// Have the Mac load its voice now, so the first answer in voice chat is not kept waiting for it.
-    func warmSpeech() async {
-        guard let client else { return }
-        _ = try? await client.send("POST", "/m/api/speech/warm", body: [:])
+    /// Have the Mac load its voice now, so the first answer in voice chat is not kept waiting for it. With `listen`
+    /// (voice chat) it also readies its speech models; the answer is true when the Mac can turn speech into text.
+    @discardableResult
+    func warmSpeech(listen: Bool = false) async -> Bool {
+        struct Warm: Decodable { let hearing: Bool? }
+        guard let client else { return false }
+        let answer = try? await client.send("POST", "/m/api/speech/warm", body: ["listen": listen], as: Warm.self)
+        return answer?.hearing ?? false
+    }
+
+    /// What was said in voice chat, written down by the Mac from a WAV recording. Nil if the Mac could not.
+    func transcribe(_ wav: Data) async -> String? {
+        struct Heard: Decodable { let text: String }
+        guard let client else { return nil }
+        return try? await client.upload("POST", "/m/api/speech/transcribe", data: wav, as: Heard.self).text
     }
 
     /// Answer a Bot's sign-in form, or close it. The login goes straight to the Mac, which types it into the page;
