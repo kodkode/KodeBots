@@ -32,14 +32,17 @@ final class VoiceSession: NSObject, ObservableObject {
     var speech: (String) async -> Data? = { _ in nil }
     /// Has the Mac load its voices and models, so the first turn is not kept waiting. True if the Mac can hear.
     var warm: () async -> Bool = { false }
-    /// What was said in a WAV recording, worked out by the Mac; nil if the Mac could not.
-    var transcribe: (Data) async -> String? = { _ in nil }
+    /// What was said in a WAV recording and its language, worked out by the Mac; nil if the Mac could not. The second
+    /// argument is the language of the last thing said in the call, for words too short to tell by their sound.
+    var transcribe: (Data, String) async -> (text: String, language: String)? = { _, _ in nil }
 
     private let recognizer = SFSpeechRecognizer()
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var recorder: SpeechRecorder?
+    /// The language of the last thing said in this call, by you or the Bot ("he" or "en").
+    private var lastLanguage = Locale.preferredLanguages.first?.hasPrefix("he") == true ? "he" : ""
     private let synth = AVSpeechSynthesizer()
     private var afterSpeech: [ObjectIdentifier: () -> Void] = [:]
     private var pause: Task<Void, Never>?
@@ -197,16 +200,18 @@ final class VoiceSession: NSObject, ObservableObject {
         guard alive, phase == .listening, !muted else { return }
         stopListening()
         transcribing = true
-        let text = await transcribe(SpeechRecorder.wav(samples))
+        let heard = await transcribe(SpeechRecorder.wav(samples), lastLanguage)
         transcribing = false
         guard alive, phase == .listening, !muted else { return }
-        guard let text else {
+        guard let heard else {
             // The Mac could not hear this time: the phone hears the rest of this call.
             await listenOnPhone()
             return
         }
-        let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if said.isEmpty { listen() } else { await self.said(said) }
+        let said = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if said.isEmpty { listen(); return }
+        lastLanguage = heard.language
+        await self.said(said)
     }
 
     private func recognised(_ result: Transcript.Heard?, ended: Bool) {
@@ -269,6 +274,7 @@ final class VoiceSession: NSObject, ObservableObject {
         guard !line.isEmpty else { then(); return }
         // English and Hebrew are read by the Mac's natural voices. Other languages, and any time the Mac cannot, by the phone's own.
         let language = Self.language(of: line)
+        lastLanguage = language == .hebrew ? "he" : "en"
         guard naturalVoice, language == nil || language == .hebrew else { sayOnPhone(line, then: then); return }
         let parts = Self.parts(of: line)
         playback = Task { [weak self] in

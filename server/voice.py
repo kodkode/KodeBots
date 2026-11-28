@@ -74,7 +74,7 @@ def read_audio(data: bytes) -> np.ndarray:
     return samples
 
 
-def transcribe_samples(samples: np.ndarray):
+def transcribe_samples(samples: np.ndarray, hint: str = ""):
     import mlx.core as mx
     from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_trim
     from mlx_whisper.decoding import DecodingOptions, decode, detect_language
@@ -85,17 +85,26 @@ def transcribe_samples(samples: np.ndarray):
     mel = pad_or_trim(mel[:N_FRAMES], N_FRAMES, axis=-2).astype(mx.float16)
     _, probs = detect_language(stock, mel[None])
     p = probs[0]
-    top = max(p, key=p.get)
-    language = "he" if top == "he" or p.get("he", 0) >= p.get("en", 0) else top
+    # Voice chat is in Hebrew or English: a short or unclear clip is not to be read as a third language. A word as short
+    # as "כן" or "לא" cannot be told apart by sound ("לא" sounds Spanish), so when unsure the language of the last
+    # thing said in the call (the hint) decides.
+    he, en = p.get("he", 0), p.get("en", 0)
+    if max(he, en) < 0.8 and hint in ("he", "en"):
+        language = hint
+    else:
+        language = "he" if he >= en else "en"
     model = models["hebrew"] if language == "he" else stock
     result = decode(model, mel, DecodingOptions(language=language, task="transcribe", without_timestamps=True,
                                                 fp16=True, temperature=0.0))
     text = result.text.strip()
     if result.no_speech_prob > 0.6 and result.avg_logprob < -1.0:
         text = ""
-    if text.lower().strip(" .!?,") in INVENTED or text in INVENTED:
+    # A word or two Whisper likes to invent counts only when it was heard with confidence: "שלום" said is kept.
+    if text.lower().strip(" .!?,") in INVENTED and result.avg_logprob < -0.6:
         text = ""
-    return {"text": text, "language": language}
+    if not any(c.isalnum() for c in text):  # only punctuation: nothing was said
+        text = ""
+    return {"text": text, "language": language, "confidence": round(result.avg_logprob, 3)}
 
 
 def speak(text: str) -> bytes:
@@ -114,7 +123,7 @@ def handle(request: dict) -> dict:
     if op == "load":
         return {"ok": True}
     if op == "transcribe":
-        return transcribe_samples(read_audio(base64.b64decode(request["wav"])))
+        return transcribe_samples(read_audio(base64.b64decode(request["wav"])), request.get("hint", ""))
     if op == "speak":
         return {"wav": base64.b64encode(speak(request["text"])).decode()}
     raise ValueError(f"unknown request {op!r}")

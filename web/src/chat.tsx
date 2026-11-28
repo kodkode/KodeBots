@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Pictures, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
-import { MicListener, parts, speakOnMac, stopSpeaking, transcribe, voiceAudio } from "./voice.ts";
+import { MicListener, languageOf, parts, speakOnMac, stopSpeaking, transcribe, voiceAudio } from "./voice.ts";
 
 const TOOL_LABEL: Record<string, string> = {
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
@@ -288,6 +288,8 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
   const sentAt = useRef(0);
   const alive = useRef(true);
   const saying = useRef(0);
+  /** The language of the last thing said in this call, by you or the Bot: it decides words too short to tell. */
+  const lastLanguage = useRef(/^he\b/.test(navigator.language) ? "he" : "");
   const phaseRef = useRef(phase); phaseRef.current = phase;
   const mutedRef = useRef(muted); mutedRef.current = muted;
   const hearingRef = useRef(hearing); hearingRef.current = hearing;
@@ -305,6 +307,7 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
   const say = (text: string, then: () => void) => {
     stopSpeaking();
     if ("speechSynthesis" in window) speechSynthesis.cancel();
+    lastLanguage.current = languageOf(text);
     const pieces = parts(text.slice(0, 1500));
     const mine = ++saying.current;
     const gone = () => !alive.current || saying.current !== mine;
@@ -340,11 +343,13 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
   const saidToMac = async (samples: Float32Array) => {
     if (phaseRef.current !== "listening" || mutedRef.current) return;
     setWriting(true);
-    const text = await transcribe(samples);
+    const heard = await transcribe(samples, lastLanguage.current);
     setWriting(false);
     if (!alive.current || phaseRef.current !== "listening" || mutedRef.current) return;
-    if (text === null) { mic.current?.close(); mic.current = null; hearingRef.current = "browser"; setHearing("browser"); listen(); return; }
-    if (text.trim()) send(text); else listen();
+    if (heard === null) { mic.current?.close(); mic.current = null; hearingRef.current = "browser"; setHearing("browser"); listen(); return; }
+    if (!heard.text.trim()) { listen(); return; }
+    lastLanguage.current = heard.language;
+    send(heard.text);
   };
 
   useEffect(() => {

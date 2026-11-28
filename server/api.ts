@@ -835,11 +835,12 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     return { raw, type: "audio/wav", cache: "no-store" };
   }],
   // What was said in voice chat: a WAV recording in, the words and their language out. Nothing is kept.
-  ["speech.transcribe", "POST", /^\/api\/speech\/transcribe$/, async (_m, req) => {
+  ["speech.transcribe", "POST", /^\/api\/speech\/transcribe$/, async (_m, req, url) => {
+    const hint = url.searchParams.get("hint") === "he" ? "he" : url.searchParams.get("hint") === "en" ? "en" : "";
     const wav = await rawBody(req, 4_000_000);
     if (!isWav(wav)) throw new HttpError(415, "WAV recordings only");
     if (voiceState() !== "ready") throw new HttpError(503, "The Mac's speech models are not ready yet.");
-    try { return await transcribe(wav); }
+    try { return await transcribe(wav, hint); }
     catch { throw new HttpError(503, "The Mac could not turn that speech into text."); }
   }],
   ["bots.browser.shot", "GET", /^\/api\/bots\/([\w-]+)\/browser\/shot$/, (m): Raw => {

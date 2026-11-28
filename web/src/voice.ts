@@ -13,7 +13,9 @@ export function voiceAudio(): AudioContext {
 
 const RATE = 16000;
 /** A pause this long (seconds) ends what you are saying; shorter than SHORTEST is a cough, not speech. */
-const PAUSE = 1.3, SHORTEST = 0.35, LONGEST = 25;
+const PAUSE = 1.3, SHORTEST = 0.2, LONGEST = 25;
+/** The first moment of each turn only measures the room, so the background is known before speech is looked for. */
+const MEASURING = 0.4;
 
 /** Listens to the microphone and hands over each thing said, as 16 kHz samples, once you pause. Speech is told apart
  *  from quiet by loudness, measured against the room's own background noise. */
@@ -29,6 +31,8 @@ export class MicListener {
   private voiced = 0;
   private quiet = 0;
   private noise = 0.004;
+  private measured = 0;
+  private measuredLevel = 0;
 
   private onSaid: (samples: Float32Array) => void;
   constructor(onSaid: (samples: Float32Array) => void) { this.onSaid = onSaid; }
@@ -47,6 +51,7 @@ export class MicListener {
   listen(on: boolean) {
     this.active = on;
     this.before = []; this.kept = []; this.speaking = false; this.loudRun = 0; this.voiced = 0; this.quiet = 0;
+    this.measured = 0; this.measuredLevel = 0;
   }
 
   close() {
@@ -66,9 +71,17 @@ export class MicListener {
     }
     if (!chunk.length) return;
     const level = Math.sqrt(chunk.reduce((s, x) => s + x * x, 0) / chunk.length);
-    const loud = level > Math.max(0.012, this.noise * 3);
+    if (this.measured < MEASURING * RATE) {
+      this.measuredLevel += level * chunk.length;
+      this.measured += chunk.length;
+      if (this.measured >= MEASURING * RATE) this.noise = Math.max(this.noise, this.measuredLevel / this.measured);
+      return;
+    }
+    const loud = level > Math.max(0.012, this.noise * 2.2);
     if (!this.speaking) {
-      if (!loud) this.noise = this.noise * 0.95 + level * 0.05;
+      // The background follows the room while nobody speaks: quickly down, slowly up, so a steady fan becomes
+      // background within a few seconds while a voice still stands out.
+      this.noise = level < this.noise ? this.noise * 0.7 + level * 0.3 : this.noise + (level - this.noise) * 0.02;
       this.before.push(...chunk);
       if (this.before.length > RATE * 0.3) this.before.splice(0, this.before.length - RATE * 0.3);
       this.loudRun = loud ? this.loudRun + chunk.length : 0;
@@ -79,7 +92,7 @@ export class MicListener {
     this.kept.push(...chunk);
     if (loud) { this.voiced += chunk.length; this.quiet = 0; } else this.quiet += chunk.length;
     const paused = this.quiet >= PAUSE * RATE;
-    if (paused && this.voiced < SHORTEST * RATE) { this.listen(true); return; }
+    if (paused && this.voiced < SHORTEST * RATE) { this.speaking = false; this.kept = []; this.before = []; this.loudRun = 0; return; }
     if (!paused && this.kept.length < LONGEST * RATE) return;
     const said = Float32Array.from(this.kept);
     this.listen(false);
@@ -100,13 +113,17 @@ export function wav(samples: Float32Array): Blob {
 }
 
 /** What was said, written down by the Mac. Null if the Mac could not. */
-export async function transcribe(samples: Float32Array): Promise<string | null> {
+/** `hint` is the language of the last thing said in the call ("he" or "en"), for words too short to tell by sound. */
+export async function transcribe(samples: Float32Array, hint: string): Promise<{ text: string; language: string } | null> {
   try {
-    const res = await fetch("/api/speech/transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body: wav(samples) });
+    const res = await fetch(`/api/speech/transcribe?hint=${hint}`, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav(samples) });
     if (!res.ok) return null;
-    return String((await res.json()).text ?? "");
+    const a = await res.json();
+    return { text: String(a.text ?? ""), language: String(a.language ?? "") };
   } catch { return null; }
 }
+/** "he" for text mostly in Hebrew letters, otherwise "en". */
+export const languageOf = (text: string) => ((text.match(/[\u0590-\u05FF]/g) ?? []).length >= (text.match(/[A-Za-z]/g) ?? []).length && /[\u0590-\u05FF]/.test(text) ? "he" : "en");
 
 /** A reply cut into pieces to fetch one at a time: the first sentence alone, so speech starts soon, then sentences
  *  gathered up to a few hundred characters. */

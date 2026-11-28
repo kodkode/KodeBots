@@ -7,8 +7,10 @@ final class SpeechRecorder {
     static let rate = 16000.0
     /// How long a pause ends what you are saying.
     private static let pause = 1.3
-    /// Shorter than this is a cough or a click, not something said.
-    private static let shortest = 0.35
+    /// Less sound than this is a cough or a click, not something said ("yes" is about a quarter of a second).
+    private static let shortest = 0.2
+    /// The first moment of each turn only measures the room, so the background is known before speech is looked for.
+    private static let measuring = 0.4
     /// Whisper hears 30 seconds at a time, so a long turn is ended a little before that.
     private static let longest = 25.0
 
@@ -27,6 +29,8 @@ final class SpeechRecorder {
     private var voiced = 0
     private var quiet = 0
     private var noise: Float = 0.004
+    private var measured = 0
+    private var measuredLevel: Float = 0
     private var done = false
 
     init(engine: AVAudioEngine) { self.engine = engine }
@@ -57,11 +61,18 @@ final class SpeechRecorder {
         defer { lock.unlock() }
         guard !done, let chunk = convert(buffer), !chunk.isEmpty else { return }
         let level = (chunk.reduce(Float(0)) { $0 + $1 * $1 } / Float(chunk.count)).squareRoot()
-        let loud = level > max(0.012, noise * 3)
         let rate = Int(Self.rate)
+        if Double(measured) < Self.measuring * Self.rate {
+            measuredLevel += level * Float(chunk.count)
+            measured += chunk.count
+            if Double(measured) >= Self.measuring * Self.rate { noise = max(noise, measuredLevel / Float(measured)) }
+            return
+        }
+        let loud = level > max(0.012, noise * 2.2)
         if !speaking {
-            // The background level follows the room while nobody speaks.
-            if !loud { noise = noise * 0.95 + level * 0.05 }
+            // The background level follows the room while nobody speaks: quickly down, slowly up, so a steady
+            // fan or street becomes background within a few seconds while a voice still stands out.
+            noise = level < noise ? noise * 0.7 + level * 0.3 : noise + (level - noise) * 0.02
             before.append(contentsOf: chunk)
             if before.count > rate * 3 / 10 { before.removeFirst(before.count - rate * 3 / 10) }
             loudRun = loud ? loudRun + chunk.count : 0

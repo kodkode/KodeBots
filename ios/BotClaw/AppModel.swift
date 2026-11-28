@@ -377,11 +377,13 @@ final class AppModel: ObservableObject {
         return answer?.hearing ?? false
     }
 
-    /// What was said in voice chat, written down by the Mac from a WAV recording. Nil if the Mac could not.
-    func transcribe(_ wav: Data) async -> String? {
-        struct Heard: Decodable { let text: String }
+    /// What was said in voice chat, written down by the Mac from a WAV recording: the words and their language.
+    /// `hint` is the language of the last thing said in the call, for words too short to tell. Nil if the Mac could not.
+    func transcribe(_ wav: Data, hint: String) async -> (text: String, language: String)? {
+        struct Heard: Decodable { let text: String; let language: String? }
         guard let client else { return nil }
-        return try? await client.upload("POST", "/m/api/speech/transcribe", data: wav, as: Heard.self).text
+        guard let heard = try? await client.upload("POST", "/m/api/speech/transcribe?hint=\(hint)", data: wav, as: Heard.self) else { return nil }
+        return (heard.text, heard.language ?? "")
     }
 
     /// Answer a Bot's sign-in form, or close it. The login goes straight to the Mac, which types it into the page;

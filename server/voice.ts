@@ -114,8 +114,9 @@ export function prepareVoice(): Promise<void> {
 }
 
 /** What was said in a WAV recording: the words, and the language they were in ("he", "en", ...). */
-export async function transcribe(wav: Buffer): Promise<{ text: string; language: string }> {
-  const a = await ask({ op: "transcribe", wav: wav.toString("base64") });
+/** `hint` is the language of the last thing said in the call, for words too short to tell by their sound. */
+export async function transcribe(wav: Buffer, hint: string): Promise<{ text: string; language: string }> {
+  const a = await ask({ op: "transcribe", wav: wav.toString("base64"), hint });
   return { text: String(a.text ?? ""), language: String(a.language ?? "") };
 }
 
