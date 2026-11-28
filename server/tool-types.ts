@@ -4,7 +4,7 @@ export type BotRow = {
   id: string; name: string; color: string; job: string; provider_id: string; model: string;
   effort: string; network: number; browser: number; created: number;
   pinned: number; hidden: number; section: string; shape: string; avatar: number; is_primary: number;
-  notifications: number; auto_review: number; read_at: number; label: string;
+  notifications: number; auto_review: number; read_at: number; label: string; timezone: string;
 };
 
 // What a tool asks permission for. `rule`, when present, is what "Always allow" would save.
@@ -22,6 +22,8 @@ export type Ctx = {
   // Shows a Secure Form in chat and resolves with what the user typed, or null if they cancelled.
   // The values are never written to chat history or shown to a model.
   secureForm: (req: { site: string; fields: ("username" | "password")[] }) => Promise<{ username?: string; password?: string; save: boolean } | null>;
+  // Puts a message from the Bot into its chat now (a voice memo, say).
+  post: (kind: string, data: unknown) => void;
 };
 
 export type Tool<S extends z.ZodType> = {

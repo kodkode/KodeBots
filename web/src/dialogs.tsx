@@ -5,9 +5,12 @@ import { AvatarPicker, BotForm, type BotValues } from "./panels.tsx";
 
 // ---------------------------------------------------------------- New Bot
 
-export function NewBot({ state, onClose, onCreated, makePrimary, startTemplate }: {
-  state: State; onClose: () => void; onCreated: (id: string) => Promise<void>; makePrimary?: boolean; startTemplate?: string;
+export function NewBot({ state, onClose, onCreated, onTeam, makePrimary, startTemplate }: {
+  state: State; onClose: () => void; onCreated: (id: string) => Promise<void>; onTeam?: (groupId: string) => Promise<void>; makePrimary?: boolean; startTemplate?: string;
 }) {
+  const [making, setMaking] = useState("");
+  const [teamError, setTeamError] = useState("");
+  const [importing, setImporting] = useState(false);
   const [template, setTemplate] = useState<Template | null>(state.templates.find((t) => t.name === startTemplate) ?? null);
   const [addRoutine, setAddRoutine] = useState(true);
   const [look, setLook] = useState({ color: COLORS[(state.bots.length + 7) % COLORS.length], shape: Object.keys(SHAPES)[state.bots.length % 8] });
@@ -19,8 +22,10 @@ export function NewBot({ state, onClose, onCreated, makePrimary, startTemplate }
     model: hasKey || first.kind === "anthropic" ? state.claudeModels[0] : first.kind === "mock" ? "mock" : "", effort: "medium", network: false, browser: false,
   };
   const start = useMemo(() => (template ? { ...base, name: template.name, job: template.job } : base), [template]); // eslint-disable-line
+  if (importing) return <ImportTemplate provider={base} onBack={() => setImporting(false)} onClose={onClose} onCreated={onCreated} />;
   return (
     <Modal title={makePrimary ? "Create your primary Bot" : "Create New Bot"} onClose={onClose}>
+      {!makePrimary && <div className="row end"><button type="button" className="link" onClick={() => setImporting(true)}>Import a template…</button></div>}
       <AvatarPicker bot={{ id: "new", name, avatar: 0, ...look }} onChange={(p) => setLook((l) => ({ ...l, ...p }))} name={name} onName={setName} />
       <BotForm state={state} key={template?.name ?? "blank"} start={start} submitLabel="Create" onCancel={onClose} name={name}
         onSubmit={async (v) => {
@@ -43,7 +48,72 @@ export function NewBot({ state, onClose, onCreated, makePrimary, startTemplate }
               </button>
             ))}
           </div>
+          {!makePrimary && onTeam && state.teams?.length > 0 && <>
+            <div className="field-label">Ready-made teams</div>
+            <p className="muted small">A few Bots that work together, with a group chat of their own. They use {base.model || "the model above"}; change each one under Details.</p>
+            <div className="suggestions">
+              {state.teams.map((t) => (
+                <div key={t.name} className="suggestion team">
+                  <span className="team-faces">{t.bots.map((b, i) => <Avatar key={b.name} bot={{ id: `team-${t.name}-${i}`, name: b.name, color: b.color, shape: b.shape, avatar: 0 }} size={26} />)}</span>
+                  <span><strong>{t.name}</strong><span className="muted small clamp">{t.about} {t.bots.map((b) => b.name).join(", ")}.</span></span>
+                  <button type="button" className="pill" disabled={!!making || !base.model} onClick={() => {
+                    setMaking(t.name); setTeamError("");
+                    api("POST", "/api/teams", { team: t.name, provider_id: base.provider_id, model: base.model })
+                      .then((r) => onTeam(r.groupId)).catch((e) => setTeamError(e.message)).finally(() => setMaking(""));
+                  }}>{making === t.name ? "Creating…" : "Create team"}</button>
+                </div>
+              ))}
+            </div>
+            {teamError && <p className="error small">{teamError}</p>}
+          </>}
         </>} />
+    </Modal>
+  );
+}
+
+type BotTemplate = {
+  kodebots: "bot-template"; version: 1; name: string; job: string; color?: string; shape?: string; effort?: string; label?: string;
+  routines?: { name: string; prompt: string; schedule: { type: string; time?: string; minutes?: number } }[];
+  skills?: { name: string; description: string; body: string }[];
+};
+
+/** A Bot from a shared template. Everything it would bring is shown first, since its routines and skills
+ *  become instructions to a Bot; it starts with network and browser off and its routines paused. */
+function ImportTemplate({ provider, onBack, onClose, onCreated }: {
+  provider: { provider_id: string; model: string }; onBack: () => void; onClose: () => void; onCreated: (id: string) => Promise<void>;
+}) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  let t: BotTemplate | null = null, problem = "";
+  if (text.trim()) {
+    try { t = JSON.parse(text); if (t?.kodebots !== "bot-template") { t = null; problem = "That isn't a KodeBots Bot template."; } }
+    catch { problem = "That isn't a KodeBots Bot template."; }
+  }
+  const when = (s: { type: string; time?: string; minutes?: number }) => s.type === "daily" ? `every day at ${s.time}` : `every ${s.minutes} minutes`;
+  return (
+    <Modal title="Import a Bot template" onClose={onClose}>
+      <p className="muted small">Paste a template someone shared, or choose its file. Check what it brings before you create it: its job and routines become instructions to the new Bot, and its skills are shared by all your Bots.</p>
+      <textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the template here" />
+      <div className="row"><label className="button-like">Choose file…<input type="file" accept=".json,application/json" hidden onChange={(e) => { void e.target.files?.[0]?.text().then(setText); e.target.value = ""; }} /></label></div>
+      {problem && <p className="error small">{problem}</p>}
+      {t && (
+        <div className="template-preview">
+          <h3>{t.name}</h3>
+          <p className="small pre">{t.job || "No job."}</p>
+          {!!t.routines?.length && <><div className="field-label">Routines (start paused)</div>{t.routines.map((r) => <p key={r.name} className="small"><strong>{r.name}</strong> · {when(r.schedule)}<br /><span className="muted pre">{r.prompt}</span></p>)}</>}
+          {!!t.skills?.length && <><div className="field-label">Skills (shared by all your Bots; one with the same name as yours is skipped)</div>{t.skills.map((k) => <details key={k.name}><summary className="small"><strong>{k.name}</strong> · {k.description}</summary><pre className="copyable">{k.body}</pre></details>)}</>}
+          <p className="muted small">It starts with network and browser off, Auto Review on, and its routines paused. It uses {provider.model || "the default model"}.</p>
+        </div>
+      )}
+      {error && <p className="error small">{error}</p>}
+      <div className="row end">
+        <button type="button" onClick={onBack}>Back</button>
+        <button type="button" className="primary" disabled={!t || busy || !provider.model} onClick={() => {
+          setBusy(true); setError("");
+          api("POST", "/api/bots/import", { template: t, ...provider }).then((r) => onCreated(r.id)).catch((e) => setError(e.message)).finally(() => setBusy(false));
+        }}>{busy ? "Creating…" : "Create Bot"}</button>
+      </div>
     </Modal>
   );
 }

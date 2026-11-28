@@ -125,6 +125,16 @@ function deviceFor(req: http.IncomingMessage): (Device & { byCookie: boolean }) 
   return null;
 }
 
+// Routines started by a webhook (hooks.ts), handed over by index.ts. Only the tunnel's listener serves them.
+type Hooks = (req: http.IncomingMessage, res: http.ServerResponse, id: string) => Promise<unknown>;
+let hooks: Hooks | null = null;
+export function attachHooks(serve: Hooks) { hooks = serve; }
+
+// Pages shared by link (share.ts), handed over by index.ts. Only the tunnel's listener serves them.
+type Shared = (req: http.IncomingMessage, res: http.ServerResponse, token: string) => void;
+let shared: Shared | null = null;
+export function attachShared(serve: Shared) { shared = serve; }
+
 // The interface's own files, handed over by index.ts like the routes are. Served only to a paired device.
 type Files = (req: http.IncomingMessage, res: http.ServerResponse, pathname: string) => void;
 let files: Files | null = null;
@@ -168,6 +178,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, away 
       // The tunnel says how the request reached Cloudflare. One that came unencrypted is not answered.
       if (req.headers["x-forwarded-proto"] === "http") return send(403, { error: "Use https." });
       if (url.pathname === "/m/pair") return send(403, { error: "Pairing works only at home: join the same Wi-Fi as your Mac and try again." });
+      // GitHub, Linear or a script calling a routine's webhook. It carries no device token: the routine's key
+      // or the service's signature is checked instead (hooks.ts).
+      const hook = req.method === "POST" && url.pathname.match(/^\/hooks\/([\w-]+)$/);
+      if (hook && hooks) { await hooks(req, res, hook[1]); return; }
+      // A Page someone shared: readable with its link alone (share.ts), with no device token.
+      const page = (req.method === "GET" || req.method === "HEAD") && url.pathname.match(/^\/p\/([\w-]+)$/);
+      if (page && shared) return shared(req, res, page[1]);
       // Nothing here slows down wrong tokens: a token is 32 random bytes, so guessing is not a way in, and a
       // limit that strangers could fill up would only be a way to lock the owner out.
     }

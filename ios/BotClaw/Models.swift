@@ -51,6 +51,8 @@ struct Bot: Identifiable, Hashable {
     var browser = false
     var notifications = true
     var autoReview = false
+    /// The time zone its daily routines follow ("Europe/London"); "" is the Mac's.
+    var timezone = ""
     /// When its picture was last set, or 0 when it has none and shows its coloured shape.
     var avatar: Double = 0
 }
@@ -58,7 +60,7 @@ struct Bot: Identifiable, Hashable {
 extension Bot: Decodable {
     enum CodingKeys: String, CodingKey {
         case id, name, color, shape, label, section, pinned, hidden, running, queued, attention, preview, lastTs, unread
-        case job, model, effort, network, browser, notifications, avatar
+        case job, model, effort, network, browser, notifications, avatar, timezone
         case primary = "is_primary", providerId = "provider_id", autoReview = "auto_review"
     }
     init(from decoder: Decoder) throws {
@@ -73,6 +75,7 @@ extension Bot: Decodable {
         effort = c.text(.effort).isEmpty ? "medium" : c.text(.effort)
         network = c.flag(.network); browser = c.flag(.browser); notifications = c.flag(.notifications); autoReview = c.flag(.autoReview)
         avatar = c.number(.avatar)
+        timezone = c.text(.timezone)
     }
 }
 
@@ -123,6 +126,18 @@ struct ChatItem: Identifiable, Hashable {
     var files: [String] = []
     /// Workspace images this step saved or this reply names; the chat shows them.
     var pics: [String] = []
+    /// The person's reaction on this message ("👍"), if any.
+    var reaction: String?
+    /// A voice memo: its text is spoken in the Mac's natural voice when played.
+    var voice = false
+    /// The earlier message this one answers, as a short quote.
+    var replyTo: ReplyQuote?
+}
+
+struct ReplyQuote: Decodable, Hashable {
+    let id: String
+    let who: String
+    let text: String
 }
 
 extension ChatItem: Decodable {
@@ -131,7 +146,7 @@ extension ChatItem: Decodable {
         case botId = "bot_id", groupId = "group_id"
     }
     enum DataKeys: String, CodingKey {
-        case text, origin, routineName, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics
+        case text, origin, routineName, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -150,6 +165,9 @@ extension ChatItem: Decodable {
         outputTruncated = d.flag(.outputTruncated)
         files = (try? d.decode([String].self, forKey: .files)) ?? []
         pics = (try? d.decode([String].self, forKey: .pics)) ?? []
+        reaction = string(.reaction)
+        voice = d.flag(.voice)
+        replyTo = try? d.decode(ReplyQuote.self, forKey: .replyTo)
     }
 }
 
@@ -187,6 +205,14 @@ struct Schedule: Codable, Hashable {
     var time: String?
     var minutes: Int?
 }
+/// A ready-made team: a few Bots that work together, made in one go with their own group chat.
+struct Team: Decodable, Hashable, Identifiable {
+    struct Member: Decodable, Hashable { let name: String; let color: String; let shape: String }
+    let name: String
+    let about: String
+    let bots: [Member]
+    var id: String { name }
+}
 struct Template: Decodable, Hashable, Identifiable {
     struct Suggested: Decodable, Hashable { let name: String; let prompt: String; let schedule: Schedule }
     let name: String
@@ -206,7 +232,14 @@ struct Routine: Decodable, Identifiable, Hashable {
     let nextRun: Double?
     let hookUrl: String?
     let runs: [Run]
-    enum CodingKeys: String, CodingKey { case id, name, prompt, kind, schedule, scheduleText, enabled, hookUrl, runs; case nextRun = "next_run" }
+    /// "checkin" for the Primary Bot's daily check-in, which the app keeps; "" for the person's own routines.
+    var builtin = ""
+    /// What starts it from outside: a webhook's source, an email's or a Slack message's filters.
+    var trigger = Trigger()
+    /// Whether its webhook address goes through the Mac's tunnel, so GitHub and Linear can reach it.
+    var hookPublic = false
+    struct Trigger: Decodable, Hashable { var source: String?; var from: String?; var subject: String?; var channel: String?; var contains: String? }
+    enum CodingKeys: String, CodingKey { case id, name, prompt, kind, schedule, scheduleText, enabled, hookUrl, runs, builtin, trigger, hookPublic; case nextRun = "next_run" }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -216,10 +249,18 @@ struct Routine: Decodable, Identifiable, Hashable {
         nextRun = try? c.decode(Double.self, forKey: .nextRun)
         hookUrl = try? c.decode(String.self, forKey: .hookUrl)
         runs = (try? c.decode(LenientList<Run>.self, forKey: .runs))?.values ?? []
+        builtin = c.text(.builtin)
+        trigger = (try? c.decode(Trigger.self, forKey: .trigger)) ?? Trigger()
+        hookPublic = c.flag(.hookPublic)
     }
 }
 struct PageRef: Decodable, Identifiable, Hashable { let id: String; let title: String; let updated: Double }
-struct Page: Decodable, Identifiable, Hashable { let id: String; let title: String; let content: String; let updated: Double }
+struct Page: Decodable, Identifiable, Hashable {
+    let id: String; let title: String; let content: String; let updated: Double
+    /// Shared by link: readable by anyone with it, through the Mac's tunnel. `shareUrl` is "" while away access is off.
+    var shared: Bool? = nil
+    var shareUrl: String? = nil
+}
 struct MemoryNote: Decodable, Identifiable, Hashable { let id: String; let text: String }
 struct Rule: Decodable, Identifiable, Hashable { let id: String; let kind: String; let pattern: String }
 
@@ -340,6 +381,7 @@ struct StateResponse: Decodable {
     let skills: LenientList<Skill>?
     let connectors: LenientList<Connector>?
     let templates: LenientList<Template>?
+    let teams: LenientList<Team>?
     let claudeModels: [String]?
     let settings: MacSettings?
     /// The Mac's tunnel address, "" if it has none, absent from a Mac that does not know about tunnels.
@@ -367,7 +409,7 @@ struct BotExtras: Hashable {
     var browser = BrowserStatus()
 }
 struct GroupResponse: Decodable { let group: GroupChat; let items: LenientList<ChatItem> }
-struct Created: Decodable { let id: String; let hookKey: String? }
+struct Created: Decodable { let id: String; let hookKey: String?; var hookUrl: String? = nil }
 struct PairResponse: Decodable { let token: String }
 struct ErrorResponse: Decodable { let error: String }
 

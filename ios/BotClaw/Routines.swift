@@ -9,7 +9,18 @@ struct RoutineView: View {
     let botId: String
     let routineId: String?
 
-    private enum When: String, CaseIterable { case daily = "Every day at", interval = "Every N minutes", webhook = "When a webhook is called" }
+    private enum When: String, CaseIterable {
+        case daily = "Every day at", interval = "Every N minutes", webhook = "When a webhook, GitHub or Linear calls"
+        case email = "When an email arrives", slack = "When a Slack message arrives"
+    }
+    private enum Source: String, CaseIterable { case generic = "A script or app, with its key", github = "GitHub", linear = "Linear" }
+    @State private var source = Source.generic
+    @State private var secret = ""
+    @State private var from = ""
+    @State private var subject = ""
+    @State private var channel = ""
+    @State private var contains = ""
+    @State private var madeURL: String?
     @State private var name = ""
     @State private var prompt = ""
     @State private var when = When.daily
@@ -21,12 +32,25 @@ struct RoutineView: View {
     @State private var busy = false
 
     private var routine: Routine? { model.extras[botId]?.routines.first { $0.id == routineId } }
-    private var ready: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && minutes >= 5 }
+    private var ready: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && minutes >= 5
+            && (routine != nil || when != .webhook || source != .linear || secret.trimmingCharacters(in: .whitespaces).count >= 16)
+    }
+    private var trigger: [String: Any] {
+        switch when {
+        case .webhook: ["source": "\(source)"]
+        case .email: ["from": from, "subject": subject]
+        case .slack: ["channel": channel, "contains": contains]
+        default: [:]
+        }
+    }
     private var schedule: [String: Any] { when == .daily ? ["type": "daily", "time": Self.text(time)] : ["type": "interval", "minutes": minutes] }
     private var changed: Bool {
         guard let routine else { return true }
         return name != routine.name || prompt != routine.prompt
             || (routine.kind == "schedule" && (when != Self.when(of: routine) || Self.text(time) != (routine.schedule?.time ?? "08:00") || minutes != (routine.schedule?.minutes ?? 60)))
+            || (routine.kind == "email" && (from != (routine.trigger.from ?? "") || subject != (routine.trigger.subject ?? "")))
+            || (routine.kind == "slack" && (channel != (routine.trigger.channel ?? "") || contains != (routine.trigger.contains ?? "")))
     }
 
     var body: some View {
@@ -38,7 +62,7 @@ struct RoutineView: View {
                     TextField("What the Bot should do each time. Write it to stand alone.", text: $prompt, axis: .vertical).lineLimit(6...16).font(.callout).fieldBox()
                 }
                 FormField(label: "When to run") { timing }
-                if let hookKey { keyCard(hookKey) } else {
+                if let madeURL { keyCard(hookKey, url: madeURL) } else {
                     Button(busy ? "Saving…" : routine == nil ? "Create routine" : "Save") { Task { await save() } }
                         .buttonStyle(PillButtonStyle(kind: .primary, wide: true)).disabled(!ready || !changed || busy)
                 }
@@ -81,11 +105,17 @@ struct RoutineView: View {
     @ViewBuilder private var timing: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let routine, routine.kind == "webhook" {
-                Text("When its webhook is called. On the Mac, POST to \(routine.hookUrl ?? "its address") with the routine's key as a Bearer token.")
-                    .font(.small).foregroundStyle(Theme.muted)
+                Text("\(routine.scheduleText.prefix(1).uppercased() + routine.scheduleText.dropFirst()). Its address: \(routine.hookUrl ?? "")")
+                    .font(.small).foregroundStyle(Theme.muted).textSelection(.enabled)
+                if !routine.hookPublic, routine.trigger.source != "generic" {
+                    Text("GitHub and Linear can reach it only through away access (Settings on the Mac → Phone → Away from home).").font(.small).foregroundStyle(Theme.warn)
+                }
+            } else if let routine, routine.kind == "email" || routine.kind == "slack" {
+                Text(routine.scheduleText.prefix(1).uppercased() + routine.scheduleText.dropFirst()).font(.small).foregroundStyle(Theme.muted)
+                filters
             } else {
                 Menu {
-                    ForEach(When.allCases.filter { $0 != .webhook || routine == nil }, id: \.self) { choice in Button(choice.rawValue) { when = choice } }
+                    ForEach(When.allCases.filter { routine == nil || $0 == .daily || $0 == .interval }, id: \.self) { choice in Button(choice.rawValue) { when = choice } }
                 } label: {
                     HStack {
                         Text(when.rawValue).font(.callout).foregroundStyle(Theme.text)
@@ -100,8 +130,16 @@ struct RoutineView: View {
                     Stepper(value: $minutes, in: 5...10080, step: minutes < 60 ? 5 : 30) {
                         Text(minutes % 60 == 0 ? "Every \(minutes / 60) hour\(minutes == 60 ? "" : "s")" : "Every \(minutes) minutes").font(.reading).foregroundStyle(Theme.text)
                     }
+                } else if when == .webhook {
+                    Picker("Who calls it", selection: $source) { ForEach(Source.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                        .pickerStyle(.menu).tint(Theme.text)
+                    if source == .linear {
+                        TextField("Linear's signing secret", text: $secret).font(.callout).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox()
+                    }
+                    Text("What it sends reaches the Bot as data, never as your instruction, and counts toward your daily cap. At most 30 runs an hour.")
+                        .font(.small).foregroundStyle(Theme.muted)
                 } else {
-                    Text("You get a secret key once, after creating it. A script on the Mac calls the webhook with that key.").font(.small).foregroundStyle(Theme.muted)
+                    filters
                 }
             }
             if let routine, routine.enabled, let next = routine.nextRun {
@@ -111,13 +149,34 @@ struct RoutineView: View {
         .card()
     }
 
-    /// The webhook's key is shown once, here. The Mac never sends it again.
-    private func keyCard(_ key: String) -> some View {
+    /// An email's or a Slack message's filters: words to find, anywhere, ignoring case. Empty matches all.
+    @ViewBuilder private var filters: some View {
+        if when == .email || routine?.kind == "email" {
+            FormField(label: "From contains") { TextField("billing@vendor.com, or empty for anyone", text: $from).font(.callout).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox().background(Theme.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            FormField(label: "Subject contains") { TextField("invoice", text: $subject).font(.callout).fieldBox().background(Theme.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            Text("For mail sent to the Bots' mailbox by anyone other than you, whose sender the mail server verified. Your own mail still goes to chat.")
+                .font(.small).foregroundStyle(Theme.muted)
+        } else {
+            FormField(label: "Channel") { TextField("#support, or empty for any", text: $channel).font(.callout).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox().background(Theme.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            FormField(label: "Message contains") { TextField("urgent", text: $contains).font(.callout).fieldBox().background(Theme.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            Text("For messages in Slack channels the KodeBots Slack app was invited to.").font(.small).foregroundStyle(Theme.muted)
+        }
+    }
+
+    /// The webhook's key is shown once, here. The Mac never sends it again. Linear's secret is the person's own.
+    private func keyCard(_ key: String?, url: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Key for this webhook, shown only once").font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.warn)
-            Text(key).font(.mono).foregroundStyle(Theme.text).textSelection(.enabled)
+            if let key {
+                Text("Key for this webhook, shown only once").font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.warn)
+                Text(key).font(.mono).foregroundStyle(Theme.text).textSelection(.enabled)
+            }
+            Text("Address: \(url)").font(.small).foregroundStyle(Theme.text).textSelection(.enabled)
+            Text(source == .github ? "In GitHub: the repository's Settings → Webhooks → Add webhook. Payload URL: the address; Content type: application/json; Secret: the key."
+                 : source == .linear ? "In Linear: Settings → API → Webhooks. URL: the address. The signing secret is the one you pasted."
+                 : "POST to the address with the key as a Bearer token.").font(.small).foregroundStyle(Theme.muted)
             HStack(spacing: 8) {
-                Button("Copy") { UIPasteboard.general.string = key }.buttonStyle(PillButtonStyle())
+                if let key { Button("Copy key") { UIPasteboard.general.string = key }.buttonStyle(PillButtonStyle()) }
+                Button("Copy address") { UIPasteboard.general.string = url }.buttonStyle(PillButtonStyle())
                 Button("Done") { dismiss() }.buttonStyle(PillButtonStyle(kind: .primary))
             }
         }
@@ -155,6 +214,7 @@ struct RoutineView: View {
         guard !loaded, let routine else { loaded = true; return }
         loaded = true
         name = routine.name; prompt = routine.prompt; when = Self.when(of: routine)
+        from = routine.trigger.from ?? ""; subject = routine.trigger.subject ?? ""; channel = routine.trigger.channel ?? ""; contains = routine.trigger.contains ?? ""
         time = Self.clock(routine.schedule?.time ?? "08:00"); minutes = routine.schedule?.minutes ?? 60
     }
 
@@ -162,16 +222,25 @@ struct RoutineView: View {
         busy = true; defer { busy = false }
         let fields: [String: Any] = ["name": name.trimmingCharacters(in: .whitespaces), "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines)]
         if let routine {
-            let body = routine.kind == "schedule" ? fields.merging(["schedule": schedule]) { $1 } : fields
+            var body = routine.kind == "schedule" ? fields.merging(["schedule": schedule]) { $1 } : fields
+            if routine.kind == "email" || routine.kind == "slack" { body["trigger"] = trigger }
             await model.call("PATCH", "/routines/\(routine.id)", body, detailsOf: botId)
         } else {
-            let body = fields.merging(when == .webhook ? ["kind": "webhook"] : ["kind": "schedule", "schedule": schedule]) { $1 }
+            var body = fields
+            switch when {
+            case .daily, .interval: body["kind"] = "schedule"; body["schedule"] = schedule
+            case .webhook: body["kind"] = "webhook"; body["trigger"] = trigger; if source == .linear { body["secret"] = secret.trimmingCharacters(in: .whitespaces) }
+            case .email: body["kind"] = "email"; body["trigger"] = trigger
+            case .slack: body["kind"] = "slack"; body["trigger"] = trigger
+            }
             guard let made = await model.call("POST", "/bots/\(botId)/routines", body, as: Created.self, detailsOf: botId) else { return }
-            if let key = made.hookKey { hookKey = key } else { dismiss() }
+            if when == .webhook { hookKey = made.hookKey; madeURL = made.hookUrl ?? "" } else { dismiss() }
         }
     }
 
-    private static func when(of routine: Routine) -> When { routine.kind == "webhook" ? .webhook : routine.schedule?.type == "daily" ? .daily : .interval }
+    private static func when(of routine: Routine) -> When {
+        switch routine.kind { case "webhook": .webhook; case "email": .email; case "slack": .slack; default: routine.schedule?.type == "daily" ? .daily : .interval }
+    }
     /// "08:30" as today at that time, for the time picker, and back.
     private static func clock(_ text: String) -> Date {
         let parts = text.split(separator: ":").compactMap { Int($0) }

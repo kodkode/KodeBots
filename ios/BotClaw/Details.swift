@@ -166,6 +166,7 @@ struct BotDetailsView: View {
     let botId: String
     @State private var values = BotValues()
     @State private var label = ""
+    @State private var sharing: SharedText?
     @State private var saving = false
     @State private var filled = false
     @State private var editingLook = false
@@ -183,9 +184,10 @@ struct BotDetailsView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     header(bot)
                     switches(bot)
-                    routines
+                    routines(bot)
                     pages(bot)
                     setup(bot)
+                    share(bot)
                     apps(bot)
                     memory
                     rules(bot)
@@ -247,11 +249,29 @@ struct BotDetailsView: View {
         }
     }
 
+    private static let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm"; f.locale = Locale(identifier: "en_US_POSIX"); return f }()
+
     private func switches(_ bot: Bot) -> some View {
         VStack(spacing: 0) {
             ToggleRow(title: "Primary Bot", hint: "Your main point of contact. It offers to take things on and passes work to other Bots. One Bot at a time.",
                       isOn: bot.primary) { on in if on { Task { await model.call("POST", "/bots/\(bot.id)/primary", detailsOf: bot.id) } } }
             Hairline()
+            if bot.primary {
+                let checkin = extras.routines.first { $0.builtin == "checkin" }
+                let time = checkin?.schedule?.time ?? "09:00"
+                ToggleRow(title: "Daily check-in", hint: "\(bot.name) looks over what your other Bots did and what waits for you, and sends you a short note. It runs as a routine, so it counts toward your daily cap.",
+                          isOn: checkin?.enabled == true) { on in
+                    Task { await model.call("PUT", "/bots/\(bot.id)/checkin", ["enabled": on, "time": time], detailsOf: bot.id) }
+                }
+                if checkin?.enabled == true {
+                    DatePicker("Check in at", selection: Binding(
+                        get: { Self.clock.date(from: time) ?? .now },
+                        set: { date in Task { await model.call("PUT", "/bots/\(bot.id)/checkin", ["enabled": true, "time": Self.clock.string(from: date)], detailsOf: bot.id) } }
+                    ), displayedComponents: .hourAndMinute)
+                    .font(.reading).foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 8)
+                }
+                Hairline()
+            }
             ToggleRow(title: "Notifications", hint: "Tell me when this Bot finishes or needs my OK: on the Mac while I'm in another window, and on phones with Notifications on.",
                       isOn: bot.notifications) { patch(bot, ["notifications": $0]) }
             Hairline()
@@ -261,6 +281,20 @@ struct BotDetailsView: View {
             }
         }
         .card(padding: 0)
+    }
+
+    private func share(_ bot: Bot) -> some View {
+        DetailSection(title: "Share as a template") {
+            VStack(alignment: .leading, spacing: 8) {
+                Button { Task { if let text = await model.template(bot.id) { sharing = SharedText(text: text) } } } label: {
+                    LinkRow(symbol: "square.and.arrow.up", title: "Share \(bot.name) as a template")
+                }
+                .buttonStyle(.plain).card(padding: 0)
+                Text("Its name, job, look and scheduled routines, and the skills they name. Never its memory, chats, logins, connected apps or files.")
+                    .font(.tiny).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+            }
+        }
+        .sheet(item: $sharing) { ActivityView(items: [$0.text]).presentationDetents([.medium, .large]) }
     }
 
     private func setup(_ bot: Bot) -> some View {
@@ -321,9 +355,15 @@ struct BotDetailsView: View {
         }
     }
 
-    private var routines: some View {
+    private func routines(_ bot: Bot) -> some View {
         DetailSection(title: "Routines") {
             VStack(spacing: 0) {
+                NavigationLink {
+                    ZonePicker(selected: bot.timezone) { patch(bot, ["timezone": $0]) }
+                } label: {
+                    LinkRow(symbol: "globe", title: "Time zone", detail: bot.timezone.isEmpty ? "The Mac's" : bot.timezone.replacingOccurrences(of: "_", with: " "))
+                }
+                Hairline()
                 ForEach(extras.routines) { routine in
                     NavigationLink(value: Route.routine(bot: botId, id: routine.id)) {
                         LinkRow(symbol: "clock", title: routine.name, detail: routine.enabled ? routine.scheduleText : "paused")
@@ -511,4 +551,53 @@ struct LookSheet: View {
         }
         .sheetStyle()
     }
+}
+
+/// The time zone a Bot's daily routines follow: the Mac's, or any other, found by searching.
+struct ZonePicker: View {
+    let selected: String
+    let choose: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var zones: [String] {
+        let all = TimeZone.knownTimeZoneIdentifiers
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: " ", with: "_")
+        return q.isEmpty ? all : all.filter { $0.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        List {
+            if query.isEmpty { row("", "The Mac's time zone") }
+            ForEach(zones, id: \.self) { row($0, $0.replacingOccurrences(of: "_", with: " ")) }
+        }
+        .listStyle(.plain)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "City or region")
+        .navigationTitle("Time zone")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ zone: String, _ title: String) -> some View {
+        Button {
+            choose(zone)
+            dismiss()
+        } label: {
+            HStack {
+                Text(title).font(.reading).foregroundStyle(Theme.text)
+                Spacer()
+                if zone == selected { Image(systemName: "checkmark").foregroundStyle(Theme.text) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct SharedText: Identifiable { let id = UUID(); let text: String }
+
+/// The iPhone's share sheet, for text such as a Bot template.
+struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

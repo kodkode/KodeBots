@@ -1,20 +1,32 @@
-import { all, run, uid } from "./db.ts";
+import { all, get, run, uid } from "./db.ts";
 import { isRunning, submit } from "./agent.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 
 export type Routine = {
   id: string; bot_id: string; name: string; prompt: string; schedule: string; enabled: number;
-  next_run: number | null; kind: "schedule" | "webhook"; hook_key: string | null;
+  next_run: number | null; kind: "schedule" | "webhook" | "email" | "slack"; hook_key: string | null; trigger?: string;
 };
+
+/** A Bot's time zone for its daily routines; "" is this Mac's. */
+export const zoneOf = (botId: string): string => get<{ timezone: string }>("SELECT timezone FROM bots WHERE id = ?", botId)?.timezone ?? "";
+
+/** After a Bot's time zone changes, its scheduled routines move to the new clock. */
+export function rescheduleBot(botId: string) {
+  const zone = zoneOf(botId);
+  for (const r of all<Routine>("SELECT * FROM routines WHERE bot_id = ? AND kind = 'schedule' AND enabled = 1", botId)) {
+    run("UPDATE routines SET next_run = ? WHERE id = ?", nextRun(JSON.parse(r.schedule) as Schedule, Date.now(), zone), r.id);
+  }
+}
 
 /** Run a routine now. `payload` is what a webhook sent; it reaches the Bot labelled as outside data. */
 export async function runRoutine(r: Routine, payload?: string) {
   const now = Date.now();
   if (r.kind === "schedule") {
-    run("UPDATE routines SET last_run = ?, next_run = ? WHERE id = ?", now, r.enabled ? nextRun(JSON.parse(r.schedule) as Schedule, now) : null, r.id);
+    run("UPDATE routines SET last_run = ?, next_run = ? WHERE id = ?", now, r.enabled ? nextRun(JSON.parse(r.schedule) as Schedule, now, zoneOf(r.bot_id)) : null, r.id);
   } else run("UPDATE routines SET last_run = ? WHERE id = ?", now, r.id);
   const text = payload ? `${r.prompt}\n\nPayload:\n${payload}` : r.prompt;
-  const res = await submit(r.bot_id, { text, origin: r.kind === "webhook" ? "webhook" : "routine", label: r.name, task: r.prompt })
+  // Anything that arrived from outside (a webhook, an email, a Slack message) reaches the Bot framed as data.
+  const res = await submit(r.bot_id, { text, origin: payload ? "webhook" : "routine", label: r.name, task: r.prompt })
     .catch((e) => ({ status: "error" as const, text: String(e) }));
   run("INSERT INTO routine_runs (id, routine_id, ts, status, summary, cost) VALUES (?, ?, ?, ?, ?, ?)", uid(), r.id, now, res.status, res.text.slice(0, 400), "cost" in res ? res.cost ?? null : null);
   // Keep the last 20 runs of each routine.

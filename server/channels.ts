@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { emailRoutines, slackRoutines, startFromOutside } from "./hooks.ts";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { simpleParser } from "mailparser";
@@ -164,6 +165,7 @@ async function telegramLoop(run: number) {
 // --- Slack: Socket Mode, an outbound connection, so no public address is needed --------------
 
 let slackRun = 0;
+const channelNames = new Map<string, string>();   // Slack channel ID -> name, for routines that name a channel
 async function slackLoop(run: number) {
   const s = state.slack;
   const api = async (token: string, method: string, body?: unknown) => {
@@ -188,8 +190,23 @@ async function slackLoop(run: number) {
           if (m.envelope_id) ws.send(JSON.stringify({ envelope_id: m.envelope_id }));
           if (m.type === "disconnect") { ws.close(); return; }
           const e = m.payload?.event;
-          // Direct messages from a person only: no channels, no other bots, no edits.
-          if (m.type !== "events_api" || e?.type !== "message" || e.channel_type !== "im" || e.bot_id || e.subtype || !e.text) return;
+          if (m.type !== "events_api" || e?.type !== "message" || e.bot_id || e.subtype || !e.text) return;
+          // A message in a channel the app was invited to can start a routine watching it. It reaches the Bot
+          // only as outside data, and nothing is posted back.
+          if (e.channel_type === "channel" || e.channel_type === "group") {
+            void (async () => {
+              const cur = read().slack!;
+              let name = channelNames.get(e.channel);
+              if (name === undefined) {
+                name = await api(cur.botToken, "conversations.info", { channel: e.channel }).then((d) => String(d.channel?.name ?? "")).catch(() => "");
+                channelNames.set(e.channel, name);
+              }
+              for (const r of slackRoutines(e.channel, name, e.text)) startFromOutside(r, `Slack message in #${name || e.channel}\nFrom: <@${e.user}>\n\n${String(e.text).slice(0, 15_000)}`);
+            })().catch((err) => console.error("slack routine:", err.message));
+            return;
+          }
+          // Otherwise, direct messages from the paired person only: no other bots, no edits.
+          if (e.channel_type !== "im") return;
           const cur = read().slack!;
           const reply = (text: string) => api(cur.botToken, "chat.postMessage", { channel: e.channel, text: text.slice(0, 39_000) });
           if (!cur.userId) {
@@ -236,7 +253,19 @@ async function emailLoop(run: number) {
           const mail = await simpleParser(msg.source);
           const from = addr(mail.from?.value?.[0]?.address ?? "");
           const auto = String(mail.headers.get("auto-submitted") ?? "no").toLowerCase() !== "no" || /bulk|list|junk/i.test(String(mail.headers.get("precedence") ?? ""));
-          if (!from || auto || !allowed.includes(from) || from === addr(cfg.user)) continue;
+          if (!from || from === addr(cfg.user)) continue;
+          // Mail from anyone else can start a routine whose filters it matches (an invoice arriving, say). It
+          // reaches the Bot only as outside data, and nothing is sent back, so no mail loop can start.
+          if (!allowed.includes(from)) {
+            // Only mail whose sender the mail server verified, so a forged "from" cannot start a routine.
+            if (!authenticated(mail.headers as Map<string, unknown>, from, cfg.imapHost.toLowerCase(), cfg.authServer)) continue;
+            const body = (mail.text ?? "").trim().slice(0, 15_000);
+            for (const r of emailRoutines(from, mail.subject ?? "")) {
+              startFromOutside(r, `Email to the Bots' mailbox\nFrom: ${mail.from?.text ?? from}\nSubject: ${mail.subject ?? ""}\nDate: ${mail.date?.toISOString() ?? ""}\n\n${body}`);
+            }
+            continue;
+          }
+          if (auto) continue;
           if (!authenticated(mail.headers as Map<string, unknown>, from, cfg.imapHost.toLowerCase(), cfg.authServer)) continue; // spoofed or unverifiable: ignored silently
           const body = (mail.text ?? "").split(/\n(?:On .+ wrote:|-{2,} ?Original Message ?-{2,}|>)/)[0].trim().slice(0, 20_000);
           const text = [mail.subject && !/^re:/i.test(mail.subject) ? mail.subject : "", body].filter(Boolean).join("\n\n");

@@ -3,10 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { randomBytes } from "node:crypto";
-import { DATA_DIR, WORKSPACE, all, get, getKey, getSetting, run, setKey, setSetting, tokensToday, uid } from "./db.ts";
+import { DATA_DIR, WORKSPACE, all, db, get, getKey, getSetting, run, setKey, setSetting, tokensToday, uid } from "./db.ts";
 import { capDollars, customPriced, spentToday } from "./costs.ts";
-import { TEMPLATES } from "./templates.ts";
-import { anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, stopBot, submit } from "./agent.ts";
+import { TEAMS, TEMPLATES } from "./templates.ts";
+import { REACTIONS, anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, setReaction, stopBot, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, type Group } from "./groups.ts";
 import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
 import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
@@ -17,8 +17,10 @@ import { browserStatus, closePage, recordingStatus, screenshot, setHeaded, shutd
 import { connectorStatus, connectorsFor, listTools, removeConnector, scrub, storeSecrets, type ConnectorRow } from "./connectors.ts";
 import { listDir, type BotRow } from "./tools.ts";
 import { resolveInWorkspace } from "./sandbox.ts";
-import { describeSchedule, nextRun, scheduleSchema } from "./schedule.ts";
-import { runRoutine, type Routine } from "./scheduler.ts";
+import { describeSchedule, nextRun, scheduleSchema, validZone } from "./schedule.ts";
+import { rescheduleBot, runRoutine, zoneOf, type Routine } from "./scheduler.ts";
+import { triggerOf } from "./hooks.ts";
+import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
 import { MAX_SPEECH_CHARS, VOICES, speak, warmSpeech } from "./speech.ts";
@@ -69,6 +71,7 @@ const botInput = z.object({
   section: z.string().max(40).default(""), shape: z.enum(SHAPE_NAMES).default("circle"), label: z.string().max(24).default(""),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   notifications: z.boolean().default(true), auto_review: z.boolean().default(false),
+  timezone: z.string().max(64).refine(validZone, "That is not a time zone this Mac knows.").default(""),
 });
 const pairs = z.array(z.object({ name: z.string().min(1).max(200), value: z.string().max(4000) })).max(30).default([]);
 const connectorInput = z.object({
@@ -80,10 +83,28 @@ const connectorInput = z.object({
   client_id: z.string().max(500).default(""), client_secret: z.string().max(500).default(""),
 });
 const toRecord = (list: { name: string; value: string }[]) => Object.fromEntries(list.map((p) => [p.name.trim(), p.value]));
+// What starts a routine from outside (see hooks.ts). Filters match words anywhere, ignoring case; empty matches all.
+const triggerInput = z.object({
+  source: z.enum(["generic", "github", "linear"]).default("generic"),
+  from: z.string().trim().max(200).default(""), subject: z.string().trim().max(200).default(""),
+  channel: z.string().trim().max(80).default(""), contains: z.string().trim().max(200).default(""),
+}).partial();
 const routineInput = z.object({
   name: z.string().min(1).max(80), prompt: z.string().min(1).max(20000),
-  kind: z.enum(["schedule", "webhook"]).default("schedule"), schedule: scheduleSchema.optional(),
+  kind: z.enum(["schedule", "webhook", "email", "slack"]).default("schedule"), schedule: scheduleSchema.optional(),
+  trigger: triggerInput.default({}),
+  // Linear makes its own signing secret; the person pastes it here. Other webhooks get a key made here.
+  secret: z.string().trim().min(16).max(200).optional(),
 });
+/** What a routine's trigger keeps: only the fields that apply to its kind. */
+function cleanTrigger(kind: string, t: z.infer<typeof triggerInput>) {
+  if (kind === "webhook") return { source: t.source ?? "generic" };
+  if (kind === "email") return { from: t.from ?? "", subject: t.subject ?? "" };
+  if (kind === "slack") return { channel: t.channel ?? "", contains: t.contains ?? "" };
+  return {};
+}
+/** Where a webhook can be called from: through the tunnel when there is one (so GitHub and Linear can reach it), else this Mac only. */
+const hookAddress = (id: string) => { const away = remoteAddress(); return { hookUrl: away ? `${away}/hooks/${id}` : `http://localhost:${PORT}/hooks/${id}`, hookPublic: !!away }; };
 const SETTING_KEYS = ["about_you", "review_rules", "theme", "accent", "daily_cap_usd", "model_prices", "rollover_tokens"] as const;
 const settingsInput = z.object({
   about_you: z.string().max(4000), theme: z.enum(["dark", "light", "system"]), accent: z.enum(["bot", "neutral"]),
@@ -123,6 +144,30 @@ function groupSummary(g: Group) {
     lastTs: last?.ts ?? g.created, unread: !!last && last.ts > g.read_at && !!last.bot_id,
   };
 }
+const CHECKIN_PROMPT = "Check in with me. Use team_overview to see what my other Bots did since yesterday and what is waiting " +
+  "for my OK, and look at anything of your own that is open. Then write me a short note: what got done, what needs me (and where), " +
+  "and one or two things you or another Bot could take on next, with whom. If nothing happened and nothing waits, say so in one line. " +
+  "Do not start new work in this run; offer it.";
+
+/** In words, what starts a routine. */
+function describeTrigger(r: { kind: string; trigger?: string }, schedule: any, zone: string): string {
+  const t = triggerOf(r);
+  if (r.kind === "webhook") return t.source === "github" ? "when GitHub sends an event" : t.source === "linear" ? "when Linear sends an event" : "when its webhook is called";
+  if (r.kind === "email") return `when an email arrives${t.from ? ` from ${t.from}` : ""}${t.subject ? ` about “${t.subject}”` : ""}`;
+  if (r.kind === "slack") return `when a Slack message${t.contains ? ` mentions “${t.contains}”` : " arrives"}${t.channel ? ` in #${t.channel.replace(/^#/, "")}` : ""}`;
+  return describeSchedule(schedule, zone);
+}
+
+/** Adds a Bot. Auto Review is on unless asked otherwise; the very first Bot starts as the primary one. */
+function insertBot(b: z.infer<typeof botInput>, o: { shape?: string; autoReview: boolean }): string {
+  const id = uid();
+  const count = all("SELECT id FROM bots").length;
+  run("INSERT INTO bots (id, name, color, job, provider_id, model, effort, network, browser, auto_review, shape, is_primary, created, read_at, timezone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    id, b.name, b.color ?? COLORS[count % COLORS.length], b.job, b.provider_id, b.model, b.effort, b.network ? 1 : 0, b.browser ? 1 : 0, o.autoReview ? 1 : 0,
+    o.shape ?? SHAPE_NAMES[count % SHAPE_NAMES.length], count === 0 ? 1 : 0, Date.now(), Date.now(), b.timezone ?? "");
+  return id;
+}
+
 function botSummary(b: BotRow) {
   const last = get("SELECT ts, kind, data FROM items WHERE bot_id = ? AND group_id = '' AND kind IN ('assistant', 'user', 'handoff', 'error') ORDER BY ts DESC, rowid DESC LIMIT 1", b.id);
   const d = last ? JSON.parse(last.data) : null;
@@ -168,6 +213,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     bots: all<BotRow>("SELECT * FROM bots ORDER BY created").map(botSummary),
     groups: all<Group>("SELECT * FROM groups ORDER BY created").map(groupSummary),
     templates: TEMPLATES,
+    teams: TEAMS,
     settings: settingsOut(),
     providers: all("SELECT * FROM providers ORDER BY rowid").map((p) => ({ ...p, hasKey: !!getKey(p.id) })),
     skills: all("SELECT * FROM skills ORDER BY name"),
@@ -185,15 +231,68 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const raw = await body(req);
     const b = parse(botInput, raw);
     if (!get("SELECT 1 FROM providers WHERE id = ?", b.provider_id)) throw new HttpError(400, "unknown provider");
-    const id = uid();
-    const count = all("SELECT id FROM bots").length;
-    const color = b.color ?? COLORS[count % COLORS.length];
-    const shapes = SHAPE_NAMES;
-    // Auto Review is on for new Bots unless the request says otherwise.
-    run("INSERT INTO bots (id, name, color, job, provider_id, model, effort, network, browser, auto_review, shape, is_primary, created, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      id, b.name, color, b.job, b.provider_id, b.model, b.effort, b.network ? 1 : 0, b.browser ? 1 : 0, raw.auto_review === false ? 0 : 1,
-      raw.shape ? b.shape : shapes[count % shapes.length], count === 0 ? 1 : 0, Date.now(), Date.now()); // the first Bot starts as the primary one
-    return { id };
+    return { id: insertBot(b, { shape: raw.shape ? b.shape : undefined, autoReview: raw.auto_review !== false }) };
+  }],
+  // A Bot as a template to share (as in Grok Bot): its name, job, look and scheduled routines, and the skills its
+  // job or routines name. Never its memory, chats, rules, connectors, logins, webhooks or files.
+  ["bots.template", "GET", /^\/api\/bots\/([\w-]+)\/template$/, (m) => {
+    const b = botOr404(m[1]);
+    const routines = all<Routine>("SELECT * FROM routines WHERE bot_id = ? AND kind = 'schedule' AND builtin = '' ORDER BY rowid", b.id)
+      .map((r) => ({ name: r.name, prompt: r.prompt, schedule: JSON.parse(r.schedule) }));
+    const text = [b.job, ...routines.map((r) => r.prompt)].join("\n").toLowerCase();
+    const skills = all<{ name: string; description: string; body: string }>("SELECT name, description, body FROM skills ORDER BY name")
+      .filter((k) => text.includes(k.name.toLowerCase()));
+    return { kodebots: "bot-template", version: 1, name: b.name.trim(), job: b.job, color: b.color, shape: b.shape, effort: b.effort, label: b.label, routines, skills };
+  }],
+  // A Bot made from a shared template. What it could do with no one asking is held back until the person says so:
+  // network and browser start off, routines start paused, and a skill never replaces one already here.
+  ["bots.import", "POST", /^\/api\/bots\/import$/, async (_m, req) => {
+    const t = parse(z.object({
+      template: z.object({
+        kodebots: z.literal("bot-template"), version: z.literal(1),
+        name: z.string().trim().min(1).max(60), job: z.string().max(8000).default(""),
+        color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), shape: z.enum(SHAPE_NAMES).optional(),
+        effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"), label: z.string().max(24).default(""),
+        routines: z.array(z.object({ name: z.string().min(1).max(80), prompt: z.string().min(1).max(20000), schedule: scheduleSchema })).max(20).default([]),
+        skills: z.array(z.object({ name: z.string().regex(/^[a-z0-9-]{2,40}$/), description: z.string().max(300), body: z.string().max(20000) })).max(20).default([]),
+      }),
+      provider_id: z.string(), model: z.string().min(1).max(200),
+    }), await body(req));
+    if (!get("SELECT 1 FROM providers WHERE id = ?", t.provider_id)) throw new HttpError(400, "unknown provider");
+    const p = t.template;
+    const taken = new Set(all<{ name: string }>("SELECT name FROM bots").map((b) => b.name.trim().toLowerCase()));
+    let name = p.name, n = 2;
+    while (taken.has(name.toLowerCase())) name = `${p.name} ${n++}`;
+    const skipped: string[] = [];
+    db.exec("BEGIN");
+    try {
+      const id = insertBot(parse(botInput, { name, job: p.job, provider_id: t.provider_id, model: t.model, effort: p.effort, color: p.color, label: p.label }), { shape: p.shape, autoReview: true });
+      for (const r of p.routines) {
+        run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind) VALUES (?, ?, ?, ?, ?, 0, NULL, 'schedule')", uid(), id, r.name, r.prompt, JSON.stringify(r.schedule));
+      }
+      for (const k of p.skills) {
+        if (get("SELECT 1 FROM skills WHERE name = ?", k.name)) { skipped.push(k.name); continue; }
+        run("INSERT INTO skills (id, name, description, body) VALUES (?, ?, ?, ?)", uid(), k.name, k.description, k.body);
+      }
+      db.exec("COMMIT");
+      return { id, name, skipped };
+    } catch (e) { db.exec("ROLLBACK"); throw e; }
+  }],
+  // A ready-made team: its Bots, on the model chosen, and their own group chat. All or nothing.
+  ["teams.create", "POST", /^\/api\/teams$/, async (_m, req) => {
+    const t = parse(z.object({ team: z.string().max(60), provider_id: z.string(), model: z.string().min(1).max(200) }), await body(req));
+    const team = TEAMS.find((x) => x.name === t.team);
+    if (!team) throw new HttpError(404, "no such team");
+    if (!get("SELECT 1 FROM providers WHERE id = ?", t.provider_id)) throw new HttpError(400, "unknown provider");
+    const taken = new Set(all<{ name: string }>("SELECT name FROM bots").map((b) => b.name.trim().toLowerCase()));
+    const free = (name: string) => { let n = name, i = 2; while (taken.has(n.toLowerCase())) n = `${name} ${i++}`; taken.add(n.toLowerCase()); return n; };
+    db.exec("BEGIN");
+    try {
+      const ids = team.bots.map((m) => insertBot(parse(botInput, { name: free(m.name), job: m.job, provider_id: t.provider_id, model: t.model, color: m.color, shape: m.shape }), { shape: m.shape, autoReview: true }));
+      const groupId = createGroup(team.group, ids);
+      db.exec("COMMIT");
+      return { groupId, botIds: ids };
+    } catch (e) { db.exec("ROLLBACK"); throw e; }
   }],
   ["bots.get", "GET", /^\/api\/bots\/([\w-]+)$/, (m, _req, url, who) => {
     const bot = botOr404(m[1]);
@@ -212,7 +311,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const items = rows.map((i) => ({ id: i.id, bot_id: i.bot_id, conv_id: i.conv_id, ts: i.ts, kind: i.kind, group_id: i.group_id, data: JSON.parse(i.data) }));
     return {
       bot: botSummary(bot),
-      pages: all("SELECT id, title, updated FROM pages WHERE bot_id = ? ORDER BY updated DESC", bot.id),
+      pages: all("SELECT id, title, updated, share != '' AS shared FROM pages WHERE bot_id = ? ORDER BY updated DESC", bot.id),
       items: who.via === "phone" ? items.map(trimForPhone) : items,
       more,
       memory: all("SELECT * FROM memory WHERE bot_id = ? ORDER BY ts", bot.id),
@@ -222,8 +321,8 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       routines: all("SELECT * FROM routines WHERE bot_id = ? ORDER BY rowid", bot.id).map((r) => {
         const schedule = JSON.parse(r.schedule);
         return {
-          ...r, schedule, scheduleText: r.kind === "webhook" ? "when its webhook is called" : describeSchedule(schedule),
-          hook_key: undefined, hookUrl: r.kind === "webhook" ? `http://localhost:${PORT}/hooks/${r.id}` : undefined,
+          ...r, schedule, trigger: triggerOf(r), scheduleText: describeTrigger(r, schedule, bot.timezone),
+          hook_key: undefined, ...(r.kind === "webhook" ? hookAddress(r.id) : {}),
           runs: all("SELECT ts, status, summary, cost FROM routine_runs WHERE routine_id = ? ORDER BY ts DESC LIMIT 20", r.id),
         };
       }),
@@ -240,9 +339,10 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       ...Object.fromEntries(Object.entries(sent).filter(([k]) => k in raw)), // schema defaults must not overwrite
     } as z.infer<typeof botInput>;
     if (!get("SELECT 1 FROM providers WHERE id = ?", b.provider_id)) throw new HttpError(400, "unknown provider");
-    run("UPDATE bots SET name = ?, job = ?, provider_id = ?, model = ?, effort = ?, network = ?, browser = ?, pinned = ?, hidden = ?, section = ?, shape = ?, color = ?, notifications = ?, auto_review = ?, label = ? WHERE id = ?",
+    run("UPDATE bots SET name = ?, job = ?, provider_id = ?, model = ?, effort = ?, network = ?, browser = ?, pinned = ?, hidden = ?, section = ?, shape = ?, color = ?, notifications = ?, auto_review = ?, label = ?, timezone = ? WHERE id = ?",
       b.name, b.job, b.provider_id, b.model, b.effort, b.network ? 1 : 0, b.browser ? 1 : 0, b.pinned ? 1 : 0, b.hidden ? 1 : 0,
-      b.section.trim(), b.shape, b.color ?? cur.color, b.notifications ? 1 : 0, b.auto_review ? 1 : 0, b.label.trim(), m[1]);
+      b.section.trim(), b.shape, b.color ?? cur.color, b.notifications ? 1 : 0, b.auto_review ? 1 : 0, b.label.trim(), b.timezone ?? "", m[1]);
+    if ((b.timezone ?? "") !== cur.timezone) rescheduleBot(m[1]);
     return {};
   }],
   ["bots.delete", "DELETE", /^\/api\/bots\/([\w-]+)$/, (m) => {
@@ -323,8 +423,17 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   }],
   ["bots.messages", "POST", /^\/api\/bots\/([\w-]+)\/messages$/, async (m, req, _url, who) => {
     const bot = botOr404(m[1]);
-    const msg = parse(z.object({ text: z.string().max(100_000).default(""), files: z.array(z.string().max(300)).max(10).default([]) }), await body(req));
+    const msg = parse(z.object({ text: z.string().max(100_000).default(""), files: z.array(z.string().max(300)).max(10).default([]), replyTo: z.string().max(64).optional() }), await body(req));
     if (!msg.text.trim() && !msg.files.length) throw new HttpError(400, "Write a message or attach a file.");
+    // A reply carries a short quote of the message it answers, so both the Bot and a phone that has not
+    // loaded that far back can see what it refers to.
+    let replyTo: { id: string; who: string; text: string } | undefined;
+    if (msg.replyTo) {
+      const target = get("SELECT id, kind, data FROM items WHERE id = ? AND bot_id = ? AND group_id = '' AND kind IN ('user', 'assistant', 'handoff')", msg.replyTo, bot.id);
+      if (!target) throw new HttpError(400, "That message is no longer in this chat.");
+      const t = String(JSON.parse(target.data).text ?? "").replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").trim();
+      replyTo = { id: target.id, who: target.kind === "user" ? "You" : bot.name.trim(), text: t.length > 140 ? t.slice(0, 139) + "…" : t };
+    }
     // Attached files were saved by the upload route below. Small images among them are also shown to the model.
     const images: ImageInput[] = [];
     const files: string[] = [];
@@ -341,21 +450,43 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), bot.id);
     badgeSoon();
     const wasBusy = isRunning(bot.id);
-    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
+    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, replyTo, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
     return { queued: wasBusy };
+  }],
+  ["items.react", "POST", /^\/api\/items\/([\w-]+)\/react$/, async (m, req) => {
+    const { emoji } = parse(z.object({ emoji: z.enum(REACTIONS).nullable() }), await body(req));
+    if (!setReaction(m[1], emoji)) throw new HttpError(404, "no such message");
+    return {};
   }],
   ["bots.read", "POST", /^\/api\/bots\/([\w-]+)\/read$/, (m) => { run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), m[1]); badgeSoon(); return {}; }],
   ["bots.primary", "POST", /^\/api\/bots\/([\w-]+)\/primary$/, (m) => {
     botOr404(m[1]);
     run("UPDATE bots SET is_primary = (id = ?)", m[1]);
+    // The check-in belongs to the primary role, so it moves with it, onto the new Bot's clock.
+    for (const r of all<Routine>("SELECT * FROM routines WHERE builtin = 'checkin'")) {
+      run("UPDATE routines SET bot_id = ?, next_run = ? WHERE id = ?", m[1], r.enabled ? nextRun(JSON.parse(r.schedule), Date.now(), zoneOf(m[1])) : null, r.id);
+    }
+    return {};
+  }],
+  // The Primary Bot checking in on its own (as in Grok Bot): a daily routine the app keeps on whichever Bot is
+  // primary. It looks over the other Bots' work and what waits for the person, and says what matters.
+  ["bots.checkin", "PUT", /^\/api\/bots\/([\w-]+)\/checkin$/, async (m, req) => {
+    const b = botOr404(m[1]);
+    if (!b.is_primary) throw new HttpError(400, "Only the Primary Bot checks in.");
+    const c = parse(z.object({ enabled: z.boolean(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("09:00") }), await body(req));
+    const schedule = { type: "daily" as const, time: c.time };
+    const cur = get<Routine>("SELECT * FROM routines WHERE builtin = 'checkin'");
+    const next = c.enabled ? nextRun(schedule, Date.now(), zoneOf(b.id)) : null;
+    if (cur) run("UPDATE routines SET bot_id = ?, schedule = ?, enabled = ?, next_run = ? WHERE id = ?", b.id, JSON.stringify(schedule), c.enabled ? 1 : 0, next, cur.id);
+    else if (c.enabled) run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, builtin) VALUES (?, ?, 'Check-in', ?, ?, 1, ?, 'schedule', 'checkin')", uid(), b.id, CHECKIN_PROMPT, JSON.stringify(schedule), next);
     return {};
   }],
   ["bots.duplicate", "POST", /^\/api\/bots\/([\w-]+)\/duplicate$/, (m) => {
     const b = botOr404(m[1]);
     const id = uid();
     // A copy takes the setup, not the history, memory or permissions.
-    run("INSERT INTO bots (id, name, color, job, provider_id, model, effort, network, browser, auto_review, shape, section, created, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)",
-      id, `${b.name.trim()} copy`.slice(0, 60), b.color, b.job, b.provider_id, b.model, b.effort, b.auto_review, b.shape, b.section, Date.now(), Date.now());
+    run("INSERT INTO bots (id, name, color, job, provider_id, model, effort, network, browser, auto_review, shape, section, created, read_at, timezone) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)",
+      id, `${b.name.trim()} copy`.slice(0, 60), b.color, b.job, b.provider_id, b.model, b.effort, b.auto_review, b.shape, b.section, Date.now(), Date.now(), b.timezone);
     return { id };
   }],
   ["importMemory", "POST", /^\/api\/import-memory$/, async (_m, req) => {
@@ -393,7 +524,20 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   ["groups.read", "POST", /^\/api\/groups\/([\w-]+)\/read$/, (m) => { run("UPDATE groups SET read_at = ? WHERE id = ?", Date.now(), m[1]); badgeSoon(); return {}; }],
   ["groups.stop", "POST", /^\/api\/groups\/([\w-]+)\/stop$/, (m) => { for (const b of membersOf(m[1])) stopBot(b.id); return {}; }],
 
-  ["pages.get", "GET", /^\/api\/pages\/([\w-]+)$/, (m) => get("SELECT * FROM pages WHERE id = ?", m[1]) ?? (() => { throw new HttpError(404, "no such page"); })()],
+  ["pages.get", "GET", /^\/api\/pages\/([\w-]+)$/, (m) => {
+    const p = get("SELECT * FROM pages WHERE id = ?", m[1]);
+    if (!p) throw new HttpError(404, "no such page");
+    const away = remoteAddress();
+    return { ...p, share: undefined, shareUrl: p.share && away ? `${away}/p/${p.share}` : p.share ? "" : undefined, shared: !!p.share };
+  }],
+  // A Page shared by link (share.ts): readable by anyone with it, through the tunnel, until sharing is stopped.
+  ["pages.share", "POST", /^\/api\/pages\/([\w-]+)\/share$/, (m) => {
+    if (!get("SELECT 1 FROM pages WHERE id = ?", m[1])) throw new HttpError(404, "no such page");
+    const away = remoteAddress();
+    if (!away) throw new HttpError(400, "Sharing a Page needs away access: Settings → Phone → Away from home.");
+    return { shareUrl: `${away}/p/${shareToken(m[1])}` };
+  }],
+  ["pages.unshare", "DELETE", /^\/api\/pages\/([\w-]+)\/share$/, (m) => { stopSharing(m[1]); return {}; }],
   ["pages.put", "PUT", /^\/api\/pages\/([\w-]+)$/, async (m, req) => {
     const p = parse(z.object({ title: z.string().min(1).max(120), content: z.string().max(200_000) }), await body(req));
     run("UPDATE pages SET title = ?, content = ?, updated = ? WHERE id = ?", p.title, p.content, Date.now(), m[1]);
@@ -496,23 +640,29 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const r = parse(routineInput, await body(req));
     if (all("SELECT id FROM routines WHERE bot_id = ?", m[1]).length >= 50) throw new HttpError(400, "A Bot can have up to 50 routines.");
     if (r.kind === "schedule" && !r.schedule) throw new HttpError(400, "A scheduled routine needs a schedule.");
+    const trigger = cleanTrigger(r.kind, r.trigger);
+    const linear = r.kind === "webhook" && trigger.source === "linear";
+    if (linear && !r.secret) throw new HttpError(400, "Paste the signing secret Linear shows for this webhook.");
     // A webhook routine gets a secret key. It is returned once, here, and never sent to the interface again.
-    const key = r.kind === "webhook" ? randomBytes(24).toString("base64url") : null;
+    // For Linear the key is the signing secret Linear made, which the person already has.
+    const key = r.kind === "webhook" ? (linear ? r.secret! : randomBytes(24).toString("base64url")) : null;
     const id = uid();
-    run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, hook_key) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)",
+    run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, hook_key, trigger) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
       id, m[1], r.name, r.prompt, JSON.stringify(r.schedule ?? { type: "interval", minutes: 60 }),
-      r.kind === "schedule" ? nextRun(r.schedule!, Date.now()) : null, r.kind, key);
-    return { id, hookKey: key ?? undefined };
+      r.kind === "schedule" ? nextRun(r.schedule!, Date.now(), zoneOf(m[1])) : null, r.kind, key, JSON.stringify(trigger));
+    return { id, hookKey: key && !linear ? key : undefined, ...(r.kind === "webhook" ? hookAddress(id) : {}) };
   }],
   ["routines.patch", "PATCH", /^\/api\/routines\/([\w-]+)$/, async (m, req) => {
-    const sent = parse(z.object({ enabled: z.boolean(), name: z.string().min(1).max(80), prompt: z.string().min(1).max(20000), schedule: scheduleSchema }).partial(), await body(req));
+    const sent = parse(z.object({ enabled: z.boolean(), name: z.string().min(1).max(80), prompt: z.string().min(1).max(20000), schedule: scheduleSchema, trigger: triggerInput }).partial(), await body(req));
     const r = get<Routine>("SELECT * FROM routines WHERE id = ?", m[1]);
     if (!r) throw new HttpError(404, "no such routine");
+    // An email's or a Slack message's filters can change; a webhook's source cannot (its key was made for it).
+    if (sent.trigger && (r.kind === "email" || r.kind === "slack")) run("UPDATE routines SET trigger = ? WHERE id = ?", JSON.stringify(cleanTrigger(r.kind, sent.trigger)), r.id);
     const enabled = sent.enabled ?? !!r.enabled;
     const schedule = sent.schedule ?? JSON.parse(r.schedule);
     run("UPDATE routines SET enabled = ?, name = ?, prompt = ?, schedule = ?, next_run = ? WHERE id = ?",
       enabled ? 1 : 0, sent.name ?? r.name, sent.prompt ?? r.prompt, JSON.stringify(schedule),
-      enabled && r.kind === "schedule" ? nextRun(schedule, Date.now()) : null, m[1]);
+      enabled && r.kind === "schedule" ? nextRun(schedule, Date.now(), zoneOf(r.bot_id)) : null, m[1]);
     return {};
   }],
   ["routines.run", "POST", /^\/api\/routines\/([\w-]+)\/run$/, (m) => {

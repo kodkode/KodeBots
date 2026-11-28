@@ -251,6 +251,72 @@ console.log("-- Bot behaviour (mock model)");
             check("away, a paired phone gets the same narrow set of routes", awayState.status === 200 && awayState.text.includes("SecA") && JSON.parse(awayState.text).remote === "https://away.check.example"
               && (await away("/m/api/vault", { token })).status === 404 && (await away("/m/api/phone", { token })).status === 404 && (await away("/api/vault", { token })).status === 404 && (await away("/api/state", { token })).status === 200);
             check("this Mac's own interface is not told the tunnel address as a phone is", (await call("GET", "/api/state")).json.remote === undefined);
+
+            // Routines started by a webhook come through the tunnel with no device token: each proves itself with
+            // the routine's key or the service's signature. They are created paused, so a good request answers
+            // "paused" (409) instead of running, and a bad one "unauthorized" (401), the same as an unknown routine.
+            {
+              const { createHmac } = await import("node:crypto");
+              const sign = (key: string, body: string) => createHmac("sha256", key).update(body).digest("hex");
+              const hook = (id: string, body: string, headers: Record<string, string> = {}, viaLan = false) => new Promise<number>((resolve) => {
+                const done = (rs: any) => { rs.resume(); resolve(rs.statusCode ?? 0); };
+                const rq = viaLan
+                  ? https.request({ host: "127.0.0.1", port: PORT + 10, path: `/hooks/${id}`, method: "POST", rejectUnauthorized: false, headers: { "content-type": "application/json", ...headers } }, done)
+                  : http.request({ host: "127.0.0.1", port: PORT + 11, path: `/hooks/${id}`, method: "POST", headers: { host: "away.check.example", "x-forwarded-proto": "https", "content-type": "application/json", ...headers } }, done);
+                rq.on("error", () => resolve(0)); rq.end(body);
+              });
+              const make = async (trigger: object, secret?: string) => {
+                const r = (await call("POST", `/api/bots/${a}/routines`, { name: "hook check", prompt: "x", kind: "webhook", trigger, ...(secret ? { secret } : {}) })).json;
+                await call("PATCH", `/api/routines/${r.id}`, { enabled: false });
+                return r as { id: string; hookKey?: string; hookUrl: string };
+              };
+              const plain = await make({ source: "generic" }), gh = await make({ source: "github" });
+              const linearSecret = "lin_wh_" + "s".repeat(32), lin = await make({ source: "linear" }, linearSecret);
+              const body = JSON.stringify({ action: "opened", webhookTimestamp: Date.now() });
+              check("a webhook's address goes through the tunnel when there is one", plain.hookUrl === `https://away.check.example/hooks/${plain.id}`, plain.hookUrl);
+              check("Linear's secret is not handed back, other webhooks' keys are, once", !("hookKey" in lin && lin.hookKey) && typeof gh.hookKey === "string" && gh.hookKey.length > 20);
+              check("through the tunnel, a plain webhook needs its key", (await hook(plain.id, body)) === 401 && (await hook(plain.id, body, { authorization: "Bearer wrong" })) === 401
+                && (await hook(plain.id, body, { authorization: `Bearer ${plain.hookKey}` })) === 409);
+              check("a GitHub webhook needs GitHub's signature made with the routine's key", (await hook(gh.id, body, { "x-hub-signature-256": `sha256=${sign(gh.hookKey!, body)}` })) === 409
+                && (await hook(gh.id, body, { "x-hub-signature-256": `sha256=${sign("wrong", body)}` })) === 401 && (await hook(gh.id, body, { authorization: `Bearer ${gh.hookKey}` })) === 401
+                && (await hook(gh.id, body + " ", { "x-hub-signature-256": `sha256=${sign(gh.hookKey!, body)}` })) === 401);
+              const old = JSON.stringify({ action: "opened", webhookTimestamp: Date.now() - 10 * 60_000 });
+              check("a Linear webhook needs Linear's signature and a fresh timestamp", (await hook(lin.id, body, { "linear-signature": sign(linearSecret, body) })) === 409
+                && (await hook(lin.id, body, { "linear-signature": sign("wrong", body) })) === 401 && (await hook(lin.id, old, { "linear-signature": sign(linearSecret, old) })) === 401);
+              check("an unknown routine answers like a wrong key", (await hook("no-such-routine", body, { authorization: `Bearer ${plain.hookKey}` })) === 401);
+              check("the phone door at home does not take webhooks", (await hook(plain.id, body, { authorization: `Bearer ${plain.hookKey}` }, true)) === 401);
+              for (const r of [plain, gh, lin]) await call("DELETE", `/api/routines/${r.id}`);
+            }
+
+            // A Page shared by link is plain HTML with no script, served through the tunnel only, never cached.
+            {
+              const { run: dbRun } = await import("../server/db.ts");
+              const pageId = "sec-share-" + Date.now();
+              const evil = "# Report\n\n<script>alert(1)</script><img src=x onerror=alert(2)>\n\n[click](javascript:alert(3))\n\n```chart\n" +
+                JSON.stringify({ type: "bar", title: "</text><script>alert(4)</script>", labels: ["<b onmouseover=alert(5)>"], series: [{ name: "\"><script>", values: [1] }] }) + "\n```\n";
+              dbRun("INSERT INTO pages (id, bot_id, title, content, updated) VALUES (?, ?, ?, ?, ?)", pageId, a, "Shared <script>", evil, Date.now());
+              const shared = (await call("POST", `/api/pages/${pageId}/share`, {})).json.shareUrl as string;
+              const token = shared?.split("/p/")[1] ?? "";
+              const get = (path: string, o: { lan?: boolean; host?: string } = {}) => new Promise<{ status: number; text: string; headers: any }>((resolve) => {
+                const done = (rs: any) => { let text = ""; rs.on("data", (c: any) => { text += c; }); rs.on("end", () => resolve({ status: rs.statusCode ?? 0, text, headers: rs.headers })); };
+                const rq = o.lan ? https.request({ host: "127.0.0.1", port: PORT + 10, path, rejectUnauthorized: false }, done)
+                  : http.request({ host: "127.0.0.1", port: PORT + 11, path, headers: { host: o.host ?? "away.check.example", "x-forwarded-proto": "https" } }, done);
+                rq.on("error", () => resolve({ status: 0, text: "", headers: {} })); rq.end();
+              });
+              const page = await get(`/p/${token}`);
+              check("a shared Page's link goes through the tunnel and is long and random", shared?.startsWith("https://away.check.example/p/") && token.length >= 30, shared);
+              check("a shared Page is readable with its link alone", page.status === 200 && page.text.includes("Report"));
+              check("a shared Page carries no script, from its text or its charts", !/<script/i.test(page.text) && !/<[a-z][^>]*\son\w+\s*=/i.test(page.text) && !/href="javascript:/i.test(page.text)
+                && page.text.includes("&lt;script&gt;alert(1)"), page.text.match(/<script[^>]*>|<[a-z][^>]*\son\w+\s*=[^>]*>|href="javascript:[^"]*"/i)?.[0]);
+              const csp = String(page.headers["content-security-policy"] ?? "");
+              check("a shared Page forbids scripts and outside loads, is sandboxed, and is never cached or indexed",
+                /default-src 'none'/.test(csp) && /sandbox/.test(csp) && /frame-ancestors 'none'/.test(csp) && /no-store/.test(String(page.headers["cache-control"])) && /noindex/.test(String(page.headers["x-robots-tag"])));
+              check("a shared Page is not served at home or for another host", (await get(`/p/${token}`, { lan: true })).status === 401 && (await get(`/p/${token}`, { host: "evil.example" })).status === 403);
+              check("a made-up link finds nothing", (await get(`/p/${"x".repeat(32)}`)).status === 404 && (await get("/p/short")).status === 404);
+              await call("DELETE", `/api/pages/${pageId}/share`);
+              check("a stopped link finds nothing", (await get(`/p/${token}`)).status === 404);
+              await call("DELETE", `/api/pages/${pageId}`);
+            }
           } finally {
             if (had === null) fsMod.rmSync(hostFile, { force: true }); else fsMod.writeFileSync(hostFile, had);
             await call("PUT", "/api/phone", { remote: true });

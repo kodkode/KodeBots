@@ -123,6 +123,14 @@ try { db.exec("ALTER TABLE bots ADD COLUMN browser INTEGER NOT NULL DEFAULT 0");
 try { db.exec("ALTER TABLE phone_devices ADD COLUMN push_token TEXT NOT NULL DEFAULT ''"); } catch {}
 // "phone" or "mac": another Mac pairs through the same door and opens this Mac's interface in its KodeBots app.
 try { db.exec("ALTER TABLE phone_devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone'"); } catch {}
+// A Bot's own time zone for its daily routines ("Europe/London"); "" is this Mac's.
+try { db.exec("ALTER TABLE bots ADD COLUMN timezone TEXT NOT NULL DEFAULT ''"); } catch {}
+// A routine the app made itself: "checkin" is the Primary Bot's daily check-in, which follows the primary role.
+try { db.exec("ALTER TABLE routines ADD COLUMN builtin TEXT NOT NULL DEFAULT ''"); } catch {}
+// What starts a routine from outside, as JSON (see hooks.ts): a webhook's source, an email's or a Slack message's filters.
+try { db.exec("ALTER TABLE routines ADD COLUMN trigger TEXT NOT NULL DEFAULT '{}'"); } catch {}
+// The link a Page is shared by (see share.ts), or "" when it is not shared.
+try { db.exec("ALTER TABLE pages ADD COLUMN share TEXT NOT NULL DEFAULT ''"); } catch {}
 
 const seed: [string, string, string, string | null][] = [
   ["anthropic", "Claude (Anthropic)", "anthropic", null],

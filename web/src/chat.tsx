@@ -78,12 +78,98 @@ function withMentions(text: string) {
   return text.split(/(@[\w-]+)/g).map((part, i) => (/^@[\w-]+$/.test(part) ? <span key={i} className="mention">{part}</span> : part));
 }
 
-export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: Bot; onError: (m: string) => void; openPages: () => void }) {
+export const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏", "👎"];
+
+/** On hover: react to a message, and reply to it where replies are offered. The reaction shows under it. */
+function Actions({ item, onReply, onError }: { item: Item; onReply?: (item: Item) => void; onError: (m: string) => void }) {
+  const react = (emoji: string | null) => api("POST", `/api/items/${item.id}/react`, { emoji }).catch((e) => onError(e.message));
+  return (
+    <>
+      <span className="msg-actions" role="toolbar" aria-label="Message actions">
+        {REACTIONS.map((r) => <button key={r} className={item.data.reaction === r ? "on" : ""} onClick={() => react(item.data.reaction === r ? null : r)} aria-label={`React ${r}`}>{r}</button>)}
+        {onReply && <button onClick={() => onReply(item)} aria-label="Reply" title="Reply"><Icon name="reply" size={14} /></button>}
+      </span>
+      {item.data.reaction && <button className="reaction" onClick={() => react(null)} title="Remove reaction">{item.data.reaction}</button>}
+    </>
+  );
+}
+
+/** A voice memo from a Bot: its words, spoken in the Mac's natural voice when played (the speech route makes the
+ *  audio on the Mac; nothing is stored). Without that voice, the browser's own voice reads it. */
+let playing: { stop: () => void } | null = null;
+// A tenth of a second of silence (WAV), to start a player during a click.
+const SILENCE = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQQAAAAAAAAA";
+let warmed = false;
+function VoiceMemo({ text }: { text: string }) {
+  const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
+  const stopRef = useRef<() => void>(() => {});
+  useEffect(() => () => stopRef.current(), []);
+  // The Mac's voice takes a while to load the first time, so it starts loading as soon as a memo is on screen.
+  useEffect(() => { if (!warmed) { warmed = true; api("POST", "/api/speech/warm", {}).catch(() => {}); } }, []);
+  const play = async () => {
+    if (state !== "idle") { stopRef.current(); return; }
+    playing?.stop();
+    setState("loading");
+    const done = () => { setState("idle"); if (playing?.stop === stopRef.current) playing = null; };
+    // The player is made here, during the click: a web view lets a page play sound only from a click, and the
+    // audio itself arrives later, from the Mac.
+    const audio = new Audio(SILENCE);
+    void audio.play().catch(() => {});   // starts the player inside the click; the voice replaces the silence
+    stopRef.current = () => { audio.pause(); done(); };
+    try {
+      const res = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+      if (!res.ok) throw new Error("no voice");
+      const url = URL.createObjectURL(await res.blob());
+      audio.src = url;
+      stopRef.current = () => { audio.pause(); URL.revokeObjectURL(url); done(); };
+      audio.onended = stopRef.current;
+      playing = { stop: stopRef.current };
+      await audio.play();
+      setState("playing");
+    } catch {
+      if (!("speechSynthesis" in window)) return done();
+      const u = new SpeechSynthesisUtterance(text);
+      stopRef.current = () => { speechSynthesis.cancel(); done(); };
+      u.onend = done;
+      playing = { stop: stopRef.current };
+      speechSynthesis.speak(u);
+      setState("playing");
+    }
+  };
+  const secs = Math.max(2, Math.round(text.split(/\s+/).length / 2.6));
+  return (
+    <button className="memo-play" onClick={play} aria-label={state === "idle" ? "Play voice memo" : "Stop voice memo"}>
+      <span className="memo-icon"><Icon name={state === "idle" ? "play" : "stop"} size={13} /></span>
+      <span className="memo-wave" aria-hidden="true">{Array.from({ length: 22 }, (_, i) => <i key={i} style={{ height: 4 + ((i * 7) % 11) }} className={state === "playing" ? "on" : ""} />)}</span>
+      <span className="muted small">{state === "loading" ? "…" : `Voice memo · 0:${String(secs).padStart(2, "0")}`}</span>
+    </button>
+  );
+}
+
+/** The message a reply answers, quoted at its top. Clicking it shows the original if it is on screen. */
+function Quote({ to }: { to: { id: string; who: string; text: string } }) {
+  const show = () => {
+    const el = document.querySelector<HTMLElement>(`[data-item="${CSS.escape(to.id)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.add("found"); setTimeout(() => el.classList.remove("found"), 2400);
+  };
+  return <button className="quote" onClick={show}><strong>{to.who}</strong><span>{to.text}</span></button>;
+}
+
+export function ItemView({ item, bot, onError, openPages, actions, onReply }: {
+  item: Item; bot: Bot; onError: (m: string) => void; openPages: () => void;
+  /** Show the react bar (and Reply, with onReply) on chat messages. */
+  actions?: boolean; onReply?: (item: Item) => void;
+}) {
   const d = item.data;
+  const bar = actions ? <Actions item={item} onReply={onReply} onError={onError} /> : null;
   switch (item.kind) {
     case "user":
       return (
-        <div className={"msg user" + (d.origin !== "chat" ? " auto" : "")} data-item={item.id}>
+        <div className={"msg user" + (d.origin !== "chat" ? " auto" : "") + (d.reaction ? " reacted" : "")} data-item={item.id}>
+          {d.origin === "chat" && bar}
+          {d.replyTo && <Quote to={d.replyTo} />}
           {d.origin === "routine" && <div className="tag">Routine · {d.routineName}</div>}
           {d.origin === "webhook" && <div className="tag">Webhook · {d.routineName}</div>}
           {d.origin === "bot" && <div className="tag">From {d.from}</div>}
@@ -94,10 +180,11 @@ export function ItemView({ item, bot, onError, openPages }: { item: Item; bot: B
         </div>
       );
     case "assistant":
-      return <><div className="msg bot" data-item={item.id}><Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}</>;
+      return <><div className={"msg bot" + (d.reaction ? " reacted" : "") + (d.voice ? " memo" : "")} data-item={item.id}>{bar}{d.voice && <VoiceMemo text={d.text} />}<Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}</>;
     case "handoff":
       return (
-        <div className="msg bot handoff" data-item={item.id}>
+        <div className={"msg bot handoff" + (d.reaction ? " reacted" : "")} data-item={item.id}>
+          {bar}
           <div className="tag">{d.to ? `Sent to ${d.to}` : `Answer from ${d.from}`}</div>
           {d.text}
         </div>
@@ -272,6 +359,8 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
   const [uploading, setUploading] = useState(0);
   const [mention, setMention] = useState<{ query: string; index: number } | null>(null);
   const [listening, setListening] = useState(false);
+  // The message the next one answers, if any.
+  const [replyTo, setReplyTo] = useState<Item | null>(null);
   const [voice, setVoice] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -328,11 +417,11 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
     const text = draft.trim();
     if ((!text && !files.length) || uploading) return;
     if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
-    const sent = files;
-    setDraft(""); setFiles([]); setMention(null);
+    const sent = files, answering = replyTo;
+    setDraft(""); setFiles([]); setMention(null); setReplyTo(null);
     stick.current = true;
-    try { await api("POST", `/api/bots/${bot.id}/messages`, { text, files: sent.map((f) => f.path) }); await refresh(); }
-    catch (e: any) { setDraft(text); setFiles(sent); onError(e.message); }
+    try { await api("POST", `/api/bots/${bot.id}/messages`, { text, files: sent.map((f) => f.path), replyTo: answering?.id }); await refresh(); }
+    catch (e: any) { setDraft(text); setFiles(sent); setReplyTo(answering); onError(e.message); }
   };
 
   // Dictation where the browser offers it: speech becomes editable text in the box, nothing is sent by itself.
@@ -346,6 +435,14 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
     r.onerror = (e: any) => { setListening(false); if (e.error !== "aborted" && e.error !== "no-speech") onError(e.error === "not-allowed" ? "Microphone access was not allowed." : "Voice input stopped: " + e.error); };
     recog.current = r; r.start(); setListening(true);
   };
+  // ⌘D starts and stops dictation, as in Grok Bot.
+  const dictateRef = useRef(dictate); dictateRef.current = dictate;
+  useEffect(() => {
+    if (!Speech) return;
+    const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d" && !e.shiftKey && !e.altKey) { e.preventDefault(); dictateRef.current(); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [Speech]);
 
   const waiting = detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending");
   const hasText = !!draft.trim() || files.length > 0;
@@ -383,7 +480,7 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
             const stamp = first.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + first.id}>{timeLabel(first.ts)}</div> : null;
             lastTs = "item" in e ? e.item.ts : e.steps[e.steps.length - 1].ts;
             return [stamp, "item" in e
-              ? <ItemView key={e.item.id} item={e.item} bot={bot} onError={onError} openPages={() => setPanel("pages")} />
+              ? <ItemView key={e.item.id} item={e.item} bot={bot} onError={onError} openPages={() => setPanel("pages")} actions onReply={(it) => { setReplyTo(it); input.current?.focus(); }} />
               : <StepGroup key={"steps" + first.id} steps={e.steps} bot={bot} onError={onError} openPages={() => setPanel("pages")} />];
           })}
           {stream.text && <div className="msg bot"><Md>{stream.text}</Md></div>}
@@ -412,6 +509,13 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
             </div>
           )}
           {voice && <VoiceChat bot={bot} detail={detail} onClose={() => setVoice(false)} onError={onError} />}
+          {replyTo && (
+            <div className="replying">
+              <Icon name="reply" size={13} />
+              <span className="replying-text"><strong>Replying to {replyTo.kind === "user" ? "yourself" : bot.name.trim()}</strong> {String(replyTo.data.text ?? "").replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").slice(0, 120)}</span>
+              <button className="chip-x" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><Icon name="x" size={11} /></button>
+            </div>
+          )}
           <div className="composer">
             <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
             <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
@@ -424,9 +528,10 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
                   if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[mention.index]); return; }
                   if (e.key === "Escape") { setMention(null); return; }
                 }
+                if (e.key === "Escape" && replyTo) { setReplyTo(null); return; }
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
               }} />
-            {Speech && <button className={"round" + (listening ? " live" : "")} onClick={dictate} aria-label={listening ? "Stop voice input" : "Start voice input"} title="Voice input"><Icon name="mic" /></button>}
+            {Speech && <button className={"round" + (listening ? " live" : "")} onClick={dictate} aria-label={listening ? "Stop voice input" : "Start voice input"} title="Voice input (⌘D)"><Icon name="mic" /></button>}
             {bot.running && !hasText
               ? <button className="round solid" onClick={() => api("POST", `/api/bots/${bot.id}/stop`, {}).catch((e) => onError(e.message))} aria-label="Stop" title="Stop"><Icon name="stop" /></button>
               : hasText || !Speech || voice

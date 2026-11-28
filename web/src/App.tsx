@@ -353,7 +353,8 @@ export function App() {
 
       {(modal === "new" || modal === "new-primary") && (
         <NewBot state={state} makePrimary={modal === "new-primary"} startTemplate={modal === "new-primary" ? "Chief of Staff" : undefined}
-          onClose={() => setModal(null)} onCreated={async (id) => { await loadState(); openBot(id); setModal(null); }} />
+          onClose={() => setModal(null)} onCreated={async (id) => { await loadState(); openBot(id); setModal(null); }}
+          onTeam={async (groupId) => { setModal(null); await loadState(); setGroupId(groupId); }} />
       )}
       {modal === "new-group" && <NewGroup state={state} onClose={() => setModal(null)} onCreated={(id) => { setModal(null); void loadState().then(() => setGroupId(id)); }} />}
       {modal === "primary" && (

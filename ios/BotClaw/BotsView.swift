@@ -122,7 +122,7 @@ struct BotsView: View {
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
-            .sheet(isPresented: $newBot) { NewBotSheet { id in nav.path = [.chat(id)] } }
+            .sheet(isPresented: $newBot) { NewBotSheet(createdTeam: { id in nav.path = [.group(id)] }) { id in nav.path = [.chat(id)] } }
             .sheet(isPresented: $newGroup) { NewGroupSheet { id in nav.path = [.group(id)] } }
             .botDialogs(dialogs)
             // A tapped notification: go to its chat, from wherever the app was.

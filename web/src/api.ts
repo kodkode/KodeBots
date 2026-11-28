@@ -1,15 +1,16 @@
 export type Bot = {
   id: string; name: string; color: string; job: string; provider_id: string; model: string; effort: string;
   network: number; browser: number; pinned: number; hidden: number; section: string; shape: string; avatar: number;
-  is_primary: number; notifications: number; auto_review: number; label: string;
+  is_primary: number; notifications: number; auto_review: number; label: string; timezone: string;
   running: boolean; queued: number; attention: boolean; unread: boolean; preview: string; lastTs: number;
 };
 export type Provider = { id: string; name: string; kind: string; base_url: string | null; hasKey: boolean };
 export type Skill = { id: string; name: string; description: string; body: string };
 export type Item = { id: string; bot_id: string; ts: number; kind: string; data: any; group_id: string };
 export type Routine = {
-  id: string; name: string; prompt: string; kind: "schedule" | "webhook"; schedule: any; scheduleText: string;
-  enabled: number; next_run: number | null; last_run: number | null; hookUrl?: string;
+  id: string; name: string; prompt: string; kind: "schedule" | "webhook" | "email" | "slack"; schedule: any; scheduleText: string;
+  trigger?: { source?: "generic" | "github" | "linear"; from?: string; subject?: string; channel?: string; contains?: string }; hookPublic?: boolean;
+  enabled: number; next_run: number | null; last_run: number | null; hookUrl?: string; builtin?: string;
   runs: { ts: number; status: string; summary: string; cost: number | null }[];
 };
 export type Connector = {
@@ -17,6 +18,7 @@ export type Connector = {
   status: { state: "idle" | "connected" | "needs-sign-in" | "error"; authUrl?: string; error?: string };
 };
 export type Template = { name: string; job: string; routine?: { name: string; prompt: string; schedule: any } };
+export type Team = { name: string; group: string; about: string; bots: { name: string; color: string; shape: string; job: string }[] };
 export type Settings = {
   about_you: string; theme: "dark" | "light" | "system"; accent: "bot" | "neutral"; daily_cap_usd: number; model_prices: Record<string, { input: number; output: number }>; rollover_tokens: number;
   review_rules: { mode: "allow" | "ask"; text: string }[];
@@ -24,7 +26,7 @@ export type Settings = {
 export type GroupChat = { id: string; name: string; memberIds: string[]; running: boolean; preview: string; lastTs: number; unread: boolean };
 export type State = {
   groups: GroupChat[];
-  bots: Bot[]; providers: Provider[]; skills: Skill[]; connectors: Connector[]; templates: Template[];
+  bots: Bot[]; providers: Provider[]; skills: Skill[]; connectors: Connector[]; templates: Template[]; teams: Team[];
   settings: Settings; claudeModels: string[];
   /** Set when this interface is opened from another Mac through the phone door (see server/mobile.ts). */
   limited?: boolean;
@@ -42,7 +44,7 @@ export type Detail = {
   bot: Bot; items: Item[]; memory: { id: string; text: string }[];
   rules: { id: string; kind: string; pattern: string }[]; routines: Routine[];
   browser: { open: boolean; url: string; headed: boolean; hasShot: boolean; recording: { botId: string; steps: number; started: number } | null };
-  connectorIds: string[]; pages: { id: string; title: string; updated: number }[];
+  connectorIds: string[]; pages: { id: string; title: string; updated: number; shared?: number }[];
 };
 
 export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {

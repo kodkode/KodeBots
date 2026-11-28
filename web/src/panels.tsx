@@ -147,6 +147,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
   const [open, setOpen] = useState<any>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: "", content: "" });
+  const [sharing, setSharing] = useState(false);
   const load = (id: string) => api("GET", `/api/pages/${id}`).then((p) => { setOpen(p); setEditing(false); }).catch((e) => onError(e.message));
   // A Page found by a search, or picked on Today, opens straight away.
   useEffect(() => { if (openId) { void load(openId); onOpened?.(); } }, [openId]); // eslint-disable-line
@@ -162,7 +163,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
         <div className="files">
           {detail.pages.map((p) => (
             <button key={p.id} className="file page" onClick={() => load(p.id)}>
-              <span><Icon name="file" size={14} /> {p.title}</span><span className="muted">{new Date(p.updated).toLocaleDateString([], { month: "short", day: "numeric" })}</span>
+              <span><Icon name="file" size={14} /> {p.title}{p.shared ? <span className="pill small-pill" title="Anyone with its link can read it">Shared</span> : null}</span><span className="muted">{new Date(p.updated).toLocaleDateString([], { month: "short", day: "numeric" })}</span>
             </button>
           ))}
         </div>
@@ -181,19 +182,30 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
             </>
           ) : (
             <>
+              <button onClick={() => { if (open.shared) setSharing(true); else if (confirm(`Share "${open.title}" by link? Anyone with the link can read this Page, including later edits, until you stop sharing it. It goes through your Cloudflare tunnel.`)) api("POST", `/api/pages/${open.id}/share`, {}).then(() => load(open.id)).then(() => setSharing(true)).then(refresh).catch((e) => onError(e.message)); }}>{open.shared ? "Shared" : "Share"}</button>
               <button onClick={() => { setDraft({ title: open.title, content: open.content }); setEditing(true); }}>Edit</button>
               <button onClick={() => { if (confirm(`Delete the Page "${open.title}"?`)) void api("DELETE", `/api/pages/${open.id}`).then(() => setOpen(null)).then(refresh); }}>Delete</button>
             </>
           )}
         </span>
       </div>
+      {sharing && open.shared && !editing && (
+        <div className="note">
+          {open.shareUrl ? <>Anyone with this link can read the Page, as it is now and after edits: <code>{open.shareUrl}</code></> : <>This Page is shared, but away access is off, so its link does not work right now.</>}
+          <div className="row">
+            {open.shareUrl && <button onClick={() => { void navigator.clipboard.writeText(open.shareUrl); }}>Copy link</button>}
+            <button className="danger" onClick={() => api("DELETE", `/api/pages/${open.id}/share`).then(() => load(open.id)).then(() => setSharing(false)).then(refresh).catch((e) => onError(e.message))}>Stop sharing</button>
+            <button onClick={() => setSharing(false)}>Done</button>
+          </div>
+        </div>
+      )}
       {editing ? (
         <div className="form">
           <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} aria-label="Page title" />
           <textarea className="page-edit" value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} aria-label="Page content (Markdown)" />
         </div>
       ) : (
-        <article className="page-view">{!/^\s*# /.test(open.content) && <h1>{open.title}</h1>}<Md>{open.content}</Md></article>
+        <article className="page-view">{!/^\s*# /.test(open.content) && <h1>{open.title}</h1>}<Md filters>{open.content}</Md></article>
       )}
     </div>
   );
@@ -276,26 +288,50 @@ function Fold({ title, on, open, children }: { title: string; on: boolean; open?
 const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "site-read": "Read", "site-act": "Click and type on" };
 const fmt = (ts: number) => new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-type Draft = { name: string; prompt: string; kind: "daily" | "interval" | "webhook"; time: string; minutes: number };
-const draftOf = (r?: Routine): Draft => r
-  ? { name: r.name, prompt: r.prompt, kind: r.kind === "webhook" ? "webhook" : r.schedule?.type === "daily" ? "daily" : "interval", time: r.schedule?.time ?? "08:00", minutes: r.schedule?.minutes ?? 60 }
-  : { name: "", prompt: "", kind: "daily", time: "08:00", minutes: 60 };
+type Draft = {
+  name: string; prompt: string; kind: "daily" | "interval" | "webhook" | "email" | "slack"; time: string; minutes: number;
+  source: "generic" | "github" | "linear"; secret: string; from: string; subject: string; channel: string; contains: string;
+};
+const draftOf = (r?: Routine): Draft => ({
+  name: r?.name ?? "", prompt: r?.prompt ?? "",
+  kind: !r ? "daily" : r.kind === "schedule" ? (r.schedule?.type === "daily" ? "daily" : "interval") : r.kind,
+  time: r?.schedule?.time ?? "08:00", minutes: r?.schedule?.minutes ?? 60,
+  source: r?.trigger?.source ?? "generic", secret: "", from: r?.trigger?.from ?? "", subject: r?.trigger?.subject ?? "",
+  channel: r?.trigger?.channel ?? "", contains: r?.trigger?.contains ?? "",
+});
+const SOURCE_NAMES = { generic: "a script or app, with its key", github: "GitHub", linear: "Linear" };
 
 // One routine, laid out like the reference: Active switch, Delete, Test run, then name, instruction,
-// when it runs, and the run history.
+// when it runs (a schedule, or something from outside: a webhook, GitHub, Linear, an email or a Slack message).
 function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; call: (m: string, u: string, b?: unknown) => Promise<any>; onBack: () => void }) {
   const [d, setD] = useState<Draft>(draftOf(r ?? undefined));
-  const [hookKey, setHookKey] = useState("");
+  const [made, setMade] = useState<{ key?: string; url: string; public: boolean } | null>(null);
   const set = (patch: Partial<Draft>) => setD((cur) => ({ ...cur, ...patch }));
   const schedule = d.kind === "daily" ? { type: "daily", time: d.time } : { type: "interval", minutes: Number(d.minutes) };
+  const trigger = d.kind === "webhook" ? { source: d.source } : d.kind === "email" ? { from: d.from, subject: d.subject } : d.kind === "slack" ? { channel: d.channel, contains: d.contains } : undefined;
   const dirty = JSON.stringify(d) !== JSON.stringify(draftOf(r ?? undefined));
   const save = async () => {
-    if (r) await call("PATCH", `/api/routines/${r.id}`, { name: d.name, prompt: d.prompt, ...(r.kind === "schedule" ? { schedule } : {}) });
+    if (r) await call("PATCH", `/api/routines/${r.id}`, { name: d.name, prompt: d.prompt, ...(r.kind === "schedule" ? { schedule } : {}), ...(r.kind === "email" || r.kind === "slack" ? { trigger } : {}) });
     else {
-      const res = await call("POST", `/api/bots/${bot.id}/routines`, { name: d.name, prompt: d.prompt, ...(d.kind === "webhook" ? { kind: "webhook" } : { kind: "schedule", schedule }) });
-      if (res.hookKey) setHookKey(res.hookKey); else onBack();
+      const kind = d.kind === "daily" || d.kind === "interval" ? "schedule" : d.kind;
+      const res = await call("POST", `/api/bots/${bot.id}/routines`, { name: d.name, prompt: d.prompt, kind, ...(kind === "schedule" ? { schedule } : { trigger }), ...(d.kind === "webhook" && d.source === "linear" ? { secret: d.secret } : {}) });
+      if (d.kind === "webhook") setMade({ key: res.hookKey, url: res.hookUrl, public: !!res.hookPublic }); else onBack();
     }
   };
+  const outside = r ? r.kind !== "schedule" : d.kind !== "daily" && d.kind !== "interval";
+  const filters = (d.kind === "email" || d.kind === "slack") && (
+    <div className="form compact">
+      {d.kind === "email" ? <>
+        <label>From contains<input value={d.from} onChange={(e) => set({ from: e.target.value })} placeholder="billing@vendor.com, or leave empty for anyone" /></label>
+        <label>Subject contains<input value={d.subject} onChange={(e) => set({ subject: e.target.value })} placeholder="invoice" /></label>
+        <p className="muted small">For mail sent to the Bots' mailbox (Settings → Channels → Email) by anyone other than you, whose sender the mail server verified. Your own mail still goes to chat.</p>
+      </> : <>
+        <label>Channel<input value={d.channel} onChange={(e) => set({ channel: e.target.value })} placeholder="#support, or leave empty for any" /></label>
+        <label>Message contains<input value={d.contains} onChange={(e) => set({ contains: e.target.value })} placeholder="urgent" /></label>
+        <p className="muted small">For messages in Slack channels your KodeBots app was invited to (Settings → Channels → Slack). The Slack app needs the channels:history scope and the message.channels event.</p>
+      </>}
+    </div>
+  );
   return (
     <div className="panel-body">
       <div className="subhead">
@@ -317,25 +353,43 @@ function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; ca
         <div className="field-label">When to run</div>
         <div className="box">
           {r?.kind === "webhook" ? (
-            <p className="small">When its webhook is called. POST to <code>{r.hookUrl}</code> with the routine's key as a Bearer token.</p>
+            <p className="small">{r.scheduleText}. Its address: <code>{r.hookUrl}</code>{!r.hookPublic && r.trigger?.source !== "generic" ? <><br /><span className="warn">GitHub and Linear can reach it only through away access (Settings → Phone → Away from home).</span></> : null}</p>
+          ) : r && outside ? (
+            <><p className="small">{r.scheduleText}.</p>{filters}</>
           ) : (
-            <div className="row">
-              <select value={d.kind} onChange={(e) => set({ kind: e.target.value as Draft["kind"] })} aria-label="When it runs">
-                <option value="daily">Every day at</option><option value="interval">Every N minutes</option>
-                {!r && <option value="webhook">When a webhook is called</option>}
-              </select>
-              {d.kind === "daily" && <input type="time" value={d.time} onChange={(e) => set({ time: e.target.value })} required aria-label="Time" />}
-              {d.kind === "interval" && <input type="number" min={5} value={d.minutes} onChange={(e) => set({ minutes: Number(e.target.value) })} required aria-label="Minutes" />}
-            </div>
+            <>
+              <div className="row">
+                <select value={d.kind} onChange={(e) => set({ kind: e.target.value as Draft["kind"] })} aria-label="When it runs">
+                  <option value="daily">Every day at</option><option value="interval">Every N minutes</option>
+                  {!r && <><option value="webhook">When a webhook, GitHub or Linear calls</option><option value="email">When an email arrives</option><option value="slack">When a Slack message arrives</option></>}
+                </select>
+                {d.kind === "daily" && <input type="time" value={d.time} onChange={(e) => set({ time: e.target.value })} required aria-label="Time" />}
+                {d.kind === "interval" && <input type="number" min={5} value={d.minutes} onChange={(e) => set({ minutes: Number(e.target.value) })} required aria-label="Minutes" />}
+                {d.kind === "webhook" && (
+                  <select value={d.source} onChange={(e) => set({ source: e.target.value as Draft["source"] })} aria-label="Who calls it">
+                    {Object.entries(SOURCE_NAMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                )}
+              </div>
+              {d.kind === "webhook" && d.source === "linear" && <label className="field">Linear's signing secret<input value={d.secret} onChange={(e) => set({ secret: e.target.value })} placeholder="From Linear → Settings → API → your webhook" required minLength={16} /></label>}
+              {d.kind === "webhook" && <p className="muted small">What it sends reaches the Bot as data, never as your instruction, and counts toward your daily cap. At most 30 runs an hour.</p>}
+              {filters}
+            </>
           )}
           {r?.enabled && r.next_run ? <p className="muted small">Next run {fmt(r.next_run)}</p> : null}
         </div>
-        {hookKey && (
-          <div className="note">Key for this webhook, shown only once: <code>{hookKey}</code>
-            <div className="row"><button type="button" onClick={() => { void navigator.clipboard.writeText(hookKey); }}>Copy</button><button type="button" onClick={onBack}>Done</button></div>
+        {made && (
+          <div className="note">
+            {made.key && <>Key for this webhook, shown only once: <code>{made.key}</code><br /></>}
+            Address: <code>{made.url}</code>
+            {d.source === "github" && <p className="small">In GitHub: the repository's Settings → Webhooks → Add webhook. Payload URL: the address above; Content type: application/json; Secret: the key above.</p>}
+            {d.source === "linear" && <p className="small">In Linear: Settings → API → Webhooks. URL: the address above. The signing secret is the one you pasted.</p>}
+            {d.source === "generic" && <p className="small">POST to the address with the key as a Bearer token.</p>}
+            {!made.public && d.source !== "generic" && <p className="small warn">GitHub and Linear can reach it only through away access (Settings → Phone → Away from home).</p>}
+            <div className="row">{made.key && <button type="button" onClick={() => { void navigator.clipboard.writeText(made.key!); }}>Copy key</button>}<button type="button" onClick={() => { void navigator.clipboard.writeText(made.url); }}>Copy address</button><button type="button" onClick={onBack}>Done</button></div>
           </div>
         )}
-        {!hookKey && <div className="row end"><button className="primary" disabled={!dirty}>{r ? "Save" : "Create routine"}</button></div>}
+        {!made && <div className="row end"><button className="primary" disabled={!dirty}>{r ? "Save" : "Create routine"}</button></div>}
       </form>
       {r && (
         <section>
@@ -377,10 +431,15 @@ export function AvatarPicker({ bot, onChange, onUpload, name, onName }: {
   );
 }
 
+// Every time zone this browser knows, for a Bot's daily routines.
+const ZONES: string[] = (() => { try { return (Intl as any).supportedValuesOf("timeZone"); } catch { return []; } })();
+
 function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
   const call = (method: string, url: string, body?: unknown) => api(method, url, body).then((r) => refresh().then(() => r)).catch((e) => { onError(e.message); throw e; });
   const quiet = (p: Promise<unknown>) => { p.catch(() => {}); };
   const [openRoutine, setOpenRoutine] = useState<string | null>(null); // routine id, or "new"
+  const [copied, setCopied] = useState(false);
+  const [template, setTemplate] = useState<string | null>(null);
   const patch = (body: Record<string, unknown>) => quiet(call("PATCH", `/api/bots/${bot.id}`, body));
 
   if (openRoutine) {
@@ -396,6 +455,15 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
 
       <section>
         <Toggle checked={!!bot.is_primary} onChange={(on) => { if (on) quiet(call("POST", `/api/bots/${bot.id}/primary`, {})); }} label="Primary Bot" hint="Your main point of contact. It offers to take things on and passes work to other Bots. One Bot at a time." />
+        {!!bot.is_primary && (() => {
+          const ci = detail.routines.find((r) => r.builtin === "checkin");
+          const time = ci?.schedule?.time ?? "09:00";
+          const set = (enabled: boolean, t = time) => quiet(call("PUT", `/api/bots/${bot.id}/checkin`, { enabled, time: t }));
+          return <>
+            <Toggle checked={!!ci?.enabled} onChange={(on) => set(on)} label="Daily check-in" hint={`${bot.name.trim()} looks over what your other Bots did and what waits for you, and sends you a short note. It runs as a routine, so it counts toward your daily cap.`} />
+            {!!ci?.enabled && <label className="field inline">Check in at<input type="time" value={time} onChange={(e) => { if (e.target.value) set(true, e.target.value); }} /></label>}
+          </>;
+        })()}
         <Toggle checked={!!bot.notifications} onChange={(notifications) => { if (notifications && typeof Notification !== "undefined") void Notification.requestPermission(); patch({ notifications }); }} label="Notifications" hint="Tell me when this Bot finishes or needs my OK: here while I'm in another window, and on phones with Notifications on." />
         <Toggle checked={!!bot.auto_review} onChange={(auto_review) => patch({ auto_review })} label="Auto Review" hint="A model checks each action first: low-risk ones run without a card, the rest still ask. Your rules are under Settings → Auto Review. On by default for new Bots. Off: every action asks." />
       </section>
@@ -406,6 +474,20 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
           initial={{ name: bot.name, job: bot.job, provider_id: bot.provider_id, model: bot.model, effort: bot.effort, network: !!bot.network, browser: !!bot.browser }}
           onSubmit={async (v) => { await api("PATCH", `/api/bots/${bot.id}`, v); await refresh(); }} />
         <p className="muted small">A Bot reads its job, memory and skills when a conversation starts. Changes apply from the next “New chat”.</p>
+      </section>
+
+      <section>
+        <h3>Share as a template</h3>
+        <p className="muted small">A copy of this Bot for someone else, or for later: its name, job, look and scheduled routines, and the skills they name. Never its memory, chats, logins, connected apps or files.</p>
+        {template === null ? (
+          <div><button onClick={() => api("GET", `/api/bots/${bot.id}/template`).then((t) => setTemplate(JSON.stringify(t, null, 2))).catch((e) => onError(e.message))}>Show template</button></div>
+        ) : (
+          <>
+            <pre className="copyable template-text">{template}</pre>
+            {/* Copied straight from the click, with the text already here: the Mac app's web view refuses a copy that waits for the network. */}
+            <div className="row"><button onClick={() => { void navigator.clipboard.writeText(template).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2500); }).catch(() => onError("Could not copy. Select the text and copy it instead.")); }}>{copied ? "Copied" : "Copy template"}</button><button onClick={() => setTemplate(null)}>Hide</button></div>
+          </>
+        )}
       </section>
 
       <section>
@@ -421,6 +503,12 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
       <section>
         <div className="row between"><h3>Routines</h3><button className="pill" onClick={() => setOpenRoutine("new")}>New routine</button></div>
         {detail.routines.length === 0 && <p className="muted small">None yet. Add one here, or ask in chat to set a routine.</p>}
+        <label className="field">Time zone for daily routines
+          <select value={bot.timezone} onChange={(e) => patch({ timezone: e.target.value })}>
+            <option value="">This Mac's ({Intl.DateTimeFormat().resolvedOptions().timeZone.replace(/_/g, " ")})</option>
+            {ZONES.map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
+          </select>
+        </label>
         <div className="files">
           {detail.routines.map((r) => (
             <button key={r.id} className="file page" onClick={() => setOpenRoutine(r.id)}>

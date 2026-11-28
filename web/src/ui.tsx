@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
-import Markdown from "react-markdown";
+import { useState, useEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { chartSvg, readChart } from "./chart.ts";
 import type { Bot } from "./api.ts";
 
 // Avatars in the style the reference app uses: a flat shape in the Bot's colour with two tilted white
@@ -61,6 +62,8 @@ export function Avatar({ bot, size = 32, still }: { bot: Pick<Bot, "id" | "name"
 const ICONS: Record<string, ReactNode> = {
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
+  play: <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none" />,
+  reply: <path d="M10 8 5 12.5l5 4.5M5.5 12.5H14a5 5 0 0 1 5 5V19" />,
   mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></>,
   send: <path d="M12 19V5M6 11l6-6 6 6" />,
   stop: <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none" />,
@@ -158,19 +161,46 @@ export function Toggle({ checked, onChange, label, hint }: { checked: boolean; o
 // Bot-written Markdown (GitHub flavour, so tables work), rendered without anything that makes the browser fetch an address by itself.
 // A remote image is a request to whatever address the Bot wrote, with whatever it put in that address,
 // so images are shown as a link the user can choose to open instead.
-export function Md({ children }: { children: string }) {
-  return (
-    <Markdown
-      remarkPlugins={[remarkGfm]}
-      components={{
+export function Md({ children, filters }: { children: string; /** In a Page: a long table gets a filter box. */ filters?: boolean }) {
+  // The same components every time, so a table's filter keeps what was typed while the Page refreshes.
+  const components = useMemo(() => mdComponents(!!filters), [filters]);
+  return <Markdown remarkPlugins={PLUGINS} components={components}>{children}</Markdown>;
+}
+const PLUGINS = [remarkGfm];
+function mdComponents(filters: boolean): Components {
+  return {
         // Tables, strikethrough and task lists come from GitHub-flavoured Markdown. A wide table scrolls
         // inside its own box rather than stretching the message.
-        table: ({ children }) => <div className="md-table"><table>{children}</table></div>,
+        table: ({ children }) => filters ? <FilterTable>{children}</FilterTable> : <div className="md-table"><table>{children}</table></div>,
+        // A ```chart block is drawn as a chart (see chart.ts); anything else stays code.
+        pre: ({ node, children }) => {
+          const code = (node as any)?.children?.[0];
+          if (code?.properties?.className?.includes?.("language-chart")) {
+            const spec = readChart(String(code.children?.[0]?.value ?? ""));
+            if (spec) return <figure className="md-chart" dangerouslySetInnerHTML={{ __html: chartSvg(spec, "var(--text)", "var(--line)") }} />;
+          }
+          return <pre>{children}</pre>;
+        },
         img: ({ src, alt }) => <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer noopener">[image: {alt || "open"}]</a>,
         a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
-      }}>
-      {children}
-    </Markdown>
+  };
+}
+
+/** A Page's table with more than six rows gets a box that shows only the rows containing what is typed. */
+function FilterTable({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLTableElement>(null);
+  const [q, setQ] = useState("");
+  const [rows, setRows] = useState(0);
+  useEffect(() => { setRows(box.current?.tBodies[0]?.rows.length ?? 0); }, [children]);
+  useEffect(() => {
+    const needle = q.trim().toLowerCase();
+    for (const tr of Array.from(box.current?.tBodies[0]?.rows ?? [])) tr.style.display = !needle || tr.textContent?.toLowerCase().includes(needle) ? "" : "none";
+  }, [q, children]);
+  return (
+    <div className="md-table-wrap">
+      {rows > 6 && <input className="md-filter" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${rows} rows`} aria-label="Filter table rows" />}
+      <div className="md-table"><table ref={box}>{children}</table></div>
+    </div>
   );
 }
 

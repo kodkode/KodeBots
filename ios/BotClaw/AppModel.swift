@@ -12,6 +12,7 @@ final class AppModel: ObservableObject {
     @Published var skills: [Skill] = []
     @Published var connectors: [Connector] = []
     @Published var templates: [Template] = []
+    @Published var teams: [Team] = []
     @Published var claudeModels: [String] = []
     @Published var settings = MacSettings()
     /// What Details shows for a Bot, filled when its chat or details are opened.
@@ -160,6 +161,7 @@ final class AppModel: ObservableObject {
             skills = state.skills?.values ?? []
             connectors = state.connectors?.values ?? []
             templates = state.templates?.values ?? []
+            teams = state.teams?.values ?? []
             claudeModels = state.claudeModels ?? []
             if let settings = state.settings { self.settings = settings }
             online = true
@@ -276,6 +278,17 @@ final class AppModel: ObservableObject {
         } catch { report(error); return nil }
     }
 
+    /// A Bot as a template to share, as text: its job, look and routines, never its memory, chats or logins.
+    func template(_ botId: String) async -> String? {
+        guard let client else { return nil }
+        do {
+            let data = try await client.get("/m/api/bots/\(botId)/template")
+            let object = try JSONSerialization.jsonObject(with: data)
+            let pretty = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            return String(data: pretty, encoding: .utf8)
+        } catch { report(error); return nil }
+    }
+
     /// Read something from the Mac without changing anything.
     func fetch<T: Decodable & Sendable>(_ path: String, as type: T.Type) async -> T? {
         guard let client else { return nil }
@@ -339,9 +352,11 @@ final class AppModel: ObservableObject {
 
     /// Returns false, having shown the error, if the message did not go out, so the composer can keep what was typed.
     @discardableResult
-    func send(_ text: String, files: [String] = [], to botId: String) async -> Bool {
+    func send(_ text: String, files: [String] = [], to botId: String, replyTo: String? = nil) async -> Bool {
         guard let client else { return false }
-        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/messages", body: ["text": text, "files": files]); return true }
+        var body: [String: Any] = ["text": text, "files": files]
+        if let replyTo { body["replyTo"] = replyTo }
+        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/messages", body: body); return true }
         catch { report(error); return false }
     }
 

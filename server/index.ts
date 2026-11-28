@@ -1,17 +1,18 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { ROOT, get } from "./db.ts";
+import { ROOT } from "./db.ts";
 import { bus } from "./agent.ts";
-import { applyPhoneAccess, attachInterface, attachPhoneApi } from "./mobile.ts";
+import { applyPhoneAccess, attachHooks, attachInterface, attachPhoneApi, attachShared } from "./mobile.ts";
+import { serveShared } from "./share.ts";
+import { handleHook } from "./hooks.ts";
 import { startChannels } from "./channels.ts";
 import { shutdownBrowser } from "./browser.ts";
 import { REDIRECT_PATH, finishOAuth, setRedirectBase, shutdownConnectors } from "./connectors.ts";
-import { runRoutine, startScheduler, type Routine } from "./scheduler.ts";
+import { startScheduler } from "./scheduler.ts";
 import { startBackups } from "./backup.ts";
 import { priceOldUsage } from "./costs.ts";
-import { HttpError, PORT, findRoute, rawBody, servePhone, writeAnswer, writeError } from "./api.ts";
+import { HttpError, PORT, findRoute, servePhone, writeAnswer, writeError } from "./api.ts";
 
 // The web server on this Mac. What the app can do lives in api.ts; this file is the door: who may talk to it,
 // the interface's files, the live event stream, the sign-in callback and webhooks.
@@ -98,20 +99,7 @@ const server = http.createServer(async (req, res) => {
   // Webhook trigger: the one write path that needs no browser Origin, because scripts call it. It needs the
   // routine's secret key instead, the payload is only ever passed on as data, and the run counts as unattended.
   const hook = req.method === "POST" && url.pathname.match(/^\/hooks\/([\w-]+)$/);
-  if (hook) {
-    try {
-      const r = get<Routine>("SELECT * FROM routines WHERE id = ? AND kind = 'webhook'", hook[1]);
-      const given = Buffer.from((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
-      const want = Buffer.from(r?.hook_key ?? randomBytes(24).toString("base64url"));
-      const ok = !!r && given.length === want.length && timingSafeEqual(given, want);
-      const payload = (await rawBody(req, 100_000)).toString("utf8");
-      if (!ok) { res.writeHead(401).end("unauthorized"); return; }
-      if (!r!.enabled) { res.writeHead(409).end("routine is paused"); return; }
-      void runRoutine(r!, payload);
-      res.writeHead(200, { "content-type": "application/json" }).end('{"accepted":true}');
-    } catch { res.writeHead(400).end("bad request"); }
-    return;
-  }
+  if (hook) { await handleHook(req, res, hook[1]); return; }   // checked there, by key or by signature (see hooks.ts)
   if (url.pathname.startsWith("/hooks/")) { res.writeHead(404).end(); return; }
 
   // Everything else is a named route in api.ts. A change needs this Mac's own Origin, uploads included.
@@ -132,6 +120,10 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
 setRedirectBase(`http://localhost:${PORT}`);
 attachPhoneApi(servePhone);
 // The same interface files, for another Mac that opens this one through the phone door (see mobile.ts).
+// Webhooks through the tunnel, so GitHub and Linear can start routines (see hooks.ts).
+attachHooks(handleHook);
+// Pages shared by link, through the tunnel (see share.ts).
+attachShared(serveShared);
 attachInterface((req, res, pathname) => { if (vite) vite.middlewares(req, res); else serveBuilt(pathname, res, true); });
 server.listen(PORT, "127.0.0.1", () => {
   priceOldUsage();

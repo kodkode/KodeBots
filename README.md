@@ -196,6 +196,60 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (November 28, Grok Bot features, round 2), in the Mac interface and the iPhone app alike:
+- Routines started from outside (`server/hooks.ts`). Besides a schedule, a routine can now start when its webhook is
+  called by a script (its key as a Bearer token, as before), by GitHub (the X-Hub-Signature-256 HMAC, keyed with the
+  routine's key) or by Linear (the Linear-Signature HMAC, keyed with the signing secret Linear made, plus a
+  webhookTimestamp no older than two minutes); when an email from someone other than you, whose sender the mail
+  server verified, reaches the Bots' mailbox and matches its from and subject filters; or when a message in a Slack
+  channel the app was invited to matches its channel and words. What arrives reaches the Bot only as outside data,
+  never as your instruction, counts as unattended work under the daily cap, and starts a routine at most 30 times an
+  hour. Webhooks are served through the tunnel too (`/hooks/<id>` on the away listener), so GitHub and Linear can reach
+  them; a wrong key, a wrong signature and an unknown routine get the same answer. Your own email still goes to chat.
+- A Page shared by link (`server/share.ts`): Share in a Page's view on the Mac, or its menu on the iPhone. Anyone with
+  the link can read the Page, with later edits, until you stop sharing it; it works only through the tunnel
+  (`/p/<token>`). The page is plain HTML made on the Mac with no script at all (the Markdown is escaped and charts are
+  SVG), under a Content-Security-Policy that forbids scripts, outside loads and framing and sandboxes it, and it is
+  never cached or indexed. Only you make or stop a link; no Bot has a tool for it.
+Tested on the test copy: the security check, with new checks for each webhook kind (good, bad and stale signatures,
+unknown routines, not taken at home) and for share links (readable by link alone, no script from text or charts,
+headers, not served at home or for another host, made-up and stopped links); email and Slack filters choosing the
+right routines; the Mac and iPhone routine editors; a shared Page drawn in Chrome; all database changes on a copy of
+the real database (its two routines are scheduled ones, so no existing webhook becomes reachable through the tunnel).
+After a review: an existing routine can switch between daily and every-N-minutes again; a Bot's template is shown on
+screen and copied straight from the click (the Mac app's web view refuses a copy that waits for the network, and a
+download link); a voice memo's player starts during the click and the Mac app lets page audio play, and pressing
+Play was tried in the browser pane and on the iPhone simulator; a Page table's filter keeps its text while the Page
+refreshes; reactions in group chats on both. Duplicate now keeps the time zone.
+Not tested: a real GitHub, Linear, Slack or mail server sending to it (the Slack app also needs the channels:history
+scope and message.channels event); a share link through the real tunnel; anything new inside the real Mac app (only
+the browser pane and Chrome); a real model using the new tools (voice memo, chart, team overview, check-in); on the
+iPhone, the time zone picker, template share and import, the Page share menu, and the new-routine trigger menu and
+key card; on the Mac, the check-in switch, the time zone select, the Page Share panel and Cmd+D.
+
+Built (November 28, Grok Bot features, round 1), in the Mac interface and the iPhone app alike:
+- Replies and reactions: hover a message on the Mac (press and hold on the iPhone) to react with one of six emoji or to
+  reply; a reply carries a short quote of the message it answers, which the Bot is shown too (`items.react`; `replyTo`
+  on `bots.messages`). Cmd+D starts and stops dictation on the Mac.
+- Voice memos: a Bot can send one with the `send_voice_memo` tool (up to 600 characters). It shows with a play button and
+  is spoken in the Mac's natural voice through the existing `speech` route; nothing is stored.
+- A time zone for each Bot's daily routines (Details → Routines). Daily times follow that zone's clock across clock changes.
+- Ready-made teams in New Bot (Campaign team, Month-end close, Support queue): their Bots and a group chat in one go.
+- Share a Bot as a template (Details → Share as a template; on the iPhone, the share sheet) and Import a template in New Bot.
+  A template holds the name, job, look, scheduled routines and the skills they name, never memory, chats, logins,
+  connectors, webhooks or files. An imported Bot starts with network and browser off, Auto Review on and its routines
+  paused, and a skill never replaces one of the same name. Everything it brings is shown before it is created.
+- The Primary Bot's daily check-in (Details, under Primary Bot): a routine the app keeps on whichever Bot is primary. It
+  uses the new read-only `team_overview` tool and writes a short note on what got done and what waits for you.
+- Charts in Pages and chats: a ```chart block with a small JSON spec draws a bar, line or pie chart (`web/src/chart.ts` on
+  the Mac, Swift Charts on the iPhone). A table of more than six rows in a Page gets a filter box.
+The new tools and tool descriptions start a new conversation for every Bot once ("The app's tools were updated").
+Tested on the test copy: each server route, including what must be refused; the Mac interface in the browser pane; the
+iPhone in the simulator (reply, reaction, voice memo, check-in switch, charts, filter, teams list); the same actions
+through the door as another Mac; the database changes on a copy of the real database; security check. Not tested: a real
+Bot (with a model) sending a voice memo, drawing a chart or running a check-in; playing a memo on the iPhone; Face ID
+before creating a team or importing a template.
+
 Built (November 28): the Mac app can show the KodeBots on another Mac (a MacBook showing the Bots on the Mac
 at home). See "Showing another Mac's KodeBots" under Mac app. Tested on this Mac with a separate test copy of
 the app (its own bundle id) and the development copy of KodeBots: pairing from the pasted text, the page, live

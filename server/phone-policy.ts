@@ -14,6 +14,7 @@ export const PHONE_ALLOW = new Set([
   "bots.reset",       // start a new conversation
   "bots.patch",       // a Bot's details, and what it may do. The phone app asks for Face ID before the risky ones.
   "bots.primary",
+  "bots.checkin",       // the Primary Bot's daily check-in: on or off, and when
   "bots.duplicate",
   "bots.delete",
   "bots.create",
@@ -21,6 +22,7 @@ export const PHONE_ALLOW = new Set([
   "approvals.decide", // allow once or deny; "always" is refused
   "bots.routines.create", "routines.patch", "routines.run", "routines.delete",
   "pages.get", "pages.put", "pages.delete",
+  "pages.share", "pages.unshare", // a read-only link to a Page, through the tunnel. The phone app asks for Face ID before making one.
   "memory.delete", "rules.delete", "skills.delete",
   "groups.create", "groups.get", "groups.patch", "groups.delete", "groups.messages", "groups.read", "groups.stop",
   "bots.upload",        // a photo or file to attach to a message; it lands in the workspace's uploads folder
@@ -33,6 +35,10 @@ export const PHONE_ALLOW = new Set([
   "search",             // finds messages and Pages by their words; the phone could read all of them already
   "today",              // what waits for an OK, routine runs, latest replies and Pages, read-only
   "speech", "speech.warm", // voice chat's natural voice: text in, audio out, made on the Mac. Nothing is stored.
+  "items.react",
+  "teams.create",
+  "bots.template",      // a Bot's job, look and routines as a template to share; never memory, chats, logins or webhooks
+  "bots.import",        // a Bot from a shared template: network and browser off, routines paused. The phone app asks for Face ID.       // a ready-made team: a few Bots and their group chat, like creating each Bot        // the person's reaction on a chat message
   "settings.put",       // about you, the daily cap, rollover size and Auto Review rules. The Mac's own look is not a phone's to change.
 ]);
 

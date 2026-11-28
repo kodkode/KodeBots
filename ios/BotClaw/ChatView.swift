@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 private let toolLabels: [String: String] = [
     "shell": "Ran a command", "read_file": "Read a file", "write_file": "Wrote a file", "list_dir": "Looked in a folder",
@@ -49,6 +50,8 @@ struct ChatView: View {
     @State private var loadingEarlier = false
     @State private var overflows = false
     @State private var attached: [Attachment] = []
+    /// The message the next one answers, chosen with Reply in a message's menu.
+    @State private var replyTo: ChatItem?
     @State private var uploading = 0
     @StateObject private var voice = VoiceSession()
     @StateObject private var dictation = Dictation()
@@ -152,16 +155,22 @@ struct ChatView: View {
             } else {
             Composer(placeholder: "Ask \(bot?.name ?? "")", draft: $draft, running: bot?.running == true,
                      send: { text in
-                         let going = attached
+                         let going = attached, answering = replyTo
                          attached = []
+                         replyTo = nil
                          Task {
                              // If it did not go out, put the message back so nothing typed or attached is lost.
-                             if !(await model.send(text, files: going.map(\.file.path), to: botId)) { attached = going; if draft.isEmpty { draft = text } }
+                             if !(await model.send(text, files: going.map(\.file.path), to: botId, replyTo: answering?.id)) {
+                                 attached = going; replyTo = answering; if draft.isEmpty { draft = text }
+                             }
                          }
                      },
                      stop: { Task { await model.stop(botId) } },
                      focused: { typing = $0 },
-                     above: attached.isEmpty && uploading == 0 ? nil : AnyView(AttachmentStrip(attached: $attached, uploading: uploading)),
+                     above: attached.isEmpty && uploading == 0 && replyTo == nil ? nil : AnyView(VStack(spacing: 6) {
+                         if let replyTo { ReplyingBar(item: replyTo, botName: bot?.name ?? "") { self.replyTo = nil } }
+                         if !attached.isEmpty || uploading > 0 { AttachmentStrip(attached: $attached, uploading: uploading) }
+                     }),
                      leading: AnyView(AttachButton(room: 10 - attached.count - uploading) { name, data, thumb in await attach(name, data, thumb) }),
                      hasAttachments: !attached.isEmpty, busy: uploading > 0,
                      voice: { dictation.stop(); startVoice() },
@@ -170,6 +179,7 @@ struct ChatView: View {
         }
         .background(Theme.bg)
         .environment(\.mineTint, bot?.color)
+        .environment(\.replyAction, { item in replyTo = item })
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // As in the reference: the Bot's name sits right after the back button and opens its profile,
@@ -314,11 +324,22 @@ struct Composer: View {
 }
 
 /// A message bubble: the Bot's on the left in a soft fill, yours on the right in the solid colour.
+/// Where "Reply" in a message's menu sends the message: set in a Bot's own chat, absent elsewhere.
+private struct ReplyAction: EnvironmentKey { static let defaultValue: ((ChatItem) -> Void)? = nil }
+extension EnvironmentValues {
+    var replyAction: ((ChatItem) -> Void)? { get { self[ReplyAction.self] } set { self[ReplyAction.self] = newValue } }
+}
+let reactions = ["👍", "❤️", "😂", "😮", "🙏", "👎"]
+
 struct Bubble<Content: View>: View {
     let mine: Bool
+    /// The chat message shown, for its reaction and its press-and-hold menu (react, reply, copy).
+    var item: ChatItem? = nil
     @ViewBuilder var content: Content
+    @EnvironmentObject private var model: AppModel
     @Environment(\.mineTint) private var tint
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.replyAction) private var reply
     var body: some View {
         // In light mode, in a Bot's own chat, yours is in that Bot's colour, as on the Mac.
         let colored = mine && scheme == .light ? tint : nil
@@ -327,9 +348,53 @@ struct Bubble<Content: View>: View {
             .foregroundStyle(colored.map { Theme.on(hex: $0) } ?? (mine ? Theme.onBubbleUser : Theme.text))
             .padding(.horizontal, 16).padding(.vertical, 11)
             .background(colored.map { Color(hex: $0) } ?? (mine ? Theme.bubbleUser : Theme.bubble), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contextMenu {
+                if let item {
+                    Menu {
+                        ForEach(reactions, id: \.self) { emoji in
+                            Button { react(item, item.reaction == emoji ? nil : emoji) } label: { Text(item.reaction == emoji ? "\(emoji)  ✓" : emoji) }
+                        }
+                    } label: { Label("React", systemImage: "face.smiling") }
+                    if let reply { Button { reply(item) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") } }
+                    if let text = item.text, !text.isEmpty { Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") } }
+                    if item.reaction != nil { Button(role: .destructive) { react(item, nil) } label: { Label("Remove reaction", systemImage: "xmark") } }
+                }
+            }
+            .overlay(alignment: mine ? .bottomTrailing : .bottomLeading) {
+                if let emoji = item?.reaction {
+                    Text(emoji).font(.system(size: 13)).padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(Theme.raised, in: Capsule()).overlay(Capsule().strokeBorder(Theme.bg, lineWidth: 2))
+                        .offset(x: mine ? -8 : 8, y: 14)
+                        .onTapGesture { if let item { react(item, nil) } }
+                        .accessibilityLabel("Reaction \(emoji)")
+                }
+            }
+            .padding(.bottom, item?.reaction == nil ? 0 : 12)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             .padding(mine ? .leading : .trailing, 52)
+    }
+
+    private func react(_ item: ChatItem, _ emoji: String?) {
+        Task { await model.call("POST", "/items/\(item.id)/react", ["emoji": emoji ?? NSNull()]) }
+    }
+}
+
+/// The start of the message a reply answers, at the top of the reply.
+struct QuoteView: View {
+    let quote: ReplyQuote
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(quote.who).font(.caption.weight(.semibold))
+                Text(quote.text).font(.caption).lineLimit(2)
+            }
+        }
+        .opacity(0.85)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.bottom, 4)
     }
 }
 
@@ -345,9 +410,10 @@ struct ItemRow: View {
                 // Photos you sent show as pictures above the message; other files stay as named chips inside it.
                 let photos = item.files.filter { PictureStore.isImage($0) }
                 if !photos.isEmpty { PictureStrip(paths: photos, trailing: true) }
-                Bubble(mine: true) {
+                Bubble(mine: true, item: item) {
                     VStack(alignment: .leading, spacing: 2) {
                         if let via = item.via { Text("via \(via)").font(.caption).opacity(0.78) }
+                        if let quote = item.replyTo { QuoteView(quote: quote) }
                         Text(item.text ?? "")
                         ForEach(item.files.filter { !PictureStore.isImage($0) }, id: \.self) { path in
                             NavigationLink(value: Route.file(path)) { FileChip(path: path) }.buttonStyle(.plain)
@@ -365,10 +431,15 @@ struct ItemRow: View {
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.trim.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             }
         case "assistant":
-            Bubble(mine: false) { MarkdownText(item.text ?? "") }
+            Bubble(mine: false, item: item) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if item.voice { MemoPlayer(text: item.text ?? "") }
+                    MarkdownText(item.text ?? "")
+                }
+            }
             if !item.pics.isEmpty { PictureStrip(paths: item.pics) }
         case "handoff":
-            Bubble(mine: false) {
+            Bubble(mine: false, item: item) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.to.map { "Sent to \($0)" } ?? item.from.map { "Answer from \($0)" } ?? "Bot message").font(.caption2).foregroundStyle(Theme.muted)
                     Text(item.text ?? "")
@@ -596,5 +667,95 @@ struct FileChip: View {
         .padding(.horizontal, 9).padding(.vertical, 6)
         .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .padding(.top, 3)
+    }
+}
+
+/// Above the message field while replying: what the next message answers, and a way to stop replying.
+struct ReplyingBar: View {
+    let item: ChatItem
+    let botName: String
+    let cancel: () -> Void
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrowshape.turn.up.left").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+            (Text("Replying to \(item.kind == "user" ? "yourself" : botName)  ").font(.small.weight(.semibold)).foregroundStyle(Theme.text)
+             + Text((item.text ?? "").replacingOccurrences(of: "\n", with: " ")).font(.small).foregroundStyle(Theme.muted))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button(action: cancel) { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted).frame(width: 26, height: 26) }
+                .accessibilityLabel("Cancel reply")
+        }
+        .padding(.leading, 12).padding(.vertical, 4)
+        .background(Theme.bubble, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, 12)
+    }
+}
+
+/// A voice memo from a Bot: tap to hear its words in the Mac's natural voice (made on the Mac, nothing stored),
+/// or in the phone's own voice when the Mac cannot make it.
+struct MemoPlayer: View {
+    let text: String
+    @EnvironmentObject private var model: AppModel
+    @StateObject private var audio = MemoAudio()
+
+    var body: some View {
+        Button {
+            if audio.state == .idle { Task { await audio.play(text, model: model) } } else { audio.stop() }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: audio.state == .idle ? "play.fill" : "stop.fill").font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.bg).frame(width: 30, height: 30).background(Theme.text, in: Circle())
+                HStack(spacing: 2) {
+                    ForEach(0..<20, id: \.self) { i in
+                        Capsule().frame(width: 2.5, height: CGFloat(4 + (i * 7) % 11)).opacity(audio.state == .playing ? 0.9 : 0.45)
+                    }
+                }
+                Text(audio.state == .loading ? "…" : "Voice memo · 0:\(String(format: "%02d", max(2, text.split(separator: " ").count * 10 / 26)))")
+                    .font(.small).foregroundStyle(Theme.muted).monospacedDigit()
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(audio.state == .idle ? "Play voice memo" : "Stop voice memo")
+        .onDisappear { audio.stop() }
+        // The Mac's voice takes a while to load the first time, so it starts loading as soon as a memo is on screen.
+        .task { await model.warmSpeech() }
+    }
+}
+
+@MainActor
+final class MemoAudio: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
+    enum State { case idle, loading, playing }
+    @Published var state = State.idle
+    private var player: AVAudioPlayer?
+    private let speaker = AVSpeechSynthesizer()
+
+    func play(_ text: String, model: AppModel) async {
+        state = .loading
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        if let data = await model.speech(text), let player = try? AVAudioPlayer(data: data) {
+            guard state == .loading else { return }
+            player.delegate = self
+            self.player = player
+            player.play()
+        } else {
+            guard state == .loading else { return }
+            speaker.delegate = self
+            speaker.speak(AVSpeechUtterance(string: text))
+        }
+        state = .playing
+    }
+
+    func stop() {
+        player?.stop(); player = nil
+        if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
+        state = .idle
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in self.state = .idle }
+    }
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.state = .idle }
     }
 }

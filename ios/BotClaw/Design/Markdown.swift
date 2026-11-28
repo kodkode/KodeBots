@@ -1,11 +1,36 @@
 import SwiftUI
+import Charts
 
 /// Bot-written text laid out as blocks: paragraphs, headings, lists, code, quotes and tables.
 /// Nothing a message links to is loaded: images stay as their text, and links open only when tapped.
 struct MarkdownText: View {
     let blocks: [Block]
+    /// Charts the text holds as ```chart blocks (see web/src/chart.ts), drawn where they were.
+    let charts: [ChartSpec]
+    /// In a Page: a table with more than six rows gets a filter field.
+    let filters: Bool
 
-    init(_ text: String) { blocks = Self.parse(text) }
+    init(_ text: String, filters: Bool = false) {
+        // Each chart block that reads as a chart is swapped for a marker paragraph before the Markdown is parsed.
+        var source = text, found: [ChartSpec] = []
+        let pattern = try! NSRegularExpression(pattern: "```chart[ \\t]*\\n([\\s\\S]*?)\\n```")
+        let ns = source as NSString
+        var pieces: [(NSRange, Int)] = []
+        for m in pattern.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+            guard let spec = ChartSpec.read(ns.substring(with: m.range(at: 1))) else { continue }
+            pieces.append((m.range, found.count)); found.append(spec)
+        }
+        for (range, index) in pieces.reversed() { source = (source as NSString).replacingCharacters(in: range, with: "\n\nKODEBOTSCHART\(index)\n\n") }
+        blocks = Self.parse(source)
+        charts = found
+        self.filters = filters
+    }
+
+    private func chartIndex(_ block: Block) -> Int? {
+        let plain = String(block.text.characters)
+        guard plain.hasPrefix("KODEBOTSCHART"), let n = Int(plain.dropFirst(13)), n < charts.count else { return nil }
+        return n
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -33,9 +58,11 @@ struct MarkdownText: View {
                 case .rule:
                     Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 2)
                 case .table:
-                    TableBlock(rows: block.rows, alignments: block.alignments)
+                    TableBlock(rows: block.rows, alignments: block.alignments, filterable: filters)
                 case .paragraph:
-                    Text(block.text).padding(.leading, CGFloat(block.indent) * 16 + (block.indent > 0 ? 21 : 0))
+                    if let n = chartIndex(block) { ChartBlock(spec: charts[n]) } else {
+                        Text(block.text).padding(.leading, CGFloat(block.indent) * 16 + (block.indent > 0 ? 21 : 0))
+                    }
                 }
             }
         }
@@ -163,6 +190,14 @@ struct MarkdownText: View {
 private struct TableBlock: View {
     let rows: [[AttributedString]]
     let alignments: [HorizontalAlignment]
+    var filterable = false
+    @State private var query = ""
+
+    /// The header, then the rows that contain what is typed in the filter field.
+    private var shown: [Int] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return rows.indices.filter { $0 == 0 || q.isEmpty || rows[$0].contains { String($0.characters).lowercased().contains(q) } }
+    }
 
     /// Inside a sideways ScrollView a Text is offered no width, so it would stay on one line and spill out of its
     /// row. Each column is given a set width instead: as wide as its widest cell on one line, at most 220 points,
@@ -183,9 +218,17 @@ private struct TableBlock: View {
     var body: some View {
         let columns = rows.map(\.count).max() ?? 0
         let width = widths(columns)
+        VStack(alignment: .leading, spacing: 6) {
+        if filterable, rows.count > 7 {
+            TextField("Filter \(rows.count - 1) rows", text: $query)
+                .font(.footnote).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Theme.side, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .frame(maxWidth: 260)
+        }
         ScrollView(.horizontal, showsIndicators: false) {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
-                ForEach(rows.indices, id: \.self) { r in
+                ForEach(shown, id: \.self) { r in
                     // A thin line between rows. Cells have no box of their own: a short cell beside a wrapped
                     // one would leave its box short.
                     if r > 0 { Rectangle().fill(Theme.line).frame(height: r == 1 ? 1 : 0.5).gridCellColumns(max(1, columns)) }
@@ -206,6 +249,71 @@ private struct TableBlock: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.line, lineWidth: 1) }
+        }
+        }
+    }
+}
+
+/// A chart a Bot drew in Markdown as a ```chart block: bar, line or pie, the same spec the Mac draws (web/src/chart.ts).
+struct ChartSpec: Decodable {
+    struct Series: Decodable { let name: String; let values: [Double] }
+    let type: String
+    let title: String?
+    let labels: [String]
+    let series: [Series]
+
+    static func read(_ json: String) -> ChartSpec? {
+        guard let data = json.data(using: .utf8), let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = raw["type"] as? String, ["bar", "line", "pie"].contains(type),
+              let labels = (raw["labels"] as? [Any])?.prefix(60).map({ "\($0)" }), !labels.isEmpty,
+              let list = raw["series"] as? [[String: Any]] else { return nil }
+        let series = list.prefix(type == "pie" ? 1 : 6).map { s -> Series in
+            let values = (s["values"] as? [Any]) ?? []
+            return Series(name: "\(s["name"] ?? "")", values: labels.indices.map { i in i < values.count ? ((values[i] as? NSNumber)?.doubleValue ?? Double("\(values[i])") ?? 0) : 0 })
+        }
+        guard !series.isEmpty else { return nil }
+        return ChartSpec(type: type, title: (raw["title"] as? String).map { String($0.prefix(120)) }, labels: Array(labels), series: Array(series))
+    }
+}
+
+private struct ChartBlock: View {
+    let spec: ChartSpec
+    private struct Point: Identifiable { let id: Int; let label: String; let series: String; let value: Double }
+    private static let palette: [Color] = ["#1285ff", "#ff9800", "#00b865", "#ff309d", "#9359ff", "#04a898"].map { Color(hex: $0) }
+
+    private var points: [Point] {
+        spec.series.enumerated().flatMap { si, s in
+            spec.labels.indices.map { i in Point(id: si * 1000 + i, label: spec.labels[i], series: s.name.isEmpty ? "Value" : s.name, value: s.values[i]) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title = spec.title { Text(title).font(.footnote.weight(.semibold)) }
+            chart
+                .chartForegroundStyleScale(range: Self.palette)
+                .chartLegend(spec.series.count > 1 || spec.type == "pie" ? .visible : .hidden)
+                .frame(height: spec.type == "pie" ? 220 : 200)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var chart: some View {
+        switch spec.type {
+        case "pie":
+            Chart(points.filter { $0.id < 1000 }) { p in
+                SectorMark(angle: .value("Value", max(0, p.value)), angularInset: 1).foregroundStyle(by: .value("Label", p.label))
+            }
+        case "line":
+            Chart(points) { p in
+                LineMark(x: .value("Label", p.label), y: .value("Value", p.value)).foregroundStyle(by: .value("Series", p.series))
+                PointMark(x: .value("Label", p.label), y: .value("Value", p.value)).foregroundStyle(by: .value("Series", p.series)).symbolSize(20)
+            }
+        default:
+            Chart(points) { p in
+                BarMark(x: .value("Label", p.label), y: .value("Value", p.value)).foregroundStyle(by: .value("Series", p.series)).position(by: .value("Series", p.series))
+            }
         }
     }
 }

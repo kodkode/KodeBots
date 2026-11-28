@@ -134,9 +134,23 @@ export const TOOLS = [
     run: async (i, ctx) => {
       run(
         "INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run) VALUES (?, ?, ?, ?, ?, 1, ?)",
-        uid(), ctx.bot.id, i.name, i.prompt, JSON.stringify(i.schedule), nextRun(i.schedule, Date.now()),
+        uid(), ctx.bot.id, i.name, i.prompt, JSON.stringify(i.schedule), nextRun(i.schedule, Date.now(), ctx.bot.timezone),
       );
-      return `Routine "${i.name}" created: ${describeSchedule(i.schedule)}.`;
+      return `Routine "${i.name}" created: ${describeSchedule(i.schedule, ctx.bot.timezone)}.`;
+    },
+  }),
+  tool({
+    name: "send_voice_memo",
+    description:
+      "Send the person a short voice memo. It appears in the chat with a play button and its text; when they play it, " +
+      "your words are spoken in a natural voice. Use it when they ask for a voice memo or for audio, or when a short " +
+      "spoken update clearly suits them better than text. Up to 600 characters of plain spoken words: no Markdown, " +
+      "lists, links or code.",
+    input: z.object({ text: z.string().trim().min(1).max(600).describe("What to say, as plain sentences") }),
+    summarize: (i) => i.text.slice(0, 80),
+    run: async (i, ctx) => {
+      ctx.post("assistant", { text: i.text, voice: true });
+      return "Voice memo sent. It is in the chat; do not repeat its words in your reply.";
     },
   }),
   ...BROWSER_TOOLS,

@@ -98,7 +98,7 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted, fo
             const label = speaks && bot && lastSpeaker !== item.bot_id ? <div className="speaker" key={"s" + item.id}><Avatar bot={bot} size={18} />{bot.name.trim()}</div> : null;
             if (speaks || item.kind === "user") lastSpeaker = item.kind === "user" ? "" : item.bot_id;
             return [stamp, label, "item" in e
-              ? <ItemView key={item.id} item={item} bot={bot ?? members[0]} onError={onError} openPages={() => {}} />
+              ? <ItemView key={item.id} item={item} bot={bot ?? members[0]} onError={onError} openPages={() => {}} actions />
               : <StepGroup key={"steps" + item.id} steps={e.steps} bot={bot ?? members[0]} onError={onError} openPages={() => {}} />];
           })}
           {working.length > 0 && <div className="activity"><span className="stack">{working.map((b) => <span className="bob" key={b.id}><Avatar bot={b} size={20} /></span>)}</span><span>{working.map((b) => b.name.trim()).join(", ")} working</span></div>}
