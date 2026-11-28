@@ -545,3 +545,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 /* Through the phone door from another Mac (see server/mobile.ts): where the Mac-only setup would be, say so. */
 .side-note { padding: 6px 10px; line-height: 1.35; }
 .settings nav .door-note { margin: 14px 8px 0; line-height: 1.4; white-space: normal; }
+
+/* In light mode, your messages in a Bot's own chat are in that Bot's colour, with text that reads on it.
+   Group chats keep the neutral bubble: there is no one Bot to take the colour from. */
+[data-theme="light"] .chat.solo .msg.user:not(.auto) { background: var(--bubble-bot, var(--bubble-user)); color: var(--on-bubble-bot, var(--on-bubble-user)); }

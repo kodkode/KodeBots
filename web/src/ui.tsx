@@ -22,6 +22,15 @@ export const SHAPES: Record<string, { d: string; eye: [number, number]; scale: n
 };
 // The reference's own colours, sampled from its picker (design/reference): black first, then ten vivid ones.
 export const COLORS = ["#111111", "#94633d", "#ff2a3f", "#ff6a00", "#ff9800", "#00c96f", "#04bba8", "#1285ff", "#9359ff", "#ff309d", "#777777"];
+/** Text colour for words on a Bot's colour: white where it reads well enough (contrast 3:1 or more), else near black. */
+export function onColor(hex: string) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return "#ffffff";
+  const n = parseInt(hex.slice(1), 16);
+  const lin = (c: number) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const lum = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return 1.05 / (lum + 0.05) >= 3 ? "#ffffff" : "#141414";
+}
+
 /** True for a colour so dark it would vanish on the dark theme; such a Bot is drawn white with dark eyes there (see .avatar.inky). */
 const inky = (hex: string) => { const n = parseInt(hex.replace("#", ""), 16); return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 40; };
 

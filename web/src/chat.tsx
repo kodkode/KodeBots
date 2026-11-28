@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
-import { Pictures, isImageName, Avatar, Icon, Md, timeLabel, useAutoGrow } from "./ui.tsx";
+import { Pictures, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
 
 const TOOL_LABEL: Record<string, string> = {
@@ -352,7 +352,8 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
   let lastTs = 0;
 
   return (
-    <main className="chat"
+    // In light mode your messages take this Bot's colour (see .chat.solo in the styles).
+    <main className="chat solo" style={{ ["--bubble-bot" as any]: bot.color, ["--on-bubble-bot" as any]: onColor(bot.color) }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
       onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]); } }}>
       <header>
