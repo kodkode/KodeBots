@@ -39,8 +39,9 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   Network is off per Bot unless you turn it on.
 - `server/browser.ts`, `server/browser-tools.ts`: the Bots' web browser. It drives Playwright's Chrome for
   Testing (installed in `data/browsers` by `scripts/release.sh`), not the installed Google Chrome, on its own
-  profile (`data/browser-profile`, not your Chrome profile), hidden unless you click "Take control". Being a
-  separate app, it never gets AppleScript meant for your Chrome.
+  profile (`data/browser-profile`, not your Chrome profile), hidden unless you click "Take control". It has
+  its own app ID, so AppleScript that addresses your Chrome by ID (`application id "com.google.Chrome"`) never
+  reaches it. AppleScript that names "Google Chrome" still can while it is running.
   All of its traffic goes through a filtering proxy inside the app that refuses this Mac and the local
   network. The browser is off per Bot by default; each website is approved by hostname, separately for
   reading and for clicking or typing. Bots cannot type into password, one-time-code or payment fields.

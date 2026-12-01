@@ -10,8 +10,9 @@ import { scrubSecrets } from "./vault.ts";
 // The Bots' browser is Playwright's Chrome for Testing on its own profile (not the user's), kept outside
 // the workspace so shell commands cannot read its cookies. It runs outside the shell sandbox, so the
 // protection is rebuilt here: every byte Chrome sends goes through the filtering proxy below.
-// It is not the installed Google Chrome: to macOS both would be "Google Chrome", so the user's own
-// AppleScript automation would reach this hidden browser instead of theirs.
+// It is not the installed Google Chrome, so it has an app ID of its own (com.google.chrome.for.testing).
+// With both as com.google.Chrome, the user's own AppleScript for their Chrome reached this hidden browser.
+// A script addressing Chrome by name ("Google Chrome") still can; one addressing it by app ID cannot.
 
 const PROFILE = path.join(DATA_DIR, "browser-profile");
 // scripts/release.sh installs the browser here. Not Playwright's default (~/Library/Caches), which macOS
