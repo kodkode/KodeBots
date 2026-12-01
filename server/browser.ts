@@ -3,15 +3,20 @@ import net from "node:net";
 import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
-import { chromium, type BrowserContext, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { DATA_DIR } from "./db.ts";
 import { scrubSecrets } from "./vault.ts";
 
-// The Bots' browser is the installed Google Chrome on its own profile (not the user's), kept outside
+// The Bots' browser is Playwright's Chrome for Testing on its own profile (not the user's), kept outside
 // the workspace so shell commands cannot read its cookies. It runs outside the shell sandbox, so the
 // protection is rebuilt here: every byte Chrome sends goes through the filtering proxy below.
+// It is not the installed Google Chrome: to macOS both would be "Google Chrome", so the user's own
+// AppleScript automation would reach this hidden browser instead of theirs.
 
 const PROFILE = path.join(DATA_DIR, "browser-profile");
+// scripts/release.sh installs the browser here. Not Playwright's default (~/Library/Caches), which macOS
+// empties when disk space runs low. Playwright reads this once, when it is first loaded (see context()).
+process.env.PLAYWRIGHT_BROWSERS_PATH ??= path.join(DATA_DIR, "browsers");
 // Chrome forgets session-only cookies whenever it closes, and many sites keep a sign-in in one. They are
 // saved here (owner-only, outside the workspace) on every close and put back on the next launch, so a
 // sign-in survives "Hand back" and app restarts.
@@ -131,8 +136,10 @@ async function context(): Promise<BrowserContext> {
   if (ctx) return ctx;
   launching ??= (async () => {
     const port = await startProxy();
+    const { chromium } = await import("playwright-core");
     const c = await chromium.launchPersistentContext(PROFILE, {
-      channel: "chrome",
+      // The full build in both modes, so hidden and "Take control" windows are the same browser.
+      channel: "chromium",
       headless: !headed,
       // "<-loopback>" removes Chrome's default of skipping the proxy for localhost.
       proxy: { server: `http://127.0.0.1:${port}`, bypass: "<-loopback>" },

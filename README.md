@@ -37,8 +37,10 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
 - `server/sandbox.ts`: shell commands run under a macOS sandbox profile. They can read and write only
   `data/workspace`. Your home folder, this app's code, its database and saved keys are not readable.
   Network is off per Bot unless you turn it on.
-- `server/browser.ts`, `server/browser-tools.ts`: the Bots' web browser. It drives the installed Google Chrome
-  on its own profile (`data/browser-profile`, not your Chrome profile), hidden unless you click "Take control".
+- `server/browser.ts`, `server/browser-tools.ts`: the Bots' web browser. It drives Playwright's Chrome for
+  Testing (installed in `data/browsers` by `scripts/release.sh`), not the installed Google Chrome, on its own
+  profile (`data/browser-profile`, not your Chrome profile), hidden unless you click "Take control". Being a
+  separate app, it never gets AppleScript meant for your Chrome.
   All of its traffic goes through a filtering proxy inside the app that refuses this Mac and the local
   network. The browser is off per Bot by default; each website is approved by hostname, separately for
   reading and for clicking or typing. Bots cannot type into password, one-time-code or payment fields.
@@ -135,7 +137,7 @@ and team sharing. (This early list is superseded by Status below.)
 - Approval to read a site controls what comes back to the Bot, not every request: a link or redirect from an
   approved site reaches the next site before its card appears.
 - Sign-ins are kept in `data/browser-profile` and `data/browser-cookies.json`. Delete both to sign out everywhere.
-- "Take control" needs Google Chrome installed, and is only available while no Bot is working.
+- "Take control" opens a "Google Chrome for Testing" window, and is only available while no Bot is working.
 
 ## Connecting Gmail, Google Calendar and Slack
 
@@ -443,7 +445,8 @@ voice chat act as if that was heard.
 ## Running it for real
 
 - `scripts/release.sh` copies the last git commit into `.release/`, installs its dependencies there, builds the
-  interface and restarts the app from that copy. Your data stays in `data/`. Editing the source never changes
+  interface, downloads the matching Bots' browser into `data/browsers` (about 380 MB, once per Playwright
+  version) and restarts the app from that copy. Your data stays in `data/`. Editing the source never changes
   the running app until you run this again.
 - `scripts/tunnel.sh setup <address>` makes the Cloudflare tunnel for phones that are away and starts it at
   login; `on`, `off`, `status` and `remove` do what they say. `remove` leaves the DNS record for you to delete.

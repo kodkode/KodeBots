@@ -11,6 +11,9 @@ if [[ -n "$(git status --porcelain)" ]]; then echo "Uncommitted changes: commit 
 rm -rf "$NEXT" && mkdir -p "$NEXT"
 git archive HEAD | tar -x -C "$NEXT"
 (cd "$NEXT" && npm ci --no-audit --no-fund --loglevel=error && npx vite build web --config web/vite.config.ts --logLevel warn)
+# The Bots' browser (Chrome for Testing) matching this release's Playwright, where server/browser.ts looks
+# for it. A failed download stops here, with the running copy untouched.
+(cd "$NEXT" && PLAYWRIGHT_BROWSERS_PATH="$ROOT/data/browsers" node node_modules/playwright-core/cli.js install --no-shell --no-progress chromium)
 git rev-parse --short HEAD > "$NEXT/RELEASE"
 rm -rf "$REL.old"; [[ -d "$REL" ]] && mv "$REL" "$REL.old"
 mv "$NEXT" "$REL"
