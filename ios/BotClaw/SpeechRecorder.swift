@@ -3,14 +3,26 @@ import AVFoundation
 /// Records one thing said, for the Mac to turn into text: it waits for speech, keeps it, and stops after a pause.
 /// Speech is told apart from quiet by loudness, measured against the room's own background noise, so a fan or
 /// a street does not count as talking. What it hands over is 16 kHz mono, the rate Whisper listens at.
+/// The same rules run in the Mac's interface (SpeechDetector in web/src/voice.ts).
+///
+/// The room is measured only when it is not known yet (the first turn of a call), and what is heard meanwhile is
+/// kept, so you can start talking the moment listening starts. Speech has gaps between its sounds and a fan has
+/// none, so the room is taken from the quietest tenth of that moment, not its average: a voice that is already
+/// talking does not pass for the room.
 final class SpeechRecorder {
     static let rate = 16000.0
     /// How long a pause ends what you are saying.
     private static let pause = 1.3
     /// Less sound than this is a cough or a click, not something said ("yes" is about a quarter of a second).
     private static let shortest = 0.2
-    /// The first moment of each turn only measures the room, so the background is known before speech is looked for.
+    /// How long the room is measured for, when it is not known yet.
     private static let measuring = 0.4
+    /// This much sound from just before speech was noticed is kept, so the first word is never cut.
+    private static let lead = 0.5
+    /// The room is measured in pieces this long (samples): 20 ms.
+    private static let frame = 320
+    /// No room is taken to be louder than this. A louder measurement means somebody was already talking.
+    private static let loudestRoom: Float = 0.02
     /// Whisper hears 30 seconds at a time, so a long turn is ended a little before that.
     private static let longest = 25.0
 
@@ -29,11 +41,23 @@ final class SpeechRecorder {
     private var voiced = 0
     private var quiet = 0
     private var noise: Float = 0.004
+    private var known = false
     private var measured = 0
-    private var measuredLevel: Float = 0
+    private var frames: [Float] = []
+    private var waiting: [[Float]] = []
     private var done = false
 
-    init(engine: AVAudioEngine) { self.engine = engine }
+    /// `room` is the background level the last turn of this call ended with, if it is known.
+    init(engine: AVAudioEngine, room: Float? = nil) {
+        self.engine = engine
+        if let room { noise = room; known = true }
+    }
+
+    /// The room's background level as it is now, for the next turn; nil when it has to be measured again.
+    var room: Float? {
+        lock.lock(); defer { lock.unlock() }
+        return known ? noise : nil
+    }
 
     func start() throws {
         let input = engine.inputNode
@@ -60,21 +84,45 @@ final class SpeechRecorder {
         lock.lock()
         defer { lock.unlock() }
         guard !done, let chunk = convert(buffer), !chunk.isEmpty else { return }
-        let level = (chunk.reduce(Float(0)) { $0 + $1 * $1 } / Float(chunk.count)).squareRoot()
+        feed(chunk)
+    }
+
+    private static func level(_ samples: ArraySlice<Float>) -> Float {
+        (samples.reduce(Float(0)) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
+    }
+
+    /// One piece of sound at 16 kHz. Called with the lock held.
+    private func feed(_ chunk: [Float]) {
+        guard !done else { return }
         let rate = Int(Self.rate)
-        if Double(measured) < Self.measuring * Self.rate {
-            measuredLevel += level * Float(chunk.count)
+        if !known {
+            var at = 0
+            while at < chunk.count {
+                let end = min(chunk.count, at + Self.frame)
+                frames.append(Self.level(chunk[at..<end]))
+                at = end
+            }
+            waiting.append(chunk)
             measured += chunk.count
-            if Double(measured) >= Self.measuring * Self.rate { noise = max(noise, measuredLevel / Float(measured)) }
+            guard Double(measured) >= Self.measuring * Self.rate else { return }
+            frames.sort()
+            noise = min(Self.loudestRoom, max(0.004, frames[frames.count / 10]))
+            known = true
+            // Now that the room is known, what was heard meanwhile is gone through as if it had just arrived.
+            let heard = waiting
+            waiting = []
+            for piece in heard { feed(piece) }
             return
         }
+        let level = Self.level(chunk[...])
         let loud = level > max(0.012, noise * 2.2)
         if !speaking {
             // The background level follows the room while nobody speaks: quickly down, slowly up, so a steady
             // fan or street becomes background within a few seconds while a voice still stands out.
             noise = level < noise ? noise * 0.7 + level * 0.3 : noise + (level - noise) * 0.02
             before.append(contentsOf: chunk)
-            if before.count > rate * 3 / 10 { before.removeFirst(before.count - rate * 3 / 10) }
+            let most = Int(Self.lead * Self.rate)
+            if before.count > most { before.removeFirst(before.count - most) }
             loudRun = loud ? loudRun + chunk.count : 0
             guard loudRun >= rate * 15 / 100 else { return }
             speaking = true
@@ -92,6 +140,8 @@ final class SpeechRecorder {
             return
         }
         guard paused || Double(kept.count) >= Self.longest * Self.rate else { return }
+        // Sound that never paused is a noise that started, not a sentence: the room is measured again.
+        if !paused { known = false; noise = 0.004 }
         done = true
         let said = kept
         DispatchQueue.main.async { [weak self] in self?.finished?(said) }

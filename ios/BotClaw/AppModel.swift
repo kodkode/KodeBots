@@ -352,10 +352,12 @@ final class AppModel: ObservableObject {
 
     /// Returns false, having shown the error, if the message did not go out, so the composer can keep what was typed.
     @discardableResult
-    func send(_ text: String, files: [String] = [], to botId: String, replyTo: String? = nil) async -> Bool {
+    func send(_ text: String, files: [String] = [], to botId: String, replyTo: String? = nil, spoken: Bool = false) async -> Bool {
         guard let client else { return false }
         var body: [String: Any] = ["text": text, "files": files]
         if let replyTo { body["replyTo"] = replyTo }
+        // Said in voice chat: the Bot answers briefly, in words meant to be heard.
+        if spoken { body["spoken"] = true }
         do { _ = try await client.send("POST", "/m/api/bots/\(botId)/messages", body: body); return true }
         catch { report(error); return false }
     }
@@ -368,13 +370,14 @@ final class AppModel: ObservableObject {
     }
 
     /// Have the Mac load its voice now, so the first answer in voice chat is not kept waiting for it. With `listen`
-    /// (voice chat) it also readies its speech models; the answer is true when the Mac can turn speech into text.
+    /// (voice chat) it also readies its speech models, and the answer says how far along they are: voice chat asks
+    /// again until they are loaded. Nil if the Mac did not answer.
     @discardableResult
-    func warmSpeech(listen: Bool = false) async -> Bool {
-        struct Warm: Decodable { let hearing: Bool? }
-        guard let client else { return false }
-        let answer = try? await client.send("POST", "/m/api/speech/warm", body: ["listen": listen], as: Warm.self)
-        return answer?.hearing ?? false
+    func warmSpeech(listen: Bool = false) async -> VoiceSession.Readiness? {
+        struct Warm: Decodable { let hearing: Bool?; let loaded: Bool?; let problem: String? }
+        guard let client, let answer = try? await client.send("POST", "/m/api/speech/warm", body: ["listen": listen], as: Warm.self) else { return nil }
+        // A Mac whose KodeBots is older does not say "loaded"; it is taken to be ready, as it always was.
+        return .init(hearing: answer.hearing ?? false, loaded: answer.loaded ?? true, problem: answer.problem ?? "")
     }
 
     /// What was said in voice chat, written down by the Mac from a WAV recording: the words and their language.

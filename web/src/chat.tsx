@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Pictures, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
-import { MicListener, languageOf, parts, speakOnMac, stopSpeaking, transcribe, voiceAudio } from "./voice.ts";
+import { MicListener, ReplyReader, Speaker, languageOf, transcribe, voiceAudio } from "./voice.ts";
 
 const TOOL_LABEL: Record<string, string> = {
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
@@ -271,57 +271,70 @@ function SecureForm({ item, onError }: { item: Item; onError: (m: string) => voi
 
 // Voice chat: a spoken back-and-forth with one Bot. This Mac's own Hebrew and English models turn speech into text
 // and read replies aloud (server/voice.ts); until they are ready, the browser does both. What is said is sent as an
-// ordinary message, so everything stays in the transcript. Speech never answers an approval card: the Bot says it
-// is waiting and the card is answered on screen.
-const plain = (md: string) => md.replace(/```[^]*?```/g, " (code omitted) ").replace(/[*_`#>|]/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
-
-function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail; onClose: () => void; onError: (m: string) => void }) {
+// ordinary message marked as spoken, so everything stays in the transcript and the Bot answers briefly. The reply is
+// read aloud a sentence at a time while it is still being written. Speech never answers an approval card: the Bot
+// says it is waiting and the card is answered on screen.
+function VoiceChat({ bot, detail, writing: written, onClose, onError }: { bot: Bot; detail: Detail; writing: string; onClose: () => void; onError: (m: string) => void }) {
   const [phase, setPhase] = useState<"listening" | "thinking" | "speaking" | "waiting-ok">("listening");
   const [muted, setMuted] = useState(false);
   const [heard, setHeard] = useState("");
-  const [started] = useState(() => Date.now());
-  /** Who hears you: the Mac's models, or the browser while they are not ready. Null while the Mac is asked. */
+  /** Who hears you: the Mac's models, or the browser while they are not ready. Null while the Mac gets ready. */
   const [hearing, setHearing] = useState<"mac" | "browser" | null>(null);
   const [writing, setWriting] = useState(false);
   const recog = useRef<any>(null);
   const mic = useRef<MicListener | null>(null);
-  const sentAt = useRef(0);
   const alive = useRef(true);
-  const saying = useRef(0);
+  /** The turn being answered: the items it has taken note of, whether the Bot was seen working, whether anything of
+   *  its answer was given to the voice, whether the card was announced, and when the Bot was first seen to be done. */
+  const turn = useRef<{ seen: Set<string>; began: number; ran: boolean; said: boolean; card: boolean; endedAt: number } | null>(null);
+  const reader = useRef(new ReplyReader());
   /** The language of the last thing said in this call, by you or the Bot: it decides words too short to tell. */
   const lastLanguage = useRef(/^he\b/.test(navigator.language) ? "he" : "");
   const phaseRef = useRef(phase); phaseRef.current = phase;
   const mutedRef = useRef(muted); mutedRef.current = muted;
   const hearingRef = useRef(hearing); hearingRef.current = hearing;
+  const itemsRef = useRef(detail.items); itemsRef.current = detail.items;
+  const runningRef = useRef(bot.running); runningRef.current = bot.running;
+  const pendingCard = detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending");
+  const pendingRef = useRef(pendingCard); pendingRef.current = pendingCard;
   const Speech = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
 
-  const sayInBrowser = (text: string, then: () => void) => {
+  const sayInBrowser = (text: string) => new Promise<void>((then) => {
     if (!("speechSynthesis" in window)) { then(); return; }
     const u = new SpeechSynthesisUtterance(text);
     u.lang = /[\u0590-\u05FF]/.test(text) ? "he-IL" : navigator.language;
-    u.onend = u.onerror = () => { if (alive.current) then(); };
-    speechSynthesis.cancel();
+    u.onend = u.onerror = () => then();
     speechSynthesis.speak(u);
+  });
+  // Where the turn stands, worked out afresh whenever something changes or the voice falls silent. The turn is over,
+  // and listening starts again, once the Bot has stopped and everything it wrote has been spoken.
+  const settle = () => {
+    const t = turn.current;
+    if (!t || !alive.current) return;
+    if (pendingRef.current) { setPhase("waiting-ok"); return; }
+    if (speaker.current.busy) { setPhase("speaking"); return; }
+    // A message that went out but was never seen to start is given twenty seconds before listening again.
+    if (runningRef.current || (!t.ran && !t.said && Date.now() - t.began < 20_000)) { setPhase("thinking"); return; }
+    if (!t.said) {
+      // The Bot stopped with nothing read aloud. Its last message can be noticed a moment after it stops.
+      if (!t.endedAt) { t.endedAt = Date.now(); setTimeout(settle, 1500); return; }
+      if (Date.now() - t.endedAt < 1400) return;
+    }
+    turn.current = null;
+    setPhase("listening");
   };
-  // The Mac's voices first, a sentence or two at a time; whatever they cannot read, the browser reads.
-  const say = (text: string, then: () => void) => {
-    stopSpeaking();
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
-    lastLanguage.current = languageOf(text);
-    const pieces = parts(text.slice(0, 1500));
-    const mine = ++saying.current;
-    const gone = () => !alive.current || saying.current !== mine;
-    void speakOnMac(pieces, gone).then((spoken) => {
-      if (gone()) return;
-      if (spoken >= pieces.length) then(); else sayInBrowser(pieces.slice(spoken).join(" "), then);
-    });
-  };
+  const settleRef = useRef(settle); settleRef.current = settle;
+  // The Mac's voices, a sentence at a time; whatever they cannot read, the browser reads.
+  const speaker = useRef<Speaker>(null as unknown as Speaker);
+  speaker.current ??= new Speaker(sayInBrowser, () => settleRef.current());
+
   const send = (text: string) => {
     if (!text.trim()) return;
     setHeard(text.trim());
-    sentAt.current = Date.now();
+    reader.current.reset();
+    turn.current = { seen: new Set(itemsRef.current.map((i) => i.id)), began: Date.now(), ran: false, said: false, card: false, endedAt: 0 };
     setPhase("thinking");
-    api("POST", `/api/bots/${bot.id}/messages`, { text: text.trim() }).catch((e) => { onError(e.message); setPhase("listening"); });
+    api("POST", `/api/bots/${bot.id}/messages`, { text: text.trim(), spoken: true }).then(() => setTimeout(() => settleRef.current(), 20_500)).catch((e) => { onError(e.message); turn.current = null; setPhase("listening"); });
   };
   const stopHearing = () => { mic.current?.listen(false); try { recog.current?.abort(); } catch {} };
   const listen = () => {
@@ -347,7 +360,8 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
     setWriting(false);
     if (!alive.current || phaseRef.current !== "listening" || mutedRef.current) return;
     if (heard === null) { mic.current?.close(); mic.current = null; hearingRef.current = "browser"; setHearing("browser"); listen(); return; }
-    if (!heard.text.trim()) { listen(); return; }
+    // No words in it: a noise, perhaps one that has just started in the room, so the room is measured again.
+    if (!heard.text.trim()) { mic.current?.forgetRoom(); listen(); return; }
     lastLanguage.current = heard.language;
     send(heard.text);
   };
@@ -356,8 +370,17 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
     alive.current = true;
     const testing = location.search.includes("voicetest");
     void (async () => {
+      // The Mac's models take about 20 seconds to start when they have not been used for a while. Until they are
+      // loaded this says "Getting ready" and does not listen, so nothing is said to models that cannot hear yet.
       let mac = false;
-      try { mac = !testing && !!(await api<{ hearing?: boolean }>("POST", "/api/speech/warm", { listen: true })).hearing; } catch {}
+      for (let tries = 0; !testing && alive.current && tries < 90; tries++) {
+        let w: { hearing?: boolean; loaded?: boolean; problem?: string };
+        try { w = await api("POST", "/api/speech/warm", { listen: true }); } catch { break; }
+        if (!w.hearing) break;
+        if (w.loaded !== false) { mac = true; break; }
+        if (tries > 0 && w.problem) break;   // loading them failed: the browser hears this call
+        await new Promise((r) => setTimeout(r, 1000));
+      }
       if (!alive.current) return;
       if (mac) {
         const m = new MicListener((samples) => void saidToMac(samples));
@@ -375,34 +398,45 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
       alive.current = false;
       try { recog.current?.abort(); } catch {}
       mic.current?.close(); mic.current = null;
-      stopSpeaking();
+      speaker.current.stop();
       if ("speechSynthesis" in window) speechSynthesis.cancel();
       delete (window as any).botclawVoiceSay;
     };
   }, []); // eslint-disable-line
   useEffect(() => { if (phase === "listening" && !muted) listen(); else stopHearing(); }, [phase, muted]); // eslint-disable-line
 
-  // When the Bot finishes, read its answer aloud, then listen again. If it is waiting for an OK, say so once.
-  const pendingCard = detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending");
+  // The Bot's answer is read aloud as it is written: each sentence once it is whole, then whatever is left when the
+  // message is finished. If the Bot is waiting for an OK, that is said once.
   useEffect(() => {
-    if (phase === "thinking" && pendingCard) { setPhase("waiting-ok"); say("I need your OK on screen to continue.", () => {}); return; }
-    if (phase === "waiting-ok" && !pendingCard) { setPhase("thinking"); return; }
-    if (phase !== "thinking" || bot.running) return;
-    const reply = [...detail.items].reverse().find((i) => i.ts >= sentAt.current && (i.kind === "assistant" || i.kind === "error"));
-    if (!reply) return;
-    setPhase("speaking");
-    say(plain(reply.data.text), () => setPhase("listening"));
-  }, [phase, bot.running, detail.items, pendingCard]); // eslint-disable-line
+    const t = turn.current;
+    if (!t) return;
+    if (bot.running) t.ran = true;
+    const say: string[] = [];
+    for (const i of detail.items) {
+      if (t.seen.has(i.id)) continue;
+      t.seen.add(i.id);
+      if (i.kind === "assistant" || i.kind === "error") say.push(...reader.current.finished(String(i.data.text ?? "")));
+    }
+    say.push(...reader.current.writing(written));
+    if (pendingCard && !t.card) say.push("I need your OK on screen to continue.");
+    t.card = pendingCard;
+    if (say.length) {
+      t.said = true;
+      lastLanguage.current = languageOf(say[say.length - 1]);
+      for (const piece of say) speaker.current.add(piece);
+    }
+    settle();
+  }, [bot.running, detail.items, pendingCard, written]); // eslint-disable-line
 
-  const label = muted && phase === "listening" ? "Muted" : phase === "listening" ? (writing ? "Writing down what you said" : "Listening") : phase === "thinking" ? `${bot.name.trim()} is working` : phase === "speaking" ? "Speaking" : "Waiting for your OK on screen";
+  const label = hearing === null ? "Getting ready" : muted && phase === "listening" ? "Muted" : phase === "listening" ? (writing ? "Writing down what you said" : "Listening") : phase === "thinking" ? `${bot.name.trim()} is working` : phase === "speaking" ? "Speaking" : "Waiting for your OK on screen";
   const hint = hearing === "mac" ? "Say something, in Hebrew or English. This Mac turns your speech into text; it is not sent anywhere."
-    : hearing === "browser" ? "Say something. Your browser turns speech into text and may send the audio to its maker to do so." : "Getting ready…";
+    : hearing === "browser" ? "Say something. Your browser turns speech into text and may send the audio to its maker to do so." : "This Mac is loading its speech models. It takes a few seconds.";
   return (
     <div className="voicebar" role="status">
-      <span className={"bob" + (phase === "listening" && !muted ? "" : " still")}><Avatar bot={bot} size={30} /></span>
+      <span className={"bob" + (phase === "listening" && !muted && hearing !== null ? "" : " still")}><Avatar bot={bot} size={30} /></span>
       <span className="voice-text"><strong>Voice chat · {label}</strong><span className="muted small clamp1">{heard ? `You: ${heard}` : hint}</span></span>
       <button onClick={() => setMuted((m) => !m)}>{muted ? "Unmute" : "Mute"}</button>
-      <button className="danger" onClick={() => { void started; onClose(); }}>Hang up</button>
+      <button className="danger" onClick={onClose}>Hang up</button>
     </div>
   );
 }
@@ -569,7 +603,7 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
               {uploading > 0 && <span className="chip muted">Uploading…</span>}
             </div>
           )}
-          {voice && <VoiceChat bot={bot} detail={detail} onClose={() => setVoice(false)} onError={onError} />}
+          {voice && <VoiceChat bot={bot} detail={detail} writing={stream.text} onClose={() => setVoice(false)} onError={onError} />}
           {replyTo && (
             <div className="replying">
               <Icon name="reply" size={13} />

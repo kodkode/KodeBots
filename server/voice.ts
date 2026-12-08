@@ -14,8 +14,9 @@ const SCRIPT = new URL("./voice.py", import.meta.url).pathname;
 const HF_HOME = path.join(DATA_DIR, "models", "hf");
 /** Written once every model has been fetched and loaded. From then on the helper never goes online. */
 const READY = path.join(DATA_DIR, "models", "voice-ready");
-/** The models take about 5 GB of memory, so the helper stops when voice chat has not been used for a while. */
-const IDLE_MS = 15 * 60_000;
+/** The models take about 5 GB of memory, so the helper stops when voice chat has not been used for a while. Starting
+ *  it again takes about 20 seconds, which a call then begins with, so it is kept for an hour. */
+const IDLE_MS = 60 * 60_000;
 /** Longest wait for one answer. The very first load fetches 3.5 GB, so it is waited for separately. */
 const ANSWER_MS = 60_000;
 
@@ -26,6 +27,8 @@ const waiting = new Map<number, { resolve: (a: Answer) => void; reject: (e: Erro
 let idle: NodeJS.Timeout | null = null;
 let preparing: Promise<void> | null = null;
 let failed = "";
+/** The helper whose models are loaded, once they are. */
+let loaded: ChildProcess | null = null;
 
 /** uv, wherever it was installed. The server starts at login with a short PATH, so the usual places are tried. */
 function uv(): string | null {
@@ -42,6 +45,9 @@ export function voiceState(): VoiceState {
   if (fs.existsSync(READY)) return "ready";
   return preparing ? "preparing" : "unavailable";
 }
+/** True while the helper is running with its models loaded: what is said now is written down without a wait. The
+ *  apps show "Getting ready" until then, so nobody talks to models that are still loading. */
+export const voiceLoaded = () => helper !== null && loaded === helper;
 export const voiceProblem = () => (uv() ? failed : "uv is not installed on this Mac (https://docs.astral.sh/uv/).");
 
 function start(): ChildProcess {
@@ -107,7 +113,7 @@ export function stopVoice() {
 export function prepareVoice(): Promise<void> {
   if (!uv()) return Promise.resolve();
   preparing ??= ask({ op: "load" }, fs.existsSync(READY) ? ANSWER_MS * 2 : null)
-    .then(() => { fs.mkdirSync(path.dirname(READY), { recursive: true }); fs.writeFileSync(READY, new Date().toISOString()); failed = ""; })
+    .then(() => { loaded = helper; fs.mkdirSync(path.dirname(READY), { recursive: true }); fs.writeFileSync(READY, new Date().toISOString()); failed = ""; })
     .catch((e: Error) => { failed = e.message; console.error("The voice models could not be loaded:", e.message); })
     .finally(() => { preparing = null; });
   return preparing;

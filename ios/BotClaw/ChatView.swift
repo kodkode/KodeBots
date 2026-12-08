@@ -207,7 +207,7 @@ struct ChatView: View {
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .botDialogs(dialogs, onDeleted: { nav.home() })
         // Voice chat follows the conversation: when the Bot has answered, the answer is read aloud.
-        .onChange(of: voicePulse) { if voiceOn { voice.advance(running: bot?.running == true, items: items, waitingOnCard: waitingOnCard) } }
+        .onChange(of: voicePulse) { if voiceOn { voice.advance(running: bot?.running == true, items: items, writing: model.streaming[botId] ?? "", waitingOnCard: waitingOnCard) } }
         .onChange(of: dictation.problem) { if let problem = dictation.problem { model.error = problem; dictation.problem = nil } }
         .onChange(of: voice.problem) { if let problem = voice.problem { model.error = problem; voice.problem = nil; hangUp() } }
         // Leaving the app ends voice chat. A Face ID prompt or a glance at Control Centre does not.
@@ -218,11 +218,11 @@ struct ChatView: View {
 
 extension ChatView {
     /// Everything voice chat reacts to, as one value.
-    fileprivate var voicePulse: String { "\(voice.phase)-\(bot?.running == true)-\(items.count)-\(items.last?.id ?? "")-\(waitingOnCard)" }
+    fileprivate var voicePulse: String { "\(voice.phase)-\(bot?.running == true)-\(items.count)-\(items.last?.id ?? "")-\(waitingOnCard)-\(model.streaming[botId]?.utf16.count ?? 0)" }
 
     fileprivate func startVoice() {
-        voice.send = { text in await model.send(text, to: botId) }
-        voice.newestItem = { model.items[botId]?.last?.id }
+        voice.send = { text in await model.send(text, to: botId, spoken: true) }
+        voice.currentItems = { model.items[botId] ?? [] }
         voice.speech = { text in await model.speech(text) }
         voice.warm = { await model.warmSpeech(listen: true) }
         voice.transcribe = { wav, hint in await model.transcribe(wav, hint: hint) }

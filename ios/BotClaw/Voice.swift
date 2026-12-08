@@ -4,13 +4,14 @@ import AVFoundation
 import NaturalLanguage
 
 /// Voice chat: a spoken back-and-forth with one Bot, as on the Mac. What you say is turned into text by the Mac's
-/// own Hebrew and English models (or, until they are ready, by this phone) and sent as an ordinary message, so
-/// everything stays in the conversation; the Bot's answer is read aloud and then the phone listens again. Speech
-/// never answers an approval card or a sign-in form: the phone says it is waiting, and the card is answered on screen.
+/// own Hebrew and English models (or, until they are ready, by this phone) and sent as an ordinary message marked
+/// as spoken, so everything stays in the conversation and the Bot answers briefly. The Bot's answer is read aloud a
+/// sentence at a time while it is still being written, and then the phone listens again. Speech never answers an
+/// approval card or a sign-in form: the phone says it is waiting, and the card is answered on screen.
 @MainActor
 final class VoiceSession: NSObject, ObservableObject {
-    enum Phase { case listening, thinking, speaking, waitingOK }
-    @Published private(set) var phase = Phase.listening
+    enum Phase { case preparing, listening, thinking, speaking, waitingOK }
+    @Published private(set) var phase = Phase.preparing
     @Published private(set) var heard = ""
     /// False when this phone cannot turn speech into text by itself and sends the audio to Apple to do it.
     @Published private(set) var onDevice = true
@@ -24,14 +25,24 @@ final class VoiceSession: NSObject, ObservableObject {
     /// True while the Mac is writing down what you just said.
     @Published private(set) var transcribing = false
 
+    /// What the Mac says about its speech models when asked to get them ready.
+    struct Readiness {
+        /// The Mac has the models, so it can turn speech into text.
+        var hearing: Bool
+        /// They are in memory now. Starting them takes about 20 seconds when they have not been used for a while.
+        var loaded: Bool
+        /// Why the last try to load them failed, if it did.
+        var problem: String
+    }
+
     /// Sends what was heard as a message; false if it did not go out.
     var send: (String) async -> Bool = { _ in false }
-    /// The newest item in the chat, so the answer can be told apart from what was there before.
-    var newestItem: () -> String? = { nil }
+    /// The chat as it is now, so the answer can be told apart from what was there before.
+    var currentItems: () -> [ChatItem] = { [] }
     /// A sentence or two in the Mac's natural voice, as audio; nil if the Mac cannot make it.
     var speech: (String) async -> Data? = { _ in nil }
-    /// Has the Mac load its voices and models, so the first turn is not kept waiting. True if the Mac can hear.
-    var warm: () async -> Bool = { false }
+    /// Has the Mac load its voices and models, and says how far along it is. Nil if the Mac did not answer.
+    var warm: () async -> Readiness? = { nil }
     /// What was said in a WAV recording and its language, worked out by the Mac; nil if the Mac could not. The second
     /// argument is the language of the last thing said in the call, for words too short to tell by their sound.
     var transcribe: (Data, String) async -> (text: String, language: String)? = { _, _ in nil }
@@ -41,6 +52,8 @@ final class VoiceSession: NSObject, ObservableObject {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var recorder: SpeechRecorder?
+    /// The room's background level as the last turn left it, so only the first turn has to measure it.
+    private var room: Float?
     /// The language of the last thing said in this call, by you or the Bot ("he" or "en").
     private var lastLanguage = Locale.preferredLanguages.first?.hasPrefix("he") == true ? "he" : ""
     private let synth = AVSpeechSynthesizer()
@@ -48,40 +61,77 @@ final class VoiceSession: NSObject, ObservableObject {
     private var pause: Task<Void, Never>?
     private var partial = ""
     private var transcript = Transcript()
-    private var lastSeen: String?
-    private var sentFromEmpty = false
     private var alive = false
     private var scripted = false
-    /// False once the Mac could not make speech in this call; the phone's own voice reads the rest of it.
-    private var naturalVoice = true
-    private var playback: Task<Void, Never>?
+
+    /// The turn being answered, from the moment something was said until its answer has been spoken.
+    private struct Turn {
+        /// The items already taken note of, and the time of the newest one when the turn began: older messages that
+        /// load when the chat is scrolled back are not part of the answer.
+        var seen: Set<String>
+        var after: Double
+        var began = Date()
+        /// The Bot was seen working.
+        var ran = false
+        /// Something of its answer was given to the voice.
+        var said = false
+        /// "I need your OK" was said for the card now waiting.
+        var card = false
+        /// When the Bot was first seen to be done with nothing read aloud.
+        var ended: Date?
+    }
+    private var turn: Turn?
+    private var reader = ReplyReader()
+    private var running = false
+    private var waitingOnCard = false
+
+    /// One piece of an answer waiting to be spoken, with the Mac's audio for it on its way, if the Mac is to read it.
+    private struct Piece { let text: String; let audio: Task<Data?, Never>? }
+    private var queue: [Piece] = []
+    private var speaking: Task<Void, Never>?
+    /// Pieces in a row the Mac could not make. After two, the phone's own voice reads the rest of the call.
+    private var macFailures = 0
     private var player: AVAudioPlayer?
     private var playerDone: CheckedContinuation<Bool, Never>?
 
     func start() async {
         alive = true
-        phase = .listening
+        phase = .preparing
         heard = ""
         synth.delegate = self
-        naturalVoice = true
+        macFailures = 0
+        room = nil
+        turn = nil
         transcribing = false
         onDevice = recognizer?.supportsOnDeviceRecognition ?? false
         #if DEBUG
         // For checking the loop where there is no microphone: "-voiceSay <text>" acts as if that was heard.
         if let line = UserDefaults.standard.string(forKey: "voiceSay") {
             scripted = true
+            phase = .listening
             try? await Task.sleep(for: .seconds(1.5))
             if alive, phase == .listening { await said(line) }
             return
         }
         #endif
-        macHears = await warm()
+        // The Mac's models take about 20 seconds to start when they have not been used for a while. Until they are
+        // loaded the bar says "Getting ready" and the phone does not listen, so nothing is said to models that
+        // cannot hear yet.
+        var hears = false
+        for tries in 0..<90 {
+            guard let ready = await warm(), alive, ready.hearing else { break }
+            if ready.loaded { hears = true; break }
+            if tries > 0, !ready.problem.isEmpty { break }   // loading them failed: the phone hears this call
+            try? await Task.sleep(for: .seconds(1))
+        }
         guard alive else { return }
+        macHears = hears
         if macHears {
             guard await AVAudioApplication.requestRecordPermission() else {
                 problem = "Microphone access was not allowed, so voice chat cannot hear you. You can allow it in the Settings app, under KodeBots."
                 return
             }
+            phase = .listening
             listen()
             return
         }
@@ -105,37 +155,67 @@ final class VoiceSession: NSObject, ObservableObject {
             return
         }
         onDevice = recognizer.supportsOnDeviceRecognition
+        if phase == .preparing { phase = .listening }
         listen()
     }
 
     func stop() {
         alive = false
+        turn = nil
         stopListening()
-        afterSpeech = [:]
-        stopPlayback()
-        synth.stopSpeaking(at: .immediate)
+        stopSpeaking()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    /// Called whenever the chat changes. Once the Bot has finished, its answer is read aloud and the phone listens again.
-    func advance(running: Bool, items: [ChatItem], waitingOnCard: Bool) {
-        guard alive else { return }
-        if phase == .thinking, waitingOnCard {
-            phase = .waitingOK
-            say("I need your OK on screen to continue.") {}
-            return
+    /// Called whenever the chat changes, with the message the Bot is writing now ("" when it is not writing). The
+    /// answer is read aloud as it is written: each sentence once it is whole, then whatever is left when the message
+    /// is finished. If the Bot is waiting for an OK, that is said once.
+    func advance(running: Bool, items: [ChatItem], writing: String, waitingOnCard: Bool) {
+        self.running = running
+        self.waitingOnCard = waitingOnCard
+        guard alive, var turn else { return }
+        if running { turn.ran = true }
+        var say: [String] = []
+        for item in items where !turn.seen.contains(item.id) {
+            turn.seen.insert(item.id)
+            if item.ts >= turn.after, item.kind == "assistant" || item.kind == "error" { say += reader.finished(item.text ?? "") }
         }
-        if phase == .waitingOK, !waitingOnCard { phase = .thinking }
-        guard phase == .thinking, !running else { return }
-        // Only what came after the message that was spoken counts as its answer.
-        let from: Int
-        if sentFromEmpty { from = 0 } else if let at = items.firstIndex(where: { $0.id == lastSeen }) { from = at + 1 } else { return }
-        guard let reply = items[from...].last(where: { $0.kind == "assistant" || $0.kind == "error" }) else { return }
-        phase = .speaking
-        say(Self.plain(reply.text ?? "")) { [weak self] in
-            guard let self, self.alive else { return }
-            self.phase = .listening
-            self.listen()
+        say += reader.writing(writing)
+        if waitingOnCard, !turn.card { say.append("I need your OK on screen to continue.") }
+        turn.card = waitingOnCard
+        if !say.isEmpty { turn.said = true }
+        self.turn = turn
+        for piece in say { enqueue(piece) }
+        settle()
+    }
+
+    /// Where the turn stands, worked out afresh whenever something changes or the voice falls silent. The turn is
+    /// over, and the phone listens again, once the Bot has stopped and everything it wrote has been spoken.
+    private func settle() {
+        guard alive, var turn else { return }
+        if waitingOnCard { phase = .waitingOK; return }
+        if speaking != nil { phase = .speaking; return }
+        // A message that went out but was never seen to start is given twenty seconds before listening again.
+        if running || (!turn.ran && !turn.said && Date().timeIntervalSince(turn.began) < 20) { phase = .thinking; return }
+        if !turn.said {
+            // The Bot stopped with nothing read aloud. Its last message can be noticed a moment after it stops.
+            guard let ended = turn.ended else {
+                turn.ended = Date()
+                self.turn = turn
+                later(1.5)
+                return
+            }
+            if Date().timeIntervalSince(ended) < 1.4 { return }
+        }
+        self.turn = nil
+        phase = .listening
+        listen()
+    }
+
+    private func later(_ seconds: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            self?.settle()
         }
     }
 
@@ -183,9 +263,10 @@ final class VoiceSession: NSObject, ObservableObject {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers, .allowBluetoothHFP])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
-            let recorder = SpeechRecorder(engine: engine)
+            let recorder = SpeechRecorder(engine: engine, room: room)
             recorder.finished = { [weak self, weak recorder] samples in
                 guard let self, let recorder, self.recorder === recorder else { return }
+                self.room = recorder.room
                 Task { await self.heardForMac(samples) }
             }
             try recorder.start()
@@ -200,16 +281,23 @@ final class VoiceSession: NSObject, ObservableObject {
         guard alive, phase == .listening, !muted else { return }
         stopListening()
         transcribing = true
-        let heard = await transcribe(SpeechRecorder.wav(samples), lastLanguage)
+        let wav = SpeechRecorder.wav(samples)
+        var heard = await transcribe(wav, lastLanguage)
+        if heard == nil, alive {
+            // One request that did not get through is not a reason to stop using the Mac's hearing: try once more.
+            try? await Task.sleep(for: .milliseconds(500))
+            heard = await transcribe(wav, lastLanguage)
+        }
         transcribing = false
         guard alive, phase == .listening, !muted else { return }
         guard let heard else {
-            // The Mac could not hear this time: the phone hears the rest of this call.
+            // The Mac could not hear this, twice: the phone hears the rest of this call.
             await listenOnPhone()
             return
         }
         let said = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if said.isEmpty { listen(); return }
+        // No words in it: a noise, perhaps one that has just started in the room, so the room is measured again.
+        if said.isEmpty { room = nil; listen(); return }
         lastLanguage = heard.language
         await self.said(said)
     }
@@ -251,10 +339,11 @@ final class VoiceSession: NSObject, ObservableObject {
 
     private func said(_ text: String) async {
         heard = text
-        lastSeen = newestItem()
-        sentFromEmpty = lastSeen == nil
+        let items = currentItems()
+        reader.reset()
+        turn = Turn(seen: Set(items.map(\.id)), after: items.map(\.ts).max() ?? 0)
         phase = .thinking
-        if !(await send(text)), alive { phase = .listening; listen() }
+        if await send(text) { later(20.5) } else if alive { turn = nil; phase = .listening; listen() }
     }
 
     private func stopListening() {
@@ -267,37 +356,42 @@ final class VoiceSession: NSObject, ObservableObject {
         task?.cancel(); task = nil
     }
 
-    private func say(_ text: String, then: @escaping () -> Void) {
+    /// Adds a piece of the answer to what is being spoken. English and Hebrew are read by the Mac's natural voices,
+    /// asked for at once so the audio is ready when its turn comes. Other languages, and any piece the Mac cannot
+    /// make, are read by the phone's own voice.
+    private func enqueue(_ text: String) {
         stopListening()
-        stopPlayback()
-        let line = String(text.prefix(1500))
-        guard !line.isEmpty else { then(); return }
-        // English and Hebrew are read by the Mac's natural voices. Other languages, and any time the Mac cannot, by the phone's own.
-        let language = Self.language(of: line)
-        lastLanguage = language == .hebrew ? "he" : "en"
-        guard naturalVoice, language == nil || language == .hebrew else { sayOnPhone(line, then: then); return }
-        let parts = Self.parts(of: line)
-        playback = Task { [weak self] in
-            guard let self else { return }
-            let done = await self.playNatural(parts)
-            guard !Task.isCancelled, self.alive else { return }
-            if done == parts.count { then() } else { self.sayOnPhone(parts[done...].joined(separator: " "), then: then) }
+        let hebrew = Self.isHebrew(text)
+        lastLanguage = hebrew ? "he" : "en"
+        // A few words are often guessed wrong ("OK." comes out as Polish), so only a longer piece can be another language.
+        let other = !hebrew && text.count >= 25 && ![nil, .hebrew].contains(Self.language(of: text))
+        let fetch = speech
+        let audio: Task<Data?, Never>? = macFailures >= 2 || other ? nil : Task {
+            if let made = await fetch(text) { return made }
+            try? await Task.sleep(for: .milliseconds(400))
+            return Task.isCancelled ? nil : await fetch(text)
         }
+        queue.append(Piece(text: text, audio: audio))
+        if speaking == nil { speaking = Task { [weak self] in await self?.speakQueue() } }
     }
 
-    /// Plays the parts in the Mac's voice, fetching the next while one plays. Returns how many were played.
-    private func playNatural(_ parts: [String]) async -> Int {
-        let fetch = speech
-        var next: Task<Data?, Never>? = Task { await fetch(parts[0]) }
-        for i in parts.indices {
-            let audio = await next?.value
-            if Task.isCancelled { return i }
-            guard let audio else { naturalVoice = false; return i }   // the Mac could not: the phone reads the rest
-            next = i + 1 < parts.count ? Task { [part = parts[i + 1]] in await fetch(part) } : nil
-            basicVoice = false
-            guard await play(audio) else { return i }
+    private func speakQueue() async {
+        while alive, !Task.isCancelled, !queue.isEmpty {
+            let piece = queue.removeFirst()
+            let audio = await piece.audio?.value
+            if Task.isCancelled { return }
+            if let audio {
+                macFailures = 0
+                basicVoice = false
+                if await play(audio) || Task.isCancelled { continue }
+            } else if piece.audio != nil {
+                macFailures += 1
+            }
+            await sayOnPhone(piece.text)
         }
-        return parts.count
+        guard !Task.isCancelled else { return }
+        speaking = nil
+        settle()
     }
 
     /// Plays one piece of audio to the end. False if it could not be played or was stopped.
@@ -323,15 +417,22 @@ final class VoiceSession: NSObject, ObservableObject {
         playerDone = nil
     }
 
-    private func stopPlayback() {
-        playback?.cancel(); playback = nil
+    /// Stops whatever is being said and drops what was waiting to be.
+    private func stopSpeaking() {
+        speaking?.cancel(); speaking = nil
+        for piece in queue { piece.audio?.cancel() }
+        queue = []
         player?.stop()
         finishPlaying(false)
+        synth.stopSpeaking(at: .immediate)
+        let waiting = afterSpeech
+        afterSpeech = [:]
+        for done in waiting.values { done() }
     }
 
     /// A reply cut into pieces to fetch one at a time: the first sentence alone, so speech starts soon, then
     /// sentences gathered up to a few hundred characters. A very long sentence is cut at a space.
-    static func parts(of text: String) -> [String] {
+    nonisolated static func parts(of text: String) -> [String] {
         let tokenizer = NLTokenizer(unit: .sentence)
         tokenizer.string = text
         var sentences: [String] = []
@@ -356,19 +457,21 @@ final class VoiceSession: NSObject, ObservableObject {
         return out.isEmpty ? [text] : out
     }
 
-    private func sayOnPhone(_ line: String, then: @escaping () -> Void) {
+    /// Reads a piece with the phone's own voice, and returns when it has been said (or stopped).
+    private func sayOnPhone(_ line: String) async {
         let utterance = AVSpeechUtterance(string: line)
         let voice = Self.bestVoice(for: line)
         utterance.voice = voice
         basicVoice = voice.map { $0.quality == .default } ?? true
-        afterSpeech = [ObjectIdentifier(utterance): then]
-        synth.stopSpeaking(at: .immediate)
-        synth.speak(utterance)
-        // If the phone never reports that it finished speaking, carry on anyway rather than sit silent.
         let id = ObjectIdentifier(utterance)
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Double(min(150, 6 + line.count / 8))))
-            self?.spoke(id)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            afterSpeech[id] = { done.resume() }
+            synth.speak(utterance)
+            // If the phone never reports that it finished speaking, carry on anyway rather than sit silent.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Double(min(150, 6 + line.count / 8))))
+                self?.spoke(id)
+            }
         }
     }
 
@@ -401,8 +504,15 @@ final class VoiceSession: NSObject, ObservableObject {
         } ?? AVSpeechSynthesisVoice(language: preferred)
     }
 
+    /// True when the text is mostly Hebrew letters, which the Mac's Hebrew voice reads.
+    static func isHebrew(_ text: String) -> Bool {
+        let hebrew = text.unicodeScalars.filter { (0x0590...0x05FF).contains($0.value) }.count
+        let latin = text.unicodeScalars.filter { $0.isASCII && $0.properties.isAlphabetic }.count
+        return hebrew > 0 && hebrew >= latin
+    }
+
     /// A reply as it should be spoken: no code, no markdown signs, link text without its address.
-    static func plain(_ markdown: String) -> String {
+    nonisolated static func plain(_ markdown: String) -> String {
         var s = markdown.replacingOccurrences(of: "```[\\s\\S]*?```", with: " (code omitted) ", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\[([^\\]]+)\\]\\([^)]+\\)", with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "[*_`#>|]", with: "", options: .regularExpression)
@@ -431,6 +541,7 @@ struct VoiceBar: View {
 
     private var label: String {
         switch voice.phase {
+        case .preparing: return "Getting ready"
         case .listening: return voice.muted ? "Muted" : voice.transcribing ? "Writing down what you said" : "Listening"
         case .thinking: return "\(bot.name) is working"
         case .speaking: return "Speaking"
@@ -445,7 +556,8 @@ struct VoiceBar: View {
                 BotAvatar(bot: bot, size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Voice chat · \(label)").font(.system(.footnote, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text(voice.muted && voice.phase == .listening ? "The microphone is off until you unmute."
+                    Text(voice.phase == .preparing ? "Your Mac is loading its speech models. It takes a few seconds."
+                         : voice.muted && voice.phase == .listening ? "The microphone is off until you unmute."
                          : !voice.heard.isEmpty ? "You: \(voice.heard)"
                          : voice.macHears ? "Say something, in Hebrew or English. Your Mac turns your speech into text."
                          : voice.onDevice ? "Say something. Your speech is turned into text on this phone."
@@ -469,6 +581,79 @@ struct VoiceBar: View {
         .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 8)
         .background(Theme.bg)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Turns a Bot's reply into pieces to speak while it is still being written, so the first sentence is heard as soon
+/// as it exists instead of after the whole reply. It is told the text of the message being written each time it
+/// grows, and each finished message, in whatever order they are noticed, and never gives the same words twice.
+/// The same rules run in the Mac's interface (ReplyReader in web/src/voice.ts).
+struct ReplyReader {
+    private var raw = ""              // the message being written, as far as it has been seen
+    private var taken = 0             // how much of it has been given out, in UTF-16 units
+    private var done: [String] = []   // messages given out in full from their writing, whose finished form is still to come
+    private var left = 1500           // the most that is read aloud of one turn
+
+    /// A new turn starts.
+    mutating func reset() { self = ReplyReader() }
+
+    /// The message being written, so far; "" when none is. Returns the pieces that are now ready to be spoken.
+    mutating func writing(_ text: String) -> [String] {
+        var out: [String] = []
+        // It is not a longer form of what was seen: that message is finished, and this is the next one, or nothing.
+        if !raw.isEmpty, !text.hasPrefix(raw) {
+            out += pieces((raw as NSString).substring(from: taken))
+            done.append(raw)
+            raw = ""; taken = 0
+        }
+        guard !text.isEmpty else { return out }
+        raw = text
+        let end = Self.sentencesEnd(text, from: taken)
+        if end > taken {
+            out += pieces((text as NSString).substring(with: NSRange(location: taken, length: end - taken)))
+            taken = end
+        }
+        return out
+    }
+
+    /// A finished message. Returns what of it has not been given out yet.
+    mutating func finished(_ text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let at = done.firstIndex(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }) {
+            done.remove(at: at)
+            return []
+        }
+        if !raw.isEmpty, text.hasPrefix(raw) {   // noticed before the end of its writing was
+            let rest = (text as NSString).substring(from: taken)
+            raw = ""; taken = 0
+            return pieces(rest)
+        }
+        return pieces(text)
+    }
+
+    private static let ends = try! NSRegularExpression(pattern: #"[.!?…]+["'”’)\]*_]*\s+|\n+"#)
+
+    /// Where the last whole sentence after `from` ends in a text that may still grow; `from` if there is none yet.
+    /// A sentence ends at its full stop only once something follows it ("3." may become "3.5"), and never inside code.
+    static func sentencesEnd(_ text: String, from: Int) -> Int {
+        let whole = text as NSString
+        guard from < whole.length else { return from }
+        var end = from
+        if let last = ends.matches(in: text, range: NSRange(location: from, length: whole.length - from)).last { end = last.range.upperBound }
+        let before = whole.substring(to: end) as NSString
+        let fences = before.components(separatedBy: "```").count - 1
+        if fences % 2 == 1 { end = max(from, before.range(of: "```", options: .backwards).location) }
+        return end
+    }
+
+    private mutating func pieces(_ text: String) -> [String] {
+        var out: [String] = []
+        for piece in VoiceSession.parts(of: VoiceSession.plain(text)) {
+            guard left > 0, piece.unicodeScalars.contains(where: { $0.properties.isAlphabetic || $0.properties.numericType != nil }) else { continue }
+            out.append(String(piece.prefix(left)))
+            left -= piece.count
+        }
+        return out
     }
 }
 

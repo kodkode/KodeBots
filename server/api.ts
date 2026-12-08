@@ -24,7 +24,7 @@ import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
 import { MAX_SPEECH_CHARS, VOICES, speak, warmSpeech } from "./speech.ts";
-import { isHebrew, isWav, prepareVoice, speakHebrew, transcribe, voiceProblem, voiceState } from "./voice.ts";
+import { isHebrew, isWav, prepareVoice, speakHebrew, transcribe, voiceLoaded, voiceProblem, voiceState } from "./voice.ts";
 import { backupNow, backupStatus, revealBackup } from "./backup.ts";
 
 // What the app can be asked to do. Two doors lead here: the web server on this Mac (index.ts), which serves
@@ -424,7 +424,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   }],
   ["bots.messages", "POST", /^\/api\/bots\/([\w-]+)\/messages$/, async (m, req, _url, who) => {
     const bot = botOr404(m[1]);
-    const msg = parse(z.object({ text: z.string().max(100_000).default(""), files: z.array(z.string().max(300)).max(10).default([]), replyTo: z.string().max(64).optional() }), await body(req));
+    const msg = parse(z.object({ text: z.string().max(100_000).default(""), files: z.array(z.string().max(300)).max(10).default([]), replyTo: z.string().max(64).optional(), spoken: z.boolean().default(false) }), await body(req));
     if (!msg.text.trim() && !msg.files.length) throw new HttpError(400, "Write a message or attach a file.");
     // A reply carries a short quote of the message it answers, so both the Bot and a phone that has not
     // loaded that far back can see what it refers to.
@@ -451,7 +451,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), bot.id);
     badgeSoon();
     const wasBusy = isRunning(bot.id);
-    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, replyTo, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
+    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, replyTo, spoken: msg.spoken, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
     return { queued: wasBusy };
   }],
   ["items.react", "POST", /^\/api\/items\/([\w-]+)\/react$/, async (m, req) => {
@@ -817,13 +817,17 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   // Natural voices for voice chat (see speech.ts). "warm" starts loading the model when voice chat opens, so the
   // first answer is not kept waiting for it.
   // "hearing" says whether this Mac's own models hear voice chat now (voice.ts); until they are ready the apps use
-  // their own speech recognition, and warming starts fetching them.
+  // their own speech recognition, and warming starts fetching them. "loaded" says whether those models are in memory:
+  // starting them takes about 20 seconds, so voice chat asks again until it is true before it listens. "problem"
+  // is why the last try to load them failed, if it did.
   ["speech.warm", "POST", /^\/api\/speech\/warm$/, async (_m, req) => {
     const w = parse(z.object({ listen: z.boolean().default(false) }), await body(req));
     warmSpeech();
+    const problem = voiceProblem();   // of the last try, read before this call starts another
     if (w.listen) void prepareVoice();
     const state = voiceState();
-    return { ok: true, hearing: state === "ready", voice: state, problem: state === "unavailable" ? voiceProblem() : "" };
+    const loaded = state === "ready" && voiceLoaded();
+    return { ok: true, hearing: state === "ready", loaded, voice: state, problem: loaded ? "" : problem };
   }],
   // Hebrew is read by the Hebrew voice (voice.ts), everything else by the English one (speech.ts).
   ["speech", "POST", /^\/api\/speech$/, async (_m, req): Promise<Raw> => {

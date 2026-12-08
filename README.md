@@ -374,6 +374,19 @@ hidden files and `Library`, where command-line tools keep settings and sign-in t
 that itself; where it cannot, the voice bar says the audio goes to Apple. Attachments are for a Bot's own
 chat, not for groups, as on the Mac.
 
+Voice chat, on the phone and in the Mac app alike: while the Mac loads its speech models (`server/voice.ts`,
+kept loaded for an hour after the last use) the bar says "Getting ready" and only then "Listening". The room's
+noise is measured once per call from the quietest moments of the first 0.4 seconds, and what was said in that
+time is kept, so speaking at once works. A turn sent by voice is marked `spoken`; the Bot is told its reply is
+read aloud and to keep it to a few short sentences (`SPOKEN` in `server/agent.ts`). The reply is read sentence
+by sentence while it is still being written. A failed request to the Mac for text or for a voice is tried
+once more; only two failures in a row move the rest of the call to the device's own voice. Tested with the
+test copy and the scripted line, in the Mac interface and the iPhone simulator (in both, the first sentence's
+voice was asked for within a second of sending, with the turn still held at an approval card; in the simulator
+"Getting ready" was seen turning into "Listening" with the models not yet loaded), and the listening rules
+with recorded English and Hebrew replayed through them. Not tested: a real microphone, a real iPhone, a real
+model answering a spoken turn, the Mac app itself, and the second try after a failed request.
+
 Settings on the phone: its own appearance (system, light, dark), notifications, usage (today, the last seven
 days by Bot in dollars, the daily spending cap and rollover size), what Bots are told about you, and your Auto Review rules.
 Raising the daily cap, adding an "allow" rule and removing an "ask" rule ask for Face ID. The Mac's own look
