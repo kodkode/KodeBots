@@ -162,9 +162,14 @@ async function context(): Promise<BrowserContext> {
   return launching;
 }
 
+// A tab whose page process died stays "open" to Playwright, and every later goto on it fails at once with
+// "Page crashed", even on a tiny page. Such a tab is dropped here, so the Bot's next step gets a new one.
+const crashed = new WeakSet<Page>();
+
 export async function pageFor(botId: string): Promise<Page> {
   const existing = pages.get(botId);
-  if (existing && !existing.isClosed()) return existing;
+  if (existing && !existing.isClosed() && !crashed.has(existing)) return existing;
+  if (existing) { pages.delete(botId); void existing.close().catch(() => {}); }
   const c = await context();
   // The first Bot takes the blank tab Chrome opens with; later Bots get their own.
   const spare = c.pages().find((p) => ![...pages.values()].includes(p) && p.url() === "about:blank");
@@ -172,6 +177,10 @@ export async function pageFor(botId: string): Promise<Page> {
   // A click that opens a new tab would put content outside the approved page. Close it and report the address.
   page.on("popup", (popup) => { popups.set(botId, popup.url()); void popup.close().catch(() => {}); });
   page.on("dialog", (d) => void d.dismiss().catch(() => {}));
+  page.on("crash", () => {
+    crashed.add(page);
+    console.warn(`[browser] ${new Date().toISOString()} tab crashed for Bot ${botId} at ${page.url()}; it will be replaced`);
+  });
   pages.set(botId, page);
   return page;
 }
@@ -187,6 +196,7 @@ export async function capture(botId: string): Promise<void> {
   try { shots.set(botId, await page.screenshot({ type: "jpeg", quality: 55, timeout: 5000 })); } catch {}
 }
 export const screenshot = (botId: string) => shots.get(botId);
+export const isCrash = (e: unknown) => /Page crashed|Target crashed/i.test(String((e as Error)?.message ?? e));
 export function browserStatus(botId: string) {
   const page = pages.get(botId);
   const open = !!page && !page.isClosed();

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Page } from "playwright-core";
 import { hasRule } from "./db.ts";
-import { capture, fillLogin, isSecretField, pageFor, resolvePublic, snapshot, takePopup } from "./browser.ts";
+import { capture, fillLogin, isCrash, isSecretField, pageFor, resolvePublic, snapshot, takePopup } from "./browser.ts";
 import { loginsFor, rememberTransient, saveLogin, siteOf } from "./vault.ts";
 import { DENIED, EXPIRED, tool, type Ctx } from "./tool-types.ts";
 
@@ -95,8 +95,15 @@ export const BROWSER_TOOLS = [
       await resolvePublic(url.hostname).catch(() => { throw new Error("That address is on this Mac or the local network, or does not exist. It is blocked."); });
       // Ask before the request is made: the address itself can carry data out.
       await allowSite(ctx, url.hostname, "read", url.href);
-      const page = await pageFor(ctx.bot.id);
-      await page.goto(url.href, { waitUntil: "domcontentloaded" });
+      let page = await pageFor(ctx.bot.id);
+      try {
+        await page.goto(url.href, { waitUntil: "domcontentloaded" });
+      } catch (e) {
+        // The tab died while loading: try once more in a new tab before reporting a failure.
+        if (!isCrash(e)) throw e;
+        page = await pageFor(ctx.bot.id);
+        await page.goto(url.href, { waitUntil: "domcontentloaded" });
+      }
       return settle(ctx, page);
     },
   }),
