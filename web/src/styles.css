@@ -457,7 +457,9 @@ label.check.small { font-size: 12.500px; margin: 0; }
 .msg.user + .pictures, .msg.user .pictures { align-self: flex-end; }
 .picture { padding: 0; border: 0; border-radius: 14px; overflow: hidden; background: var(--surface); display: block; cursor: zoom-in; line-height: 0; }
 .picture img { display: block; height: 150px; width: auto; max-width: 260px; object-fit: cover; }
-.pictures.one .picture img { height: auto; max-height: 320px; max-width: min(420px, 100%); min-height: 60px; min-width: 60px; }
+/* The width limit sits on the button, so the button never stays wider than a picture the limit shrank. */
+.pictures.one .picture { max-width: min(420px, 100%); }
+.pictures.one .picture img { height: auto; max-height: 320px; max-width: 100%; min-height: 60px; min-width: 60px; }
 .picture:hover { filter: brightness(0.94); }
 .picture-gone { font-size: 13px; color: var(--muted); padding: 6px 10px; border-radius: 10px; background: var(--surface); }
 /* Pictures full screen: a bar of actions, the picture, and its neighbours as thumbnails. Always dark. */

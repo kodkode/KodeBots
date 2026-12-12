@@ -124,7 +124,7 @@ struct ChatView: View {
                             }
                         }
                         if let text = model.streaming[botId], !text.isEmpty {
-                            Bubble(mine: false) { MarkdownText(text) }
+                            Bubble(mine: false) { MarkdownText(text, keep: false) }
                         } else if bot?.running == true, !waitingOnCard, let bot {
                             HStack(spacing: 8) {
                                 BotAvatar(bot: bot, size: 22)

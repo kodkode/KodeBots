@@ -10,21 +10,34 @@ struct MarkdownText: View {
     /// In a Page: a table with more than six rows gets a filter field.
     let filters: Bool
 
-    init(_ text: String, filters: Bool = false) {
+    /// What a text parsed into, kept so a chat that redraws (a new message, text arriving) does not parse
+    /// every visible message again. `keep` is off for text that is still being written.
+    private final class Parsed { let blocks: [Block]; let charts: [ChartSpec]; init(_ b: [Block], _ c: [ChartSpec]) { blocks = b; charts = c } }
+    private static let parsedTexts: NSCache<NSString, Parsed> = { let c = NSCache<NSString, Parsed>(); c.countLimit = 400; return c }()
+
+    init(_ text: String, filters: Bool = false, keep: Bool = true) {
+        self.filters = filters
+        if keep, let known = Self.parsedTexts.object(forKey: text as NSString) {
+            blocks = known.blocks; charts = known.charts
+            return
+        }
         // Each chart block that reads as a chart is swapped for a marker paragraph before the Markdown is parsed.
         var source = text, found: [ChartSpec] = []
-        let pattern = try! NSRegularExpression(pattern: "```chart[ \\t]*\\n([\\s\\S]*?)\\n```")
-        let ns = source as NSString
-        var pieces: [(NSRange, Int)] = []
-        for m in pattern.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
-            guard let spec = ChartSpec.read(ns.substring(with: m.range(at: 1))) else { continue }
-            pieces.append((m.range, found.count)); found.append(spec)
+        if text.contains("```chart") {
+            let ns = source as NSString
+            var pieces: [(NSRange, Int)] = []
+            for m in Self.chartPattern.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+                guard let spec = ChartSpec.read(ns.substring(with: m.range(at: 1))) else { continue }
+                pieces.append((m.range, found.count)); found.append(spec)
+            }
+            for (range, index) in pieces.reversed() { source = (source as NSString).replacingCharacters(in: range, with: "\n\nKODEBOTSCHART\(index)\n\n") }
         }
-        for (range, index) in pieces.reversed() { source = (source as NSString).replacingCharacters(in: range, with: "\n\nKODEBOTSCHART\(index)\n\n") }
         blocks = Self.parse(source)
         charts = found
-        self.filters = filters
+        if keep { Self.parsedTexts.setObject(Parsed(blocks, charts), forKey: text as NSString) }
     }
+
+    private static let chartPattern = try! NSRegularExpression(pattern: "```chart[ \\t]*\\n([\\s\\S]*?)\\n```")
 
     private func chartIndex(_ block: Block) -> Int? {
         let plain = String(block.text.characters)

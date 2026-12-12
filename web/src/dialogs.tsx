@@ -336,7 +336,8 @@ function General({ state, save, onError, openBot }: { state: State; save: (p: Pa
       </section>
       <section>
         <h3>Time zone</h3>
-        <div className="setting"><span>Routines run by<span className="hint-text">Daily and weekly routines keep this clock. A Bot can have its own, in its details.</span></span>
+        <p className="muted small">Daily and weekly routines keep this clock. A Bot can have its own, in its details.</p>
+        <div className="setting"><span>Routines run by</span>
           <select value={state.settings.timezone ?? ""} onChange={(e) => save({ timezone: e.target.value })} aria-label="Time zone">
             <option value="">Auto-detect ({state.settings.mac_timezone || "this Mac's clock"})</option>
             {ZONES.map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}

@@ -197,3 +197,21 @@ colours, Bots that feel alive, and images shown in the chat.
   in the chat on the Mac and the phone, and opens large on a click or tap; photos you send show as pictures
   too. The server decides which (`server/pictures.ts`, stored as `pics` on the chat item) and serves only real
   raster images from the workspace. Nothing a message links to on the internet is ever loaded.
+
+## Sixth pass (2026-12-12): Library, cards, viewer
+
+Built from the wording of xAI's Grok Bot docs (files and results, chat and collaboration, mobile, deep links), not
+from screenshots: the docs pages read for this pass had no pictures of the Library, the question card, the suggested
+routine card or the voice chat card. So their layout is ours, drawn with the parts already measured in the earlier
+passes: the card shape, radius and border of the approval card; pill buttons (the filled one for the main action);
+filter chips like the search scopes; list rows like the Pages list, with a 36-point thumbnail or file symbol.
+- Question card: the question in semibold, each choice a full-width row with a letter in a small circle, and
+  "Or write your own answer below." underneath. Once answered it shrinks to the question and "Answered · <choice>".
+- Suggested routine: a small "Suggested routine" label, the name, the schedule in muted text, what it would do in an
+  inset block, then Add routine (filled) and Dismiss.
+- File card: symbol, name, "KIND · size", chevron. Pictures are never cards; they show as pictures.
+- Voice chat card: phone symbol, "Voice chat", the length, and Show transcript.
+- Library: chips (All, Pages, Media, Links, Files, Pinned), then Pinned, Today, This week, Older.
+- Picture viewer (Mac): always dark, name and "1 of N" top left, actions top right, arrows at the sides, thumbnails
+  along the bottom.
+If the owner has screenshots of these screens in the real app, they outrank everything in this pass.

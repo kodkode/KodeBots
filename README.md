@@ -199,6 +199,51 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (December 12, Grok Bot features, round 3), in the Mac interface and the iPhone app alike unless marked:
+- A Library for each Bot (`server/library.ts`): the Pages, pictures, files and links it made, newest first, with
+  filters (Pages, Media, Links, Files, Pinned) and pins. A pin made on one device shows on the other.
+- Cards a Bot can put in its chat (`server/card-tools.ts`): a question with lettered choices (`ask_user`; you tap one or
+  write your own answer), a suggested routine with Add and Dismiss (`suggest_routine`; nothing is created unless you
+  choose Add), and a file from its workspace (`send_file`; a picture shows as a picture, anything else as a card that
+  opens a preview). A Bot can also list and change its own routines and its notification setting from chat.
+- Voice chat: when you hang up, a "Voice chat" card with the call's length and transcript stays in the chat. Voice,
+  speed and language are chosen from the voice bar.
+- Mark as unread for Bots and group chats. Group chats take attachments, and their members can be changed (two to six).
+- One time zone for daily routines (Settings), with auto-detect from the Mac; a Bot's own zone still wins.
+- Search also finds routines and files. On the iPhone, results can be narrowed (Messages, Bots, Group chats, Pages,
+  Files, Routines).
+- `kodebots://app/v1/prompt?text=…&id=…` puts a message in a Bot's box, unsent (the primary Bot when no id);
+  `kodebots://app/v1/chat?id=…` opens a chat.
+- Mac only: pictures open in a full-screen viewer with arrows, thumbnails, zoom, copy and save; find in chat (Cmd+F);
+  the full shortcut set with a list (Cmd+/); rename a Bot by double-clicking it; print a Page or save it as PDF;
+  spelling check on or off.
+- iPhone only: a draft is kept for each chat and shown in the list; "Select text" on a message, with "Add to chat" for
+  the part you picked; Siri and Shortcuts actions (send a message to a Bot, start a voice chat, start dictation, list
+  Bots); haptics (Settings); a share button in the picture viewer.
+- Speed: on the Mac a chat loads its newest 300 items and fetches earlier ones as you scroll, and typing or a streaming
+  reply no longer redraws the conversation (on a 6,000-item test chat: opening 2.2 s to 0.16 s, 880 ms to 7 ms per
+  key). On the iPhone a message's Markdown is parsed once and kept, so a streaming reply does not re-parse the
+  messages on screen (the app stayed under 6% of one processor core in the simulator while a reply streamed into the
+  6,000-item chat).
+The new tools start a new conversation for every Bot once ("The app's tools were updated").
+Tested on the test copy: each new server route and the security check; the new table and the Library on a copy of the
+real database. On the Mac in the browser pane: Library with pins and filters, file preview, picture viewer with two
+pictures, members dialog, search with file results, the time zone setting, a suggested routine added from its card
+(the routine was created), and the new pieces in the light theme. On the iPhone simulator: every card with made-up and
+real data, a question answered from its card, Library with pinning and the picture viewer, drafts, the prompt link,
+Select text and Add to chat, search scopes, group members (saved, and seen on the Mac), the time zone page (saved),
+the voice bar menu and a scripted voice chat ending in its card (seen on the Mac too), and the cards in dark.
+Not tested: any of it with a real model (the test Bots use a scripted stand-in); the Mac's voice bar and live
+transcript (the test browser blocks the microphone); anything new inside the real Mac app or on a real iPhone; Siri
+and Shortcuts actions run from Siri; haptics; the share button; iPhone group attachments; a `kodebots://` link in the
+real Mac app; printing a Page; mark as unread on the Mac by hand (its route was tested).
+Not built, and why. X Chat and tagging a Bot on X: KodeBots has no X account behind it. Shopping, hotel booking and
+payments: a Bot can browse, but KodeBots stores no payment card and never pays. Phone calls and meeting bots: they
+need a phone and speech service plus an account for the bot. Microsoft Teams, Team Bots, shared workspaces, billing
+and accounts: KodeBots is one person's app on their own Mac, with no accounts or server of ours. A cloud computer:
+Bots work on this Mac. Image generation: no image model is connected. Still open: a share extension, a Live
+Activity while a Bot works, comments and buttons on Pages.
+
 Built (November 28, Grok Bot features, round 2), in the Mac interface and the iPhone app alike:
 - Routines started from outside (`server/hooks.ts`). Besides a schedule, a routine can now start when its webhook is
   called by a script (its key as a Bearer token, as before), by GitHub (the X-Hub-Signature-256 HMAC, keyed with the
