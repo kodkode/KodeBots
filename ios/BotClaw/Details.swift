@@ -176,7 +176,7 @@ struct BotDetailsView: View {
 
     private var bot: Bot? { model.bots.first { $0.id == botId } }
     private var extras: BotExtras { model.extras[botId] ?? BotExtras() }
-    private static let ruleKinds = ["connector": "Use", "command": "Run", "site-read": "Read", "site-act": "Click and type on"]
+    private static let ruleKinds = ["connector": "Use", "command": "Run", "site-read": "Read", "site-act": "Click and type on", "phone": "On your iPhone:"]
 
     var body: some View {
         ScrollView {
@@ -428,6 +428,10 @@ struct BotDetailsView: View {
     }
     /// A connector rule is stored as "<connector id>:<tool>"; show the connector's name.
     private func shown(_ rule: Rule) -> String {
+        if rule.kind == "phone" {
+            let parts = rule.pattern.split(separator: ":").map(String.init), app = parts.first ?? ""
+            return "\(parts.last == "change" ? "change" : "read") \(app == "location" ? "where it is" : app == "timer" ? "timers and alarms" : app)"
+        }
         guard rule.kind == "connector", let colon = rule.pattern.firstIndex(of: ":") else { return rule.pattern }
         let name = model.connectors.first { rule.pattern.hasPrefix($0.id + ":") }?.name ?? "?"
         return "\(name) · \(rule.pattern[rule.pattern.index(after: colon)...])"

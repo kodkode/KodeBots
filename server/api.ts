@@ -7,7 +7,7 @@ import { DATA_DIR, WORKSPACE, all, db, get, getKey, getSetting, run, setKey, set
 import { libraryOf, pinInLibrary } from "./library.ts";
 import { capDollars, customPriced, spentToday } from "./costs.ts";
 import { TEAMS, TEMPLATES } from "./templates.ts";
-import { REACTIONS, addItem, anyRunning, bus, changeItem, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, setReaction, stopBot, submit } from "./agent.ts";
+import { REACTIONS, addItem, answerPhoneRequest, anyRunning, bus, changeItem, claimPhoneRequest, openPhoneRequests, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, setReaction, stopBot, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, setMembers, type Group } from "./groups.ts";
 import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
 import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
@@ -686,6 +686,24 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     // A phone can allow once or deny. Saving an "always allow" rule stays on the Mac.
     if (who.via === "phone" && decision === "always") throw new HttpError(403, "To always allow this, answer in KodeBots on the Mac.");
     if (!resolveApproval(m[1], decision, edits)) throw new HttpError(410, "This approval is no longer waiting.");
+    return {};
+  }],
+  // A Bot's request to use an app on the user's iPhone (see phone-tools.ts). Only a paired phone takes and answers
+  // these: the Mac's own interface has no part in them.
+  ["phoneRequests.open", "GET", /^\/api\/phone-requests$/, (_m, _req, _url, who) => {
+    if (who.via !== "phone" || who.device.kind !== "phone") throw new HttpError(403, "Only a paired iPhone can take these.");
+    return { requests: openPhoneRequests() };
+  }],
+  ["phoneRequests.claim", "POST", /^\/api\/phone-requests\/([\w-]+)\/claim$/, (m, _req, _url, who) => {
+    if (who.via !== "phone" || who.device.kind !== "phone") throw new HttpError(403, "Only a paired iPhone can take these.");
+    const ask = claimPhoneRequest(m[1], who.device.id);
+    if (!ask) throw new HttpError(410, "This request is no longer waiting.");
+    return ask;
+  }],
+  ["phoneRequests.answer", "POST", /^\/api\/phone-requests\/([\w-]+)$/, async (m, req, _url, who) => {
+    if (who.via !== "phone") throw new HttpError(403, "Only a paired iPhone can answer these.");
+    const a = parse(z.object({ ok: z.boolean(), text: z.string().max(60_000) }), await body(req));
+    if (!answerPhoneRequest(m[1], who.device.id, a)) throw new HttpError(410, "This request is no longer waiting.");
     return {};
   }],
   // What the user typed into a Secure Form. It goes to the waiting tool and nowhere else.

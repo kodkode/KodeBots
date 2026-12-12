@@ -25,9 +25,13 @@ export type Ctx = {
   grants: Set<string>; // "Allow once" answers that last for the current run
   origin: "chat" | "routine" | "webhook" | "bot"; // who started this run
   convId: string;
+  inGroup: boolean; // this run is the Bot's turn in a group chat
   // Shows a Secure Form in chat and resolves with what the user typed, or null if they cancelled.
   // The values are never written to chat history or shown to a model.
   secureForm: (req: { site: string; fields: ("username" | "password")[] }) => Promise<{ username?: string; password?: string; save: boolean } | null>;
+  // Asks a paired iPhone that has the app open to do something with its own apps, and resolves with what it said.
+  // Rejects when this is not the user's own chat, no phone answers, or the phone could not do it.
+  phone: (req: { app: string; action: string; args: Record<string, unknown> }) => Promise<string>;
   // Puts a message from the Bot into its chat now (a voice memo, say).
   post: (kind: string, data: unknown) => void;
 };

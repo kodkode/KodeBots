@@ -4,6 +4,7 @@ import { all, db, get, getKey, getSetting, hasRule, run, uid } from "./db.ts";
 import { charge, endRunCost, overCap as capReached, startRunCost } from "./costs.ts";
 import { DENIED, EXPIRED, type ApprovalRequest, type Ctx, type Decision } from "./tool-types.ts";
 import { TOOLS, TOOL_SPECS, type BotRow } from "./tools.ts";
+import { NOT_HERE } from "./phone-tools.ts";
 import { workspaceRoot } from "./sandbox.ts";
 import { anthropicAdapter, describeAnthropicError } from "./providers/anthropic.ts";
 import { openaiCompatAdapter, describeOpenAIError } from "./providers/openai-compat.ts";
@@ -271,6 +272,52 @@ export function resolveSecureForm(id: string, answer: SecureAnswer): boolean {
   fn(answer);
   return true;
 }
+// --- Requests to the user's iPhone -----------------------------------------------------------
+// A tool asks; every paired phone with the app open hears that a request is waiting; the first one to claim it
+// gets what is asked and answers. Only the phone that claimed it can answer, and only while it is waiting.
+type PhoneAnswer = { ok: boolean; text: string };
+type PhoneAsk = { botId: string; app: string; action: string; args: Record<string, unknown>; by?: string; claimed: () => void; resolve: (a: PhoneAnswer) => void };
+const phoneAsks = new Map<string, PhoneAsk>();
+export function claimPhoneRequest(id: string, deviceId: string) {
+  const ask = phoneAsks.get(id);
+  if (!ask || ask.by) return null;
+  ask.by = deviceId;
+  ask.claimed();
+  return { botId: ask.botId, app: ask.app, action: ask.action, args: ask.args };
+}
+export function answerPhoneRequest(id: string, deviceId: string, answer: PhoneAnswer): boolean {
+  const ask = phoneAsks.get(id);
+  if (!ask || ask.by !== deviceId) return false;
+  ask.resolve(answer);
+  return true;
+}
+/** Requests no phone has taken yet, for a phone that opens the app just after one was made. */
+export const openPhoneRequests = () => [...phoneAsks].filter(([, a]) => !a.by).map(([id, a]) => ({ id, botId: a.botId }));
+const PHONE_CLAIM_MS = Number(process.env.KODEBOTS_PHONE_CLAIM_MS ?? 25_000), PHONE_ANSWER_MS = 5 * 60_000;
+function phoneFor(bot: BotRow, origin: string, signal: AbortSignal): Ctx["phone"] {
+  return async (req) => {
+    if (origin !== "chat" || groupOf(bot.id)) throw new Error(NOT_HERE);
+    if (!get("SELECT 1 FROM phone_devices WHERE kind = 'phone'")) throw new Error("No iPhone is paired with KodeBots. The person can pair one in Settings on the Mac, then ask again.");
+    const id = uid();
+    let timer: NodeJS.Timeout | undefined;
+    const answer = await new Promise<PhoneAnswer>((resolve) => {
+      const late = (text: string) => () => resolve({ ok: false, text });
+      timer = setTimeout(late("No iPhone answered. KodeBots has to be open on the phone for this: ask the person to open it on their iPhone, then try again."), PHONE_CLAIM_MS);
+      phoneAsks.set(id, {
+        botId: bot.id, ...req, resolve,
+        claimed: () => { clearTimeout(timer); timer = setTimeout(late("The iPhone took the request but did not finish it in five minutes. It may be waiting for a permission on the phone: ask the person to look at it, then try again."), PHONE_ANSWER_MS); },
+      });
+      signal.addEventListener("abort", late("Stopped."), { once: true });
+      emit(bot.id, { type: "activity", text: "Asking your iPhone" });
+      emit(bot.id, { type: "phone_request", id });
+    });
+    clearTimeout(timer);
+    phoneAsks.delete(id);
+    if (!answer.ok) throw new Error(answer.text);
+    return answer.text;
+  };
+}
+
 function secureFormFor(bot: BotRow, convId: string, origin: string, signal: AbortSignal): Ctx["secureForm"] {
   return async (req) => {
     if (groupOf(bot.id)) addItem(bot.id, convId, "divider", { text: `${bot.name.trim()} is asking you to sign in to ${req.site} in its own chat.` });
@@ -550,7 +597,7 @@ async function runTool(bot: BotRow, convId: string, call: ToolCall, origin: Orig
     // Whatever a tool returns passes through the vault scrubber: a page that echoes a password back, or a
     // "show password" toggle, must not put it in front of a model.
     const output = scrubSecrets(await (tool.run as (i: any, c: any) => Promise<string>)(input, {
-      bot, signal, approve, grants, origin, convId, secureForm: secureFormFor(bot, convId, origin, signal),
+      bot, signal, approve, grants, origin, convId, inGroup: !!groupOf(bot.id), secureForm: secureFormFor(bot, convId, origin, signal), phone: phoneFor(bot, origin, signal),
       post: (kind: string, data: unknown) => { addItem(bot.id, convId, kind, data); },
     }));
     // An image this step just saved or downloaded into the workspace is shown under it.
@@ -573,5 +620,5 @@ export const anyRunning = () => running.size > 0;
 // The word shown next to the activity dot while a tool runs.
 const ACTIVITY: Record<string, string> = {
   shell: "Running a command", sign: "Signing in", read: "Reading", write: "Writing", list: "Exploring", browser: "Browsing",
-  connector: "Using an app", remember: "Remembering", save: "Saving", message: "Handing off", page: "Writing a Page", create: "Scheduling",
+  connector: "Using an app", remember: "Remembering", save: "Saving", message: "Handing off", page: "Writing a Page", create: "Scheduling", phone: "Asking your iPhone",
 };

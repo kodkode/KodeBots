@@ -41,7 +41,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     /// With the app in front, the screen already shows what happened: no banner on top of it.
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [] }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        // A timer or alarm a Bot set is shown and heard also while the app is open; chat notices are not.
+        notification.request.content.userInfo["botTimer"] != nil ? [.banner, .list, .sound] : []
+    }
 
     /// A tap on a notification opens the chat it is about, also when the tap is what started the app.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

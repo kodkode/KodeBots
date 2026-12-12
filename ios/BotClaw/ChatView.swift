@@ -2,6 +2,8 @@ import SwiftUI
 import AVFoundation
 
 private let toolLabels: [String: String] = [
+    "phone_calendar": "Used the iPhone's calendar", "phone_reminders": "Used the iPhone's reminders", "phone_contacts": "Looked in the iPhone's contacts",
+    "phone_location": "Read where the iPhone is", "phone_timer": "Used a timer on the iPhone",
     "shell": "Ran a command", "read_file": "Read a file", "write_file": "Wrote a file", "list_dir": "Looked in a folder",
     "remember": "Saved to memory", "save_skill": "Saved a skill", "list_skills": "Listed skills", "read_skill": "Loaded a skill",
     "create_routine": "Created a routine", "browser_open": "Opened a page", "browser_read": "Read the page", "browser_click": "Clicked",

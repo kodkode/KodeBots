@@ -139,6 +139,7 @@ final class AppModel: ObservableObject {
         Task {
             if await client.recheck() { listen() }
             await refresh()
+            await takeWaitingPhoneRequests()
         }
     }
 
@@ -446,6 +447,24 @@ final class AppModel: ObservableObject {
         self.error = message
     }
 
+    /// A Bot is waiting to use one of this phone's apps. Only a phone that is open in front of you takes it: the
+    /// first one to claim it gets what is asked, does it, and sends back the result.
+    private var phoneRequestsTaken: Set<String> = []
+    private func takePhoneRequest(_ id: String) {
+        guard let client, UIApplication.shared.applicationState == .active, !phoneRequestsTaken.contains(id) else { return }
+        phoneRequestsTaken.insert(id)
+        Task {
+            guard let ask = try? await client.send("POST", "/m/api/phone-requests/\(id)/claim", body: [:], as: PhoneAsk.self) else { return }
+            let result = await PhoneApps.shared.run(ask)
+            _ = try? await client.send("POST", "/m/api/phone-requests/\(id)", body: ["ok": result.ok, "text": result.text])
+        }
+    }
+    /// Requests made just before the app came to the front.
+    private func takeWaitingPhoneRequests() async {
+        guard let client, let open = try? await client.send("GET", "/m/api/phone-requests", as: OpenPhoneRequests.self) else { return }
+        for one in open.requests { takePhoneRequest(one.id) }
+    }
+
     /// Follow the Mac's live stream; if it drops, try again every few seconds.
     private func listen() {
         eventTask?.cancel()
@@ -468,6 +487,7 @@ final class AppModel: ObservableObject {
 
     private func apply(_ event: LiveEvent) {
         online = true
+        if event.type == "phone_request" { if let id = event.id { takePhoneRequest(id) }; return }
         guard let botId = event.botId else { return }
         // Group chats arrive on the same stream. Their turns do not belong in a Bot's own chat.
         if let group = event.groupId, !group.isEmpty { if event.type == "status" { Task { await refresh() } }; return }

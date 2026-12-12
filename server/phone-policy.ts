@@ -22,7 +22,7 @@ export const PHONE_ALLOW = new Set([
   "approvals.decide", // allow once or deny; "always" is refused
   "bots.routines.create", "routines.patch", "routines.run", "routines.delete",
   "pages.get", "pages.put", "pages.delete",
-  "pages.button", // runs a routine the Page holds a button for; the phone could already run any routine (routines.run)
+  "pages.button", "phoneRequests.open", "phoneRequests.claim", "phoneRequests.answer", // runs a routine the Page holds a button for; the phone could already run any routine (routines.run)
   "pages.share", "pages.unshare", // a read-only link to a Page, through the tunnel. The phone app asks for Face ID before making one.
   "memory.delete", "rules.delete", "skills.delete",
   "groups.create", "groups.get", "groups.patch", "groups.delete", "groups.messages", "groups.read", "groups.stop",
@@ -75,7 +75,7 @@ const NOT_YET = [
 export const PHONE_DENY = new Set([...Object.keys(MAC_ONLY), ...NOT_YET]);
 
 /** Live events a phone is sent. Others (phone pairing, connector sign-ins, the Mac's browser) are not its business. */
-export const PHONE_EVENTS = new Set(["item", "status", "delta", "activity"]);
+export const PHONE_EVENTS = new Set(["item", "status", "delta", "activity", "phone_request"]);
 
 /** A chat item as a phone gets it: the same shape as on the Mac, with very long text cut so a chat stays light. */
 export function trimForPhone<T extends { data: any }>(item: T): T {

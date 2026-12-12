@@ -36,14 +36,22 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Lets a Bot read your calendar and add, change or delete events when you ask it to in its chat.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Used to scan the pairing code shown on your Mac, and to take a photo to send to a Bot.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Lets a Bot look someone up in your contacts when you ask it to in its chat. It never changes them.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Used to check it is you before a Bot is deleted, given more access or sent a login.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>KodeBots connects to the KodeBots app on your Mac over your local network.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Lets a Bot read where this iPhone is when you ask it to in its chat.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Used in voice chat, to hear what you say to a Bot.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Lets a Bot read your reminders and add, change, check off or delete them when you ask it to in its chat.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Used in voice chat, to turn what you say into the message sent to a Bot.</string>
 	<key>UILaunchScreen</key>

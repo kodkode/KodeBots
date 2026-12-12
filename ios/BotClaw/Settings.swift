@@ -8,7 +8,7 @@ import PhotosUI
 struct SettingsSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    private enum Page: String { case front = "Settings", usage = "Usage", about = "About you", rules = "Auto Review", zone = "Time zone", mac = "Your Mac" }
+    private enum Page: String { case front = "Settings", usage = "Usage", about = "About you", rules = "Auto Review", zone = "Time zone", phone = "This iPhone", mac = "Your Mac" }
     @AppStorage(Haptics.key) private var haptics = true
     @State private var page = Page.front
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
@@ -28,6 +28,7 @@ struct SettingsSheet: View {
                     case .about: AboutPage()
                     case .rules: RulesPage()
                     case .zone: ZonePage { withAnimation(.snappy(duration: 0.2)) { page = .front } }
+                    case .phone: ThisPhonePage()
                     case .mac: mac
                     }
                 }
@@ -100,6 +101,8 @@ struct SettingsSheet: View {
                     link(.rules, "checkmark.shield", detail: model.settings.reviewRules.isEmpty ? "no rules" : "\(model.settings.reviewRules.count)")
                     Hairline()
                     link(.zone, "globe", detail: model.settings.timezone.isEmpty ? "The Mac's" : model.settings.timezone.replacingOccurrences(of: "_", with: " "))
+                    Hairline()
+                    link(.phone, "iphone", detail: "Calendar, contacts…")
                 }
                 .card(padding: 0)
             }

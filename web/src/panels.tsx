@@ -441,7 +441,9 @@ function Fold({ title, on, open, children }: { title: string; on: boolean; open?
   return <details className="fold" open={open}><summary>{title}</summary><div className="form">{children}</div></details>;
 }
 
-const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "site-read": "Read", "site-act": "Click and type on" };
+const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "site-read": "Read", "site-act": "Click and type on", phone: "On your iPhone:" };
+/** A saved answer for one of the phone's apps is stored as "<app>:read" or "<app>:change". */
+const phoneRule = (pattern: string) => { const [app, what] = pattern.split(":"); return `${what === "change" ? "change" : "read"} ${app === "location" ? "where it is" : app === "timer" ? "timers and alarms" : app}`; };
 const fmt = (ts: number) => new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 type Draft = {
@@ -687,7 +689,7 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
         {detail.rules.map((r) => (
           <div className="line" key={r.id}>
             <span><span className="muted">{RULE_KIND[r.kind] ?? r.kind}</span> <code>{r.kind === "connector"
-              ? `${state.connectors.find((c) => r.pattern.startsWith(c.id + ":"))?.name ?? "?"} · ${r.pattern.slice(r.pattern.indexOf(":") + 1)}` : r.pattern}</code></span>
+              ? `${state.connectors.find((c) => r.pattern.startsWith(c.id + ":"))?.name ?? "?"} · ${r.pattern.slice(r.pattern.indexOf(":") + 1)}` : r.kind === "phone" ? phoneRule(r.pattern) : r.pattern}</code></span>
             <button className="link" onClick={() => quiet(call("DELETE", `/api/rules/${r.id}`))}>Remove</button>
           </div>
         ))}

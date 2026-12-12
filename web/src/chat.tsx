@@ -7,6 +7,8 @@ import { useStream } from "./stream.ts";
 import { clearComments, commentsAsText, editComment, removeComment, restoreComments, useComments } from "./comments.ts";
 
 const TOOL_LABEL: Record<string, string> = {
+  phone_calendar: "Used the iPhone's calendar", phone_reminders: "Used the iPhone's reminders", phone_contacts: "Looked in the iPhone's contacts",
+  phone_location: "Read where the iPhone is", phone_timer: "Used a timer on the iPhone",
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
   remember: "Saved to memory", save_skill: "Saved a skill", list_skills: "Listed skills", read_skill: "Loaded a skill",
   create_routine: "Created a routine", browser_open: "Opened a page", browser_read: "Read the page", browser_click: "Clicked",
@@ -327,7 +329,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
           {d.warning && <div className="card-warning">{d.warning}</div>}
           <div className="row">
             <button className="primary" onClick={() => decide("once")}>Allow once</button>
-            {d.rule && !door.limited && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : "on this site"}</button>}
+            {d.rule && !door.limited && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : d.rule.kind === "phone" ? "this on your iPhone" : "on this site"}</button>}
             <button onClick={() => decide("deny")}>Deny</button>
           </div>
         </div>
