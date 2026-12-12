@@ -81,6 +81,15 @@ const ICONS: Record<string, ReactNode> = {
   share: <><path d="M12 15V4M8 7.500 12 4l4 3.500" /><path d="M6 12v6.500a1.500 1.500 0 0 0 1.500 1.500h9a1.500 1.500 0 0 0 1.500-1.500V12" /></>,
   key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 8-8M16 7l2.500 2.500" /></>,
   chat: <path d="M5 5.500h14a1.500 1.500 0 0 1 1.500 1.500v9a1.500 1.500 0 0 1-1.500 1.500h-7l-4.500 3.500v-3.500H5A1.500 1.500 0 0 1 3.500 16V7A1.500 1.500 0 0 1 5 5.500Z" />,
+  download: <path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19.5h14" />,
+  copy: <><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5" /></>,
+  pin: <path d="M9 4h6l-1 6 3 3H7l3-3ZM12 13v7" />,
+  link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.700-5.700l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.700 5.700l1-1" /></>,
+  image: <><rect x="3.5" y="5" width="17" height="14" rx="2.500" /><circle cx="9" cy="10" r="1.6" /><path d="m5 17 5-4.500 4 3.500 2.500-2 3 2.500" /></>,
+  phone: <path d="M6.5 4h3l1.5 4-2 1.500a11 11 0 0 0 5.500 5.500l1.500-2 4 1.500v3a1.500 1.500 0 0 1-1.500 1.500A14.500 14.500 0 0 1 5 5.500 1.500 1.500 0 0 1 6.500 4Z" />,
+  check: <path d="m5 12.5 4.5 4.5L19 7.500" />,
+  up: <path d="m6 15 6-6 6 6" />,
+  down: <path d="m6 9 6 6 6-6" />,
   sidebar: <><rect x="3" y="4.500" width="18" height="15" rx="2.500" /><path d="M9 4.500v15" /></>,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4" /></>,
 };
@@ -217,33 +226,105 @@ export const timeLabel = (ts: number) => {
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 export const isImageName = (path: string) => IMAGE_NAME.test(path);
-const imageUrl = (path: string) => `/api/files/image?path=${encodeURIComponent(path)}`;
+export const imageUrl = (path: string) => `/api/files/image?path=${encodeURIComponent(path)}`;
 
 /** Workspace images shown in a conversation: small pictures you click to see large. Only the app's own
  *  workspace is ever loaded from; a picture that is gone (moved, deleted) leaves its name instead. */
 export function Pictures({ paths }: { paths: string[] }) {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
   const [gone, setGone] = useState<string[]>([]);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(null); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
   if (!paths?.length) return null;
+  const shown = paths.filter((p) => !gone.includes(p));
   return (
     <div className={"pictures" + (paths.length === 1 ? " one" : "")}>
       {paths.map((p) => gone.includes(p)
         ? <span key={p} className="picture-gone">{p} is no longer in the workspace</span>
-        : <button key={p} type="button" className="picture" onClick={() => setOpen(p)} title={p} aria-label={`Open ${p}`}>
+        : <button key={p} type="button" className="picture" onClick={() => setOpen(shown.indexOf(p))} title={p} aria-label={`Open ${p}`}>
             <img src={imageUrl(p)} alt={p.split("/").pop()} loading="lazy" onError={() => setGone((g) => [...g, p])} />
           </button>)}
-      {open && (
-        <div className="overlay lightbox" onMouseDown={() => setOpen(null)} role="dialog" aria-label={open}>
-          <img src={imageUrl(open)} alt={open} />
-          <span className="lightbox-name">{open}</span>
+      {open !== null && shown.length > 0 && <Viewer paths={shown} start={Math.min(open, shown.length - 1)} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+/** Pictures full screen: arrows or the thumbnails move between them, a click zooms in, and the buttons at the
+ *  top save or copy the one on show. Escape, the close button or a click beside the picture closes it. */
+export function Viewer({ paths, start = 0, onClose }: { paths: string[]; start?: number; onClose: () => void }) {
+  const [at, setAt] = useState(start);
+  const [zoom, setZoom] = useState(false);
+  const [note, setNote] = useState("");
+  const path = paths[Math.min(at, paths.length - 1)];
+  const step = (by: number) => { setZoom(false); setAt((i) => (i + by + paths.length) % paths.length); };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+      else if (e.key === "ArrowRight" && paths.length > 1) step(1);
+      else if (e.key === "ArrowLeft" && paths.length > 1) step(-1);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [paths.length]); // eslint-disable-line
+  const say = (t: string) => { setNote(t); setTimeout(() => setNote(""), 1800); };
+  // The copy is promised during the click and filled in when the picture has been turned into a PNG.
+  const copy = () => {
+    const png = fetch(imageUrl(path)).then((r) => r.blob()).then(async (b) => {
+      if (b.type === "image/png") return b;
+      const bmp = await createImageBitmap(b);
+      const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+      c.getContext("2d")!.drawImage(bmp, 0, 0);
+      return await new Promise<Blob>((res, rej) => c.toBlob((x) => (x ? res(x) : rej(new Error("no image"))), "image/png"));
+    });
+    navigator.clipboard.write([new ClipboardItem({ "image/png": png })]).then(() => say("Copied"), () => say("Could not copy"));
+  };
+  return (
+    <div className="overlay lightbox" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} role="dialog" aria-label={path}>
+      <div className="viewer-bar">
+        <span className="lightbox-name">{path}{paths.length > 1 ? `  ·  ${at + 1} of ${paths.length}` : ""}</span>
+        <span className="viewer-note" role="status">{note}</span>
+        <button className="round" onClick={copy} aria-label="Copy image" title="Copy image"><Icon name="copy" /></button>
+        <a className="round as-button" href={imageUrl(path)} download={path.split("/").pop()} aria-label="Save image" title="Save image"><Icon name="download" /></a>
+        <button className="round" onClick={onClose} aria-label="Close" title="Close (Esc)"><Icon name="x" /></button>
+      </div>
+      <div className={"viewer-stage" + (zoom ? " zoomed" : "")} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+        {paths.length > 1 && <button className="round viewer-nav prev" onClick={() => step(-1)} aria-label="Previous"><Icon name="back" /></button>}
+        <img src={imageUrl(path)} alt={path} onClick={() => setZoom((z) => !z)} />
+        {paths.length > 1 && <button className="round viewer-nav next" onClick={() => step(1)} aria-label="Next"><Icon name="chevron" /></button>}
+      </div>
+      {paths.length > 1 && (
+        <div className="viewer-thumbs">
+          {paths.map((p, i) => <button key={p} className={i === at ? "on" : ""} onClick={() => { setZoom(false); setAt(i); }} aria-label={`Show ${p}`}><img src={imageUrl(p)} alt="" loading="lazy" /></button>)}
         </div>
       )}
     </div>
+  );
+}
+
+export const fileSize = (n: number) => n < 1000 ? `${n} bytes` : n < 1_000_000 ? `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)} KB` : `${(n / 1_000_000).toFixed(1)} MB`;
+
+/** A file from the workspace, opened from a card or the Library: a picture large, text as text (Markdown drawn),
+ *  anything else by its name and size. */
+export function FilePreview({ path, onClose }: { path: string; onClose: () => void }) {
+  const [file, setFile] = useState<{ size: number; binary: boolean; truncated: boolean; content: string; image: boolean } | null>(null);
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/files?path=${encodeURIComponent(path)}`).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error || "cannot read"); return d; })
+      .then((d) => { if (live) setFile(d); }, (e) => { if (live) setErr(e.message); });
+    return () => { live = false; };
+  }, [path]);
+  if (file?.image) return <Viewer paths={[path]} onClose={onClose} />;
+  const name = path.split("/").pop() ?? path;
+  return (
+    <Modal title={name} wide onClose={onClose}>
+      <p className="muted small crumbs">{path}{file ? ` · ${fileSize(file.size)}` : ""}</p>
+      {err && <p className="error">{/ENOENT|no such/i.test(err) ? "This file is no longer in the workspace." : err}</p>}
+      {!file && !err && <p className="muted">Loading…</p>}
+      {file && (file.binary
+        ? <p className="muted">This file is not text, so it cannot be shown here. It is in the Bots' workspace at <code>{path}</code>.</p>
+        : /\.(md|markdown)$/i.test(name) ? <article className="page-view file-view"><Md>{file.content}</Md></article> : <pre className="file-view">{file.content}</pre>)}
+      {file?.truncated && <p className="muted small">Only the first part is shown.</p>}
+      {file && !file.binary && <div className="row end"><button onClick={() => { void navigator.clipboard.writeText(file.content).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }); }}>{copied ? "Copied" : "Copy text"}</button></div>}
+    </Modal>
   );
 }

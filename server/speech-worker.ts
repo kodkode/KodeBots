@@ -3,8 +3,8 @@ import { parentPort, workerData } from "node:worker_threads";
 // Kokoro runs here, on its own thread: making speech keeps a processor busy for seconds, and on the server's
 // own thread every chat and phone request would wait for it.
 
-type Job = { id: number; text: string; voice: string };
-type Tts = { generate(text: string, o: { voice: string }): Promise<{ audio: Float32Array; sampling_rate: number }> };
+type Job = { id: number; text: string; voice: string; speed: number };
+type Tts = { generate(text: string, o: { voice: string; speed: number }): Promise<{ audio: Float32Array; sampling_rate: number }> };
 
 let model: Promise<Tts> | null = null;
 function load(): Promise<Tts> {
@@ -38,7 +38,7 @@ parentPort!.on("message", (job: Job | { warm: true }) => {
   if ("warm" in job) { load().catch(() => {}); return; }
   queue = queue.then(async () => {
     try {
-      const audio = await (await load()).generate(job.text, { voice: job.voice });
+      const audio = await (await load()).generate(job.text, { voice: job.voice, speed: job.speed });
       const bytes = wav(audio.audio, audio.sampling_rate);
       parentPort!.postMessage({ id: job.id, bytes }, [bytes]);
     } catch (e) {

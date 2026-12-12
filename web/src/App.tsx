@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, localLook, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Menu, type MenuItem } from "./ui.tsx";
-import { Chat } from "./chat.tsx";
+import { Chat, ask } from "./chat.tsx";
 import { RightPanel, type PanelTab } from "./panels.tsx";
 import { Connectors } from "./connectors.tsx";
-import { NewBot, Palette, PrimaryIntro, SettingsDialog, type Found } from "./dialogs.tsx";
+import { NewBot, Palette, PrimaryIntro, SettingsDialog, Shortcuts, applySpellcheck, type Found } from "./dialogs.tsx";
 import { Today } from "./today.tsx";
 import { GroupView, NewGroup } from "./group.tsx";
 import { stream } from "./stream.ts";
 
-type ModalName = "new" | "new-primary" | "new-group" | "settings" | "connectors" | "palette" | "primary" | null;
+type ModalName = "new" | "new-primary" | "new-group" | "settings" | "connectors" | "palette" | "primary" | "shortcuts" | null;
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 // Sidebar time, as the reference shows it: a clock time today, then "Yesterday", then a short date.
 function shortTime(ts: number) {
@@ -73,8 +74,22 @@ export function App() {
   const [modal, setModal] = useState<ModalName>(null);
   const [panel, setPanel] = useState<PanelTab | null>(null);
   const [tick, setTick] = useState(0);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  // What went wrong and what you should know, newest last. Each stays until you close it; a notice leaves by itself.
+  const [notes, setNotes] = useState<{ id: number; text: string; error: boolean }[]>([]);
+  const noteId = useRef(0);
+  const addNote = useCallback((text: string, error: boolean) => {
+    if (!text) return;
+    const id = ++noteId.current;
+    setNotes((cur) => [...cur.filter((n) => n.text !== text), { id, text, error }].slice(-5));
+    if (!error) setTimeout(() => setNotes((cur) => cur.filter((n) => n.id !== id)), 15_000);
+  }, []);
+  const setError = useCallback((m: string) => addNote(m, true), [addNote]);
+  const setNotice = useCallback((m: string) => addNote(m, false), [addNote]);
+  const error = notes.find((n) => n.error)?.text ?? "";
+  const [renaming, setRenaming] = useState<string | null>(null);
+  // Chats you have been in, for Back and Forward, and the one before this for Ctrl+Tab.
+  const trail = useRef<{ list: string[]; at: number; moving: boolean }>({ list: [], at: -1, moving: false });
+  const actions = useRef<{ go: (key: string) => void; order: () => string[]; here: () => string; prompt: (id: string | null, text: string) => void; limited: boolean } | null>(null);
   const [compact, setCompact] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -113,7 +128,7 @@ export function App() {
     if (selectedRef.current) await loadDetail(selectedRef.current);
   }, [loadState, loadDetail]);
 
-  useEffect(() => { loadState().catch((e) => setError(e.message)); }, [loadState]);
+  useEffect(() => { applySpellcheck(); loadState().catch((e) => setError(e.message)); }, [loadState]); // eslint-disable-line
   useEffect(() => {
     setDetail(null);
     stream.reset();
@@ -213,17 +228,67 @@ export function App() {
     if (needsPrimary && !localStorage.getItem("botclaw.primaryIntro")) setModal((m) => m ?? "primary");
   }, [needsPrimary]);
 
-  // Shortcuts a browser tab lets a page have.
+  // Keyboard shortcuts, the same set as Grok Bot. A browser tab keeps some for itself (⌘N, ⌘L, ⌘1–9); the Mac
+  // app has them all. ⌘D (dictate) lives with the message box.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
-      if (e.key === "k") { e.preventDefault(); setModal((m) => (m === "palette" ? null : "palette")); }
-      else if (e.key === "b") { e.preventDefault(); setCompact((c) => !c); }
-      else if (e.key === "i") { e.preventDefault(); document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus(); }
+      const a = actions.current;
+      if (!a) return;
+      const mod = IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey, k = e.key.toLowerCase();
+      const done = () => e.preventDefault();
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "Tab") { done(); const t = trail.current; const prev = t.list[t.at - 1] ?? t.list[t.at + 1]; if (prev) a.go(prev); return; }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        const order = a.order(), i = order.indexOf(a.here());
+        if (!order.length) return;
+        done(); a.go(order[(i < 0 ? 0 : i + (e.key === "ArrowUp" ? -1 : 1) + order.length) % order.length]); return;
+      }
+      if (!mod || e.altKey) return;
+      if (e.shiftKey) {
+        if (k === "f") { done(); setModal("palette"); }
+        else if (k === "n") { done(); setModal("new-group"); }
+        else if (k === "m" && !a.limited) { done(); setModal("connectors"); }
+        else if (k === "," || k === "<") { done(); setPanel("details"); }
+        else if (k === "i") { done(); setPanel((p) => (p ? null : "details")); }
+        return;
+      }
+      if (k === "k") { done(); setModal((m) => (m === "palette" ? null : "palette")); }
+      else if (k === "b") { done(); setCompact((c) => !c); }
+      else if (k === "i") { done(); document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus(); }
+      else if (k === "n") { done(); setModal("new"); }
+      else if (k === "/") { done(); setModal((m) => (m === "shortcuts" ? null : "shortcuts")); }
+      else if (k === ",") { done(); setModal("settings"); }
+      else if (k === "f") { done(); ask.find(); }
+      else if (k === "l") { const picked = String(getSelection() ?? "").trim(); if (picked) { done(); ask.prefill(picked.slice(0, 4000), { quote: true }); } }
+      else if (k === "[" || k === "]") {
+        const t = trail.current, to = t.list[t.at + (k === "[" ? -1 : 1)];
+        if (to) { done(); t.at += k === "[" ? -1 : 1; t.moving = true; a.go(to); }
+      } else if (/^[1-9]$/.test(k)) { const to = a.order()[Number(k) - 1]; if (to) { done(); a.go(to); } }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // The Mac app hands a kodebots://app/v1/prompt link to this; a web address can carry one as #/prompt?id=…&text=….
+  useEffect(() => {
+    (window as any).kodebotsPrompt = (id: string | null, text: string) => actions.current?.prompt(id || null, String(text ?? ""));
+    return () => { delete (window as any).kodebotsPrompt; };
+  }, []);
+  const here = today ? "today" : groupId ? `g:${groupId}` : selected ? `b:${selected}` : "";
+  useEffect(() => {
+    const t = trail.current;
+    if (!here) return;
+    if (t.moving) { t.moving = false; return; }
+    if (t.list[t.at] === here) return;
+    t.list = [...t.list.slice(0, t.at + 1), here].slice(-50);
+    t.at = t.list.length - 1;
+  }, [here]);
+  const ready = !!state;
+  useEffect(() => {
+    const m = /^#\/prompt\?(.*)$/.exec(location.hash);
+    if (!ready || !m) return;
+    const q = new URLSearchParams(m[1]);
+    history.replaceState(null, "", location.pathname + location.search);
+    actions.current?.prompt(q.get("id"), q.get("text") ?? "");
+  }, [ready]);
 
   const groups = useMemo(() => {
     const bots = state?.bots ?? [];
@@ -250,8 +315,29 @@ export function App() {
   const onFound = (f: Found) => {
     setModal(null);
     if (f.kind === "page") openPage(f.botId, f.pageId);
+    else if (f.kind === "routine") { openBot(f.botId); setPanel("details"); }
     else if (f.groupId) { setGroupId(f.groupId); setFocus(f.itemId); }
     else openBot(f.botId, f.itemId);
+  };
+  const go = (key: string) => {
+    if (key === "today") { setGroupId(null); setToday(true); }
+    else if (key.startsWith("g:")) { if (state.groups.some((g) => g.id === key.slice(2))) setGroupId(key.slice(2)); }
+    else if (state.bots.some((b) => b.id === key.slice(2))) openBot(key.slice(2));
+  };
+  // A message handed to the app from outside (a link, Siri): it goes into that Bot's message box, or the primary
+  // Bot's, only if the box is empty, and is never sent by itself.
+  const promptBot = (id: string | null, text: string) => {
+    const target = state.bots.find((b) => b.id === id) ?? state.bots.find((b) => b.is_primary) ?? state.bots[0];
+    text = text.slice(0, 1000);
+    if (!target || !text.trim()) return;
+    const key = `draft.${target.id}`;
+    if (!(sessionStorage.getItem(key) ?? "").trim()) sessionStorage.setItem(key, text);
+    setModal(null); openBot(target.id);
+    setTimeout(() => ask.prefill(text, { chat: target.id }), 80);
+  };
+  actions.current = {
+    go, here: () => here, prompt: promptBot, limited: !!state.limited,
+    order: () => [...groups.pinned.map((b) => `b:${b.id}`), ...state.groups.map((g) => `g:${g.id}`), ...groups.loose.map((b) => `b:${b.id}`), ...groups.sections.flatMap((x) => x.bots.map((b) => `b:${b.id}`))],
   };
   const waitingCount = state.bots.filter((b) => b.attention).length;
   const act = (p: Promise<unknown>) => p.then(refresh).catch((e) => setError(e.message));
@@ -262,9 +348,10 @@ export function App() {
     const sections = [...new Set(state.bots.map((x) => x.section).filter(Boolean))];
     setMenu({
       x: e.clientX, y: e.clientY, items: [
+        { label: b.unread ? "Mark as read" : "Mark as unread", onClick: () => act(api("POST", `/api/bots/${b.id}/${b.unread ? "read" : "unread"}`, {})) },
         { label: b.pinned ? "Unpin" : "Pin", onClick: () => patch(b, { pinned: !b.pinned }) },
-        ...(!b.is_primary ? [{ label: "Make primary Bot", onClick: () => act(api("POST", `/api/bots/${b.id}/primary`, {})) }] : []),
-        { label: "Rename", onClick: () => { const name = prompt("Bot name", b.name.trim()); if (name?.trim()) patch(b, { name: name.trim() }); } },
+        b.is_primary ? { label: "Replace with different Bot…", onClick: () => setModal("primary") } : { label: "Make primary Bot", onClick: () => act(api("POST", `/api/bots/${b.id}/primary`, {})) },
+        { label: "Rename Bot", onClick: () => setRenaming(b.id) },
         { label: "Duplicate", onClick: () => act(api("POST", `/api/bots/${b.id}/duplicate`, {})) },
         "-" as const,
         ...sections.filter((s) => s !== b.section).map((s) => ({ label: `Move to ${s}`, onClick: () => patch(b, { section: s, pinned: false }) })),
@@ -277,14 +364,35 @@ export function App() {
     });
   };
 
+  const groupMenu = (g: State["groups"][number], e: React.MouseEvent) => {
+    e.preventDefault();
+    setMenu({
+      x: e.clientX, y: e.clientY, items: [
+        { label: g.unread ? "Mark as read" : "Mark as unread", onClick: () => act(api("POST", `/api/groups/${g.id}/${g.unread ? "read" : "unread"}`, {})) },
+        { label: "Rename chat", onClick: () => { const name = prompt("Chat name", g.name); if (name?.trim()) act(api("PATCH", `/api/groups/${g.id}`, { name: name.trim() })); } },
+        { label: "Members…", onClick: () => { setGroupId(g.id); setTimeout(() => ask.members(), 150); } },
+        "-" as const,
+        { label: "Delete chat…", danger: true, onClick: () => { if (confirm(`Delete the group "${g.name}" and its conversation? The Bots themselves stay.`)) { if (groupId === g.id) setGroupId(null); act(api("DELETE", `/api/groups/${g.id}`)); } } },
+      ],
+    });
+  };
+
+  // The dot shows on a chat you are not in, and on the open one when you marked it unread yourself.
   const mark = (b: Bot) =>
     b.attention ? <span className="badge" title="Needs your OK">!</span>
-      : b.unread && b.id !== selected ? <span className="dot unread" title="Unread" /> : null;
+      : b.unread && (b.id !== selected || (b.read_at ?? 0) < 0) ? <span className="dot unread" title="Unread" /> : null;
   const face = (b: Bot, size: number) => (
     <span className={"face" + (b.running ? " busy" : "")}><Avatar bot={b} size={size} />{b.running && <span className="dot working" title="Working" />}</span>
   );
-  const row = (b: Bot) => (
-    <button key={b.id} className={"bot-row" + (b.id === selected && !group && !today ? " active" : "")} onClick={() => openBot(b.id)} onContextMenu={(e) => botMenu(b, e)} title={compact ? b.name : undefined}>
+  const row = (b: Bot) => renaming === b.id ? (
+    <div key={b.id} className="bot-row active renaming">
+      {face(b, 34)}
+      <input autoFocus defaultValue={b.name.trim()} maxLength={60} aria-label="Bot name" onFocus={(e) => e.target.select()}
+        onBlur={(e) => { const name = e.target.value.trim(); setRenaming(null); if (name && name !== b.name.trim()) patch(b, { name }); }}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); else if (e.key === "Escape") { e.currentTarget.value = b.name; e.currentTarget.blur(); } }} />
+    </div>
+  ) : (
+    <button key={b.id} className={"bot-row" + (b.id === selected && !group && !today ? " active" : "")} onClick={() => openBot(b.id)} onDoubleClick={() => setRenaming(b.id)} onContextMenu={(e) => botMenu(b, e)} title={compact ? b.name : undefined}>
       {face(b, 34)}
       <span className="bot-text">
         <span className="bot-line">
@@ -326,10 +434,10 @@ export function App() {
             <div className="section first-section">
               <div className="section-name">Groups</div>
               {state.groups.map((g) => (
-                <button key={g.id} className={"bot-row" + (g.id === groupId && !today ? " active" : "")} onClick={() => setGroupId(g.id)} title={compact ? g.name : undefined}>
+                <button key={g.id} className={"bot-row" + (g.id === groupId && !today ? " active" : "")} onClick={() => setGroupId(g.id)} onContextMenu={(e) => groupMenu(g, e)} title={compact ? g.name : undefined}>
                   <span className="stack two">{g.memberIds.slice(0, 2).map((id) => { const b = state.bots.find((x) => x.id === id); return b ? <Avatar key={id} bot={b} size={24} /> : null; })}</span>
                   <span className="bot-text">
-                    <span className="bot-line"><span className="bot-name">{g.name}</span><span className="bot-time">{g.unread && g.id !== groupId ? <span className="dot unread" /> : shortTime(g.lastTs)}</span></span>
+                    <span className="bot-line"><span className="bot-name">{g.name}</span><span className="bot-time">{g.unread && (g.id !== groupId || (g.read_at ?? 0) < 0) ? <span className="dot unread" /> : shortTime(g.lastTs)}</span></span>
                     <span className="bot-preview">{g.running ? "Working…" : g.preview || `${g.memberIds.length} Bots`}</span>
                   </span>
                 </button>
@@ -366,7 +474,7 @@ export function App() {
         <GroupView key={group.id} group={group} items={groupItems} state={state} onError={setError} refresh={refresh} onDeleted={() => { setGroupId(null); void loadState(); }}
           focus={focus} onFocused={() => setFocus(null)} />
       ) : bot && detail?.bot.id === bot.id ? (
-        <Chat key={bot.id} bot={bot} detail={detail} state={state} loadEarlier={loadEarlier} panel={panel} setPanel={setPanel} onError={setError} refresh={refresh}
+        <Chat key={bot.id} bot={bot} detail={detail} state={state} loadEarlier={loadEarlier} loadAll={() => loadDetail(bot.id, true)} panel={panel} setPanel={setPanel} onError={setError} refresh={refresh}
           focus={focus} onFocused={() => setFocus(null)} />
       ) : (
         <main className="empty">
@@ -401,8 +509,18 @@ export function App() {
       {modal === "palette" && <Palette state={state} onClose={() => setModal(null)} onPick={(id) => { openBot(id); setModal(null); }}
         onAction={(m) => { if (m === "today") { setModal(null); setGroupId(null); setToday(true); } else setModal(m); }} onFound={onFound} />}
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
-      {error && <div className="toast" role="alert" onClick={() => setError("")}>{error}</div>}
-      {!error && notice && <div className="toast notice" role="status" onClick={() => setNotice("")}>{notice}</div>}
+      {modal === "shortcuts" && <Shortcuts onClose={() => setModal(null)} />}
+      {notes.length > 0 && (
+        <div className="toasts" aria-label="Notifications">
+          {notes.length > 1 && <div className="toasts-head"><span>Notifications</span><button className="link" onClick={() => setNotes([])}>Clear all</button></div>}
+          {notes.map((n) => (
+            <div key={n.id} className={"toast" + (n.error ? "" : " notice")} role={n.error ? "alert" : "status"}>
+              <span>{n.text}</span>
+              <button className="chip-x" onClick={() => setNotes((cur) => cur.filter((x) => x.id !== n.id))} aria-label="Dismiss"><Icon name="x" size={12} /></button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

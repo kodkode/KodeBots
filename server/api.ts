@@ -4,10 +4,11 @@ import path from "node:path";
 import { z } from "zod";
 import { randomBytes } from "node:crypto";
 import { DATA_DIR, WORKSPACE, all, db, get, getKey, getSetting, run, setKey, setSetting, tokensToday, uid } from "./db.ts";
+import { libraryOf, pinInLibrary } from "./library.ts";
 import { capDollars, customPriced, spentToday } from "./costs.ts";
 import { TEAMS, TEMPLATES } from "./templates.ts";
-import { REACTIONS, anyRunning, bus, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, setReaction, stopBot, submit } from "./agent.ts";
-import { createGroup, deleteGroup, membersOf, postToGroup, type Group } from "./groups.ts";
+import { REACTIONS, addItem, anyRunning, bus, changeItem, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, setReaction, stopBot, submit } from "./agent.ts";
+import { createGroup, deleteGroup, membersOf, postToGroup, setMembers, type Group } from "./groups.ts";
 import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
 import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
 import { channelStatus, configure, removeChannel, startPairing } from "./channels.ts";
@@ -106,18 +107,21 @@ function cleanTrigger(kind: string, t: z.infer<typeof triggerInput>) {
 }
 /** Where a webhook can be called from: through the tunnel when there is one (so GitHub and Linear can reach it), else this Mac only. */
 const hookAddress = (id: string) => { const away = remoteAddress(); return { hookUrl: away ? `${away}/hooks/${id}` : `http://localhost:${PORT}/hooks/${id}`, hookPublic: !!away }; };
-const SETTING_KEYS = ["about_you", "review_rules", "theme", "accent", "daily_cap_usd", "model_prices", "rollover_tokens"] as const;
+const SETTING_KEYS = ["about_you", "review_rules", "theme", "accent", "daily_cap_usd", "model_prices", "rollover_tokens", "timezone"] as const;
 const settingsInput = z.object({
   about_you: z.string().max(4000), theme: z.enum(["dark", "light", "system"]), accent: z.enum(["bot", "neutral"]),
   daily_cap_usd: z.number().min(0).max(100_000),
   // Prices per million tokens for models the app has no price for (not Claude). Set on the Mac only.
   model_prices: z.record(z.string().min(1).max(200), z.object({ input: z.number().min(0).max(10_000), output: z.number().min(0).max(10_000) })),
   rollover_tokens: z.number().int().min(0).max(900_000),
+  // The time zone daily routines follow unless a Bot has its own; "" follows this Mac ("Auto-detect").
+  timezone: z.string().max(64).refine(validZone, "That is not a time zone this Mac knows."),
   review_rules: z.array(z.object({ mode: z.enum(["allow", "ask"]), text: z.string().min(1).max(1000) })).max(40),
 }).partial();
 const settingsOut = () => ({
   about_you: getSetting("about_you"), theme: getSetting("theme"), accent: getSetting("accent"),
   daily_cap_usd: capDollars(), model_prices: JSON.parse(getSetting("model_prices") || "{}"), rollover_tokens: Number(getSetting("rollover_tokens")), review_rules: JSON.parse(getSetting("review_rules") || "[]"),
+  timezone: getSetting("timezone"), mac_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 });
 
 const AVATARS = path.join(DATA_DIR, "avatars");
@@ -142,7 +146,7 @@ function groupSummary(g: Group) {
   return {
     ...g, memberIds: members.map((m) => m.id), running: members.some((m) => isRunning(m.id)),
     preview: d ? `${who ? who + ": " : ""}${String(d.text ?? "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim().slice(0, 80)}` : "",
-    lastTs: last?.ts ?? g.created, unread: !!last && last.ts > g.read_at && !!last.bot_id,
+    lastTs: last?.ts ?? g.created, unread: g.read_at < 0 || (!!last && last.ts > g.read_at && !!last.bot_id),
   };
 }
 const CHECKIN_PROMPT = "Check in with me. Use team_overview to see what my other Bots did since yesterday and what is waiting " +
@@ -177,8 +181,26 @@ function botSummary(b: BotRow) {
     ...b, running: isRunning(b.id), queued: queued(b.id), attention,
     preview: d ? String(d.text ?? "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim().slice(0, 90) : "",
     lastTs: last?.ts ?? 0,
-    unread: !!last && last.ts > b.read_at && !(last.kind === "user" && d.origin === "chat"),
+    // A negative read mark is "Mark as unread": it holds until the chat is opened again.
+    unread: b.read_at < 0 || (!!last && last.ts > b.read_at && !(last.kind === "user" && d.origin === "chat")),
   };
+}
+
+/** A file sent with a message lands in the workspace's uploads folder, under a name that cannot collide. */
+async function saveUpload(req: http.IncomingMessage, url: URL) {
+  const buf = await rawBody(req, 20_000_000);
+  const name = path.basename(url.searchParams.get("name") ?? "file").replace(/[^\w. -]/g, "_").slice(0, 100) || "file";
+  const rel = path.join("uploads", `${Date.now().toString(36)}-${name}`);
+  const target = resolveInWorkspace(rel);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, buf);
+  return { path: rel, name, size: buf.length, image: !!sniffImage(buf) };
+}
+/** A question card still open when you write something else closes: your message is the answer now. */
+function closeQuestions(botId: string) {
+  for (const q of all<{ id: string }>("SELECT id FROM items WHERE bot_id = ? AND group_id = '' AND kind = 'question' AND json_extract(data, '$.status') = 'pending'", botId)) {
+    changeItem(q.id, ["question"], (d) => ({ ...d, status: "closed" }));
+  }
 }
 
 /** A short stretch of text around the first place `needle` occurs, for a search result. */
@@ -322,7 +344,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       routines: all("SELECT * FROM routines WHERE bot_id = ? ORDER BY rowid", bot.id).map((r) => {
         const schedule = JSON.parse(r.schedule);
         return {
-          ...r, schedule, trigger: triggerOf(r), scheduleText: describeTrigger(r, schedule, bot.timezone),
+          ...r, schedule, trigger: triggerOf(r), scheduleText: describeTrigger(r, schedule, zoneOf(bot.id)),
           hook_key: undefined, ...(r.kind === "webhook" ? hookAddress(r.id) : {}),
           runs: all("SELECT ts, status, summary, cost FROM routine_runs WHERE routine_id = ? ORDER BY ts DESC LIMIT 20", r.id),
         };
@@ -361,7 +383,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   // Tool output and the Bots' own thinking are left out. Newest first; the phone gets the same answer.
   ["search", "GET", /^\/api\/search$/, (_m, _req, url) => {
     const q = (url.searchParams.get("q") ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
-    if (q.length < 2) return { q, messages: [], pages: [] };
+    if (q.length < 2) return { q, messages: [], pages: [], routines: [], files: [] };
     const like = containing(q);
     const messages = all(`SELECT i.id, i.bot_id, i.group_id, i.ts, i.kind, json_extract(i.data, '$.text') AS text, json_extract(i.data, '$.origin') AS origin
       FROM items i WHERE i.kind IN ('user', 'assistant', 'handoff') AND json_extract(i.data, '$.text') LIKE ? ESCAPE '\\'
@@ -369,7 +391,17 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       .map((r) => ({ id: r.id, bot_id: r.bot_id, group_id: r.group_id, ts: r.ts, kind: r.kind, origin: r.origin ?? "", snippet: snippet(String(r.text ?? ""), q) }));
     const pages = all("SELECT id, bot_id, title, content, updated FROM pages WHERE title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' ORDER BY updated DESC LIMIT 15", like, like)
       .map((p) => ({ id: p.id, bot_id: p.bot_id, title: p.title, updated: p.updated, snippet: snippet(String(p.content), q, 40, 110) }));
-    return { q, messages, pages };
+    const routines = all("SELECT id, bot_id, name, prompt FROM routines WHERE name LIKE ? ESCAPE '\\' OR prompt LIKE ? ESCAPE '\\' ORDER BY rowid DESC LIMIT 10", like, like)
+      .map((r) => ({ id: r.id, bot_id: r.bot_id, name: r.name, snippet: snippet(String(r.prompt), q, 30, 100) }));
+    // Files a Bot wrote or sent, by name: found through the chat items that made them, so each knows its Bot.
+    const seen = new Set<string>();
+    const files = all(`SELECT i.id, i.bot_id, i.ts, i.kind, json_extract(i.data, '$.path') AS path, json_extract(i.data, '$.summary') AS summary
+      FROM items i WHERE i.group_id = '' AND ((i.kind = 'file' AND json_extract(i.data, '$.path') LIKE ? ESCAPE '\\')
+        OR (i.kind = 'tool' AND json_extract(i.data, '$.tool') = 'write_file' AND json_extract(i.data, '$.summary') LIKE ? ESCAPE '\\'))
+      ORDER BY i.ts DESC LIMIT 40`, like, like)
+      .map((r) => ({ id: r.id, bot_id: r.bot_id, ts: r.ts, path: String(r.kind === "file" ? r.path : String(r.summary ?? "").replace(/ \(\d+ chars\)$/, "")) }))
+      .filter((f) => f.path.toLowerCase().includes(q.toLowerCase()) && !seen.has(f.path) && !!seen.add(f.path)).slice(0, 10);
+    return { q, messages, pages, routines, files };
   }],
   // Today: what waits for you, what ran without you in the last day, each Bot's latest reply, and fresh Pages.
   ["today", "GET", /^\/api\/today$/, (_m, _req, _url, who) => {
@@ -420,6 +452,8 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       const v = sent[key];
       if (v !== undefined) setSetting(key, typeof v === "string" ? v : JSON.stringify(v));
     }
+    // Daily routines follow the new clock from now on.
+    if (sent.timezone !== undefined) for (const b of all<{ id: string }>("SELECT id FROM bots")) rescheduleBot(b.id);
     return settingsOut();
   }],
   ["bots.messages", "POST", /^\/api\/bots\/([\w-]+)\/messages$/, async (m, req, _url, who) => {
@@ -450,6 +484,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     }
     run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), bot.id);
     badgeSoon();
+    closeQuestions(bot.id);
     const wasBusy = isRunning(bot.id);
     void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, replyTo, spoken: msg.spoken, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
     return { queued: wasBusy };
@@ -458,6 +493,58 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const { emoji } = parse(z.object({ emoji: z.enum(REACTIONS).nullable() }), await body(req));
     if (!setReaction(m[1], emoji)) throw new HttpError(404, "no such message");
     return {};
+  }],
+  // "Mark as unread": the dot comes back and stays until the chat is opened.
+  ["bots.unread", "POST", /^\/api\/bots\/([\w-]+)\/unread$/, (m) => { botOr404(m[1]); run("UPDATE bots SET read_at = -1 WHERE id = ?", m[1]); badgeSoon(); return {}; }],
+  ["groups.unread", "POST", /^\/api\/groups\/([\w-]+)\/unread$/, (m) => { run("UPDATE groups SET read_at = -1 WHERE id = ?", m[1]); badgeSoon(); return {}; }],
+  // A Bot's Library: its Pages, pictures, files and links, newest first (library.ts). A phone is not shown hidden folders.
+  ["bots.library", "GET", /^\/api\/bots\/([\w-]+)\/library$/, (m, _req, _url, who) => ({ entries: libraryOf(botOr404(m[1]).id, who.via === "phone") })],
+  ["bots.library.pin", "PUT", /^\/api\/bots\/([\w-]+)\/library\/pin$/, async (m, req) => {
+    const p = parse(z.object({ key: z.string().min(3).max(1200), pinned: z.boolean() }), await body(req));
+    pinInLibrary(botOr404(m[1]).id, p.key, p.pinned);
+    return {};
+  }],
+  // The answer to a question card a Bot put in the chat (the ask_user tool). It goes to the Bot as your next
+  // message; in a group chat, addressed to the Bot that asked.
+  ["questions.answer", "POST", /^\/api\/questions\/([\w-]+)$/, async (m, req, _url, who) => {
+    const { answer } = parse(z.object({ answer: z.string().trim().min(1).max(2000) }), await body(req));
+    const item = changeItem(m[1], ["question"], (d) => (d.status === "pending" ? { ...d, status: "answered", answer } : null));
+    if (!item) throw new HttpError(409, "That question was already answered or closed.");
+    const bot = botOr404(item.bot_id);
+    if (item.group_id) {
+      try { postToGroup(item.group_id, `@${bot.name.trim().replace(/\s+/g, "-")} ${answer}`); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : "error"); }
+    } else {
+      run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), bot.id);
+      void submit(bot.id, { text: answer, origin: "chat", via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
+    }
+    return {};
+  }],
+  // Add or dismiss a routine a Bot suggested (the suggest_routine tool). Adding it is your decision, made here,
+  // so it needs no approval card.
+  ["suggestions.decide", "POST", /^\/api\/suggestions\/([\w-]+)$/, async (m, req) => {
+    const { add } = parse(z.object({ add: z.boolean() }), await body(req));
+    const item = changeItem(m[1], ["suggestion"], (d) => (d.status === "pending" ? { ...d, status: add ? "added" : "dismissed" } : null));
+    if (!item) throw new HttpError(409, "That suggestion was already answered.");
+    if (add) {
+      const bot = botOr404(item.bot_id), d = item.data;
+      const schedule = parse(scheduleSchema, d.schedule);
+      run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run) VALUES (?, ?, ?, ?, ?, 1, ?)",
+        uid(), bot.id, String(d.name).slice(0, 80), String(d.prompt), JSON.stringify(schedule), nextRun(schedule, Date.now(), zoneOf(bot.id)));
+    }
+    return {};
+  }],
+  // A voice chat that just ended: a card in the chat with how long it lasted and what was said, read from the
+  // messages of that stretch (your spoken turns and the Bot's replies). Nothing new is recorded.
+  ["bots.calls", "POST", /^\/api\/bots\/([\w-]+)\/calls$/, async (m, req) => {
+    const bot = botOr404(m[1]);
+    const { started } = parse(z.object({ started: z.number().int().min(0) }), await body(req));
+    const from = Math.max(started, Date.now() - 6 * 3600_000);
+    const lines = all("SELECT kind, data FROM items WHERE bot_id = ? AND group_id = '' AND ts >= ? AND kind IN ('user', 'assistant') ORDER BY ts, rowid", bot.id, from)
+      .map((r) => ({ kind: r.kind, d: JSON.parse(r.data) })).filter((r) => (r.kind === "user" ? r.d.spoken : true) && r.d.text)
+      .map((r) => ({ who: r.kind === "user" ? "you" : "bot", text: String(r.d.text).slice(0, 4000) })).slice(-200);
+    if (!lines.some((l) => l.who === "you")) return { added: false };   // nothing was said: no card
+    addItem(bot.id, null, "call", { seconds: Math.max(1, Math.round((Date.now() - from) / 1000)), lines }, "");
+    return { added: true };
   }],
   ["bots.read", "POST", /^\/api\/bots\/([\w-]+)\/read$/, (m) => { run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), m[1]); badgeSoon(); return {}; }],
   ["bots.primary", "POST", /^\/api\/bots\/([\w-]+)\/primary$/, (m) => {
@@ -512,14 +599,25 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     return { group: groupSummary(g), items: who.via === "phone" ? items.map(trimForPhone) : items };
   }],
   ["groups.patch", "PATCH", /^\/api\/groups\/([\w-]+)$/, async (m, req) => {
-    const { name } = parse(z.object({ name: z.string().min(1).max(60) }), await body(req));
-    run("UPDATE groups SET name = ? WHERE id = ?", name.trim(), m[1]);
+    const g = parse(z.object({ name: z.string().min(1).max(60).optional(), botIds: z.array(z.string()).min(2).max(6).optional() }), await body(req));
+    if (!get("SELECT 1 FROM groups WHERE id = ?", m[1])) throw new HttpError(404, "no such group");
+    if (g.name) run("UPDATE groups SET name = ? WHERE id = ?", g.name.trim(), m[1]);
+    if (g.botIds) {
+      const bots = [...new Set(g.botIds)].map((id) => botOr404(id));
+      if (bots.length < 2) throw new HttpError(400, "A group needs two to six Bots.");
+      setMembers(m[1], bots.map((b) => b.id));
+    }
     return {};
   }],
   ["groups.delete", "DELETE", /^\/api\/groups\/([\w-]+)$/, (m) => { deleteGroup(m[1]); return {}; }],
   ["groups.messages", "POST", /^\/api\/groups\/([\w-]+)\/messages$/, async (m, req) => {
-    const { text } = parse(z.object({ text: z.string().min(1).max(100_000) }), await body(req));
-    try { postToGroup(m[1], text.trim()); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : "error"); }
+    const msg = parse(z.object({ text: z.string().max(100_000).default(""), files: z.array(z.string().max(300)).max(10).default([]) }), await body(req));
+    if (!msg.text.trim() && !msg.files.length) throw new HttpError(400, "Write a message or attach a file.");
+    for (const f of msg.files) {
+      const p = resolveInWorkspace(f);
+      if (!p.startsWith(path.join(fs.realpathSync(WORKSPACE), "uploads") + path.sep) || !fs.existsSync(p)) throw new HttpError(400, "unknown attachment");
+    }
+    try { postToGroup(m[1], msg.text.trim() || "(see the attached files)", msg.files); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : "error"); }
     return {};
   }],
   ["groups.read", "POST", /^\/api\/groups\/([\w-]+)\/read$/, (m) => { run("UPDATE groups SET read_at = ? WHERE id = ?", Date.now(), m[1]); badgeSoon(); return {}; }],
@@ -804,15 +902,13 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     run("UPDATE bots SET avatar = ? WHERE id = ?", Date.now(), m[1]);
     return {};
   }],
+  ["groups.upload", "POST", /^\/api\/groups\/([\w-]+)\/upload$/, async (m, req, url) => {
+    if (!get("SELECT 1 FROM groups WHERE id = ?", m[1])) throw new HttpError(404, "no such group");
+    return saveUpload(req, url);
+  }],
   ["bots.upload", "POST", /^\/api\/bots\/([\w-]+)\/upload$/, async (m, req, url) => {
     botOr404(m[1]);
-    const buf = await rawBody(req, 20_000_000);
-    const name = path.basename(url.searchParams.get("name") ?? "file").replace(/[^\w. -]/g, "_").slice(0, 100) || "file";
-    const rel = path.join("uploads", `${Date.now().toString(36)}-${name}`);
-    const target = resolveInWorkspace(rel);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, buf);
-    return { path: rel, name, size: buf.length, image: !!sniffImage(buf) };
+    return saveUpload(req, url);
   }],
   // Natural voices for voice chat (see speech.ts). "warm" starts loading the model when voice chat opens, so the
   // first answer is not kept waiting for it.
@@ -831,9 +927,9 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   }],
   // Hebrew is read by the Hebrew voice (voice.ts), everything else by the English one (speech.ts).
   ["speech", "POST", /^\/api\/speech$/, async (_m, req): Promise<Raw> => {
-    const s = parse(z.object({ text: z.string().trim().min(1).max(MAX_SPEECH_CHARS), voice: z.enum(VOICES).default("af_heart") }), await body(req));
+    const s = parse(z.object({ text: z.string().trim().min(1).max(MAX_SPEECH_CHARS), voice: z.enum(VOICES).default("af_heart"), speed: z.number().min(0.7).max(1.5).default(1) }), await body(req));
     let raw: Buffer;
-    try { raw = isHebrew(s.text) ? (voiceState() === "ready" ? await speakHebrew(s.text) : Buffer.alloc(0)) : await speak(s.text, s.voice); }
+    try { raw = isHebrew(s.text) ? (voiceState() === "ready" ? await speakHebrew(s.text, s.speed) : Buffer.alloc(0)) : await speak(s.text, s.voice, s.speed); }
     catch { raw = Buffer.alloc(0); }
     if (!raw.length) throw new HttpError(503, "The natural voice is not available on the Mac right now.");
     return { raw, type: "audio/wav", cache: "no-store" };
@@ -844,7 +940,8 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const wav = await rawBody(req, 4_000_000);
     if (!isWav(wav)) throw new HttpError(415, "WAV recordings only");
     if (voiceState() !== "ready") throw new HttpError(503, "The Mac's speech models are not ready yet.");
-    try { return await transcribe(wav, hint); }
+    const only = url.searchParams.get("only") === "he" ? "he" : url.searchParams.get("only") === "en" ? "en" : "";
+    try { return await transcribe(wav, hint, only); }
     catch { throw new HttpError(503, "The Mac could not turn that speech into text."); }
   }],
   ["bots.browser.shot", "GET", /^\/api\/bots\/([\w-]+)\/browser\/shot$/, (m): Raw => {

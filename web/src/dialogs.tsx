@@ -145,8 +145,32 @@ export function PrimaryIntro({ state, onClose, onPick, onCreate }: { state: Stat
 
 // ---------------------------------------------------------------- Search palette
 
-export type Found = { kind: "message"; botId: string; groupId: string; itemId: string } | { kind: "page"; botId: string; pageId: string };
-type Hit = { id: string; bot_id: string; group_id?: string; ts?: number; updated?: number; kind?: string; origin?: string; title?: string; snippet: string };
+export type Found = { kind: "message"; botId: string; groupId: string; itemId: string } | { kind: "page"; botId: string; pageId: string } | { kind: "routine"; botId: string };
+type Hit = { id: string; bot_id: string; group_id?: string; ts?: number; updated?: number; kind?: string; origin?: string; title?: string; name?: string; path?: string; snippet?: string };
+type FoundSet = { q: string; messages: Hit[]; pages: Hit[]; routines: Hit[]; files: Hit[] };
+const NOTHING = { messages: [], pages: [], routines: [], files: [] };
+
+const SHORTCUTS: [string, [string, string][]][] = [
+  ["Find your way", [["⌘K", "Search everything"], ["⌘⇧F", "Search Bots"], ["⌘F", "Find in this chat"], ["⌘1 – ⌘9", "Open a chat by its place in the sidebar"], ["⌥↑  ⌥↓", "Previous or next chat"], ["⌘[  ⌘]", "Back, forward"], ["⌃Tab", "The chat you were in before"], ["⌘B", "Show or hide the sidebar"]]],
+  ["Write", [["⌘I", "Go to the message box"], ["Enter", "Send"], ["⇧Enter", "New line"], ["⌘L", "Add the selected text to the message"], ["⌘D", "Start or stop dictation"], ["@", "Mention a Bot, skill, app or routine"]]],
+  ["Make and manage", [["⌘N", "New Bot"], ["⌘⇧N", "New group chat"], ["⌘⇧M", "Connect apps"], ["⌘⇧,", "This Bot's settings"], ["⌘⇧I", "Show or hide the side panel"], ["⌘,", "Settings"], ["⌘/", "This list"]]],
+];
+/** Every keyboard shortcut, in one place (⌘/). */
+export function Shortcuts({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="Keyboard shortcuts" wide onClose={onClose}>
+      <div className="shortcuts">
+        {SHORTCUTS.map(([name, keys]) => (
+          <section key={name}>
+            <h3>{name}</h3>
+            {keys.map(([key, what]) => <div className="shortcut" key={key}><span>{what}</span><kbd>{key}</kbd></div>)}
+          </section>
+        ))}
+      </div>
+      <p className="muted small">In a browser tab, ⌘N, ⌘L and ⌘1 – ⌘9 belong to the browser. The Mac app has them all.</p>
+    </Modal>
+  );
+}
 
 /** The words found, marked inside a snippet. */
 function Marked({ text, q }: { text: string; q: string }) {
@@ -157,20 +181,20 @@ function Marked({ text, q }: { text: string; q: string }) {
 const shortDay = (ts: number) => new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" });
 
 export function Palette({ state, onClose, onPick, onAction, onFound }: {
-  state: State; onClose: () => void; onPick: (botId: string) => void; onAction: (m: "new" | "settings" | "connectors" | "today") => void; onFound: (f: Found) => void;
+  state: State; onClose: () => void; onPick: (botId: string) => void; onAction: (m: "new" | "new-group" | "shortcuts" | "settings" | "connectors" | "today") => void; onFound: (f: Found) => void;
 }) {
   const [q, setQ] = useState("");
   const [index, setIndex] = useState(0);
   // What the chats and Pages hold is asked of the Mac a moment after typing stops; an answer to an older
   // query that arrives late is dropped.
-  const [found, setFound] = useState<{ q: string; messages: Hit[]; pages: Hit[] }>({ q: "", messages: [], pages: [] });
+  const [found, setFound] = useState<FoundSet>({ q: "", ...NOTHING });
   const asked = useRef("");
   useEffect(() => {
     const needle = q.trim();
     asked.current = needle;
-    if (needle.length < 2) { setFound({ q: needle, messages: [], pages: [] }); return; }
+    if (needle.length < 2) { setFound({ q: needle, ...NOTHING }); return; }
     const t = setTimeout(() => {
-      api("GET", `/api/search?q=${encodeURIComponent(needle)}`).then((r) => { if (asked.current === needle) setFound({ q: needle, messages: r.messages, pages: r.pages }); }).catch(() => {});
+      api("GET", `/api/search?q=${encodeURIComponent(needle)}`).then((r) => { if (asked.current === needle) setFound({ q: needle, messages: r.messages, pages: r.pages, routines: r.routines ?? [], files: r.files ?? [] }); }).catch(() => {});
     }, 180);
     return () => clearTimeout(t);
   }, [q]);
@@ -184,6 +208,8 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
     const actions: Row[] = [
       { key: "today", label: "Today", hint: "What waits for you, routine runs, latest replies", run: () => onAction("today") },
       { key: "new", label: "New Bot", hint: "Create a Bot", run: () => onAction("new") },
+      { key: "new-group", label: "New group chat", hint: "Two to six Bots in one conversation", run: () => onAction("new-group") },
+      { key: "shortcuts", label: "Keyboard shortcuts", hint: "Every shortcut in one list", run: () => onAction("shortcuts") },
       ...(state.limited ? [] : [{ key: "apps", label: "Connect apps", hint: "Add or manage connectors", run: () => onAction("connectors") }]),
       { key: "settings", label: "Settings", hint: "Appearance, Auto Review, keys, usage", run: () => onAction("settings") },
     ].filter((a) => !needle || a.label.toLowerCase().includes(needle));
@@ -201,7 +227,16 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
       key: "p" + p.id, label: p.title ?? "Page", hint: `${botName(p.bot_id)} · ${shortDay(p.updated!)}`, snippet: p.snippet, section: i === 0 ? "In Pages" : undefined,
       bot: state.bots.find((b) => b.id === p.bot_id), run: () => onFound({ kind: "page", botId: p.bot_id, pageId: p.id }),
     }));
-    return [...bots, ...actions, ...messages, ...pages];
+    const known = (h: Hit) => state.bots.some((b) => b.id === h.bot_id);
+    const routines: Row[] = (live ? found.routines : []).filter(known).map((r, i) => ({
+      key: "r" + r.id, label: r.name ?? "Routine", hint: botName(r.bot_id), snippet: r.snippet ?? "", section: i === 0 ? "Routines" : undefined,
+      bot: state.bots.find((b) => b.id === r.bot_id), run: () => onFound({ kind: "routine", botId: r.bot_id }),
+    }));
+    const files: Row[] = (live ? found.files : []).filter(known).map((f, i) => ({
+      key: "f" + f.id, label: (f.path ?? "").split("/").pop() || "File", hint: `${botName(f.bot_id)} · ${shortDay(f.ts!)}`, snippet: f.path ?? "", section: i === 0 ? "Files" : undefined,
+      bot: state.bots.find((b) => b.id === f.bot_id), run: () => onFound({ kind: "message", botId: f.bot_id, groupId: "", itemId: f.id }),
+    }));
+    return [...bots, ...actions, ...messages, ...pages, ...routines, ...files];
   }, [q, state.bots, state.groups, found]); // eslint-disable-line
   useEffect(() => setIndex(0), [q]);
   useEffect(() => { document.querySelector(".palette-list .active")?.scrollIntoView({ block: "nearest" }); }, [index]);
@@ -210,7 +245,7 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
   return (
     <div className="overlay top" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="palette" role="dialog" aria-label="Search">
-        <input autoFocus value={q} placeholder="Search Bots, chats and Pages" onChange={(e) => setQ(e.target.value)}
+        <input autoFocus value={q} placeholder="Search Bots, chats, Pages, routines and files" onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") onClose();
             else if (e.key === "ArrowDown") { e.preventDefault(); setIndex((i) => Math.min(i + 1, results.length - 1)); }
@@ -226,7 +261,7 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
               {r.snippet !== undefined && <span className="palette-snippet"><Marked text={r.snippet} q={needle} /></span>}
             </button>,
           ])}
-          {searching && <p className="muted small pad">Searching chats and Pages…</p>}
+          {searching && <p className="muted small pad">Searching chats, Pages, routines and files…</p>}
           {results.length === 0 && !searching && <p className="muted small pad">Nothing found.</p>}
         </div>
       </div>
@@ -279,6 +314,10 @@ export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
   );
 }
 
+const ZONES: string[] = (() => { try { return (Intl as any).supportedValuesOf("timeZone"); } catch { return []; } })();
+/** Spell checking in the message boxes follows the setting. It is this window's own, like the theme through the door. */
+export function applySpellcheck() { document.documentElement.dataset.spell = localStorage.getItem("botclaw.spellcheck") === "off" ? "off" : "on"; }
+
 function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return <div className="seg">{options.map(([v, label]) => <button key={v} type="button" className={value === v ? "active" : ""} onClick={() => onChange(v)}>{label}</button>)}</div>;
 }
@@ -286,6 +325,7 @@ function Segmented<T extends string>({ value, options, onChange }: { value: T; o
 function General({ state, save, onError, openBot }: { state: State; save: (p: Partial<Settings>) => Promise<void>; onError: (m: string) => void; openBot: (id: string) => void }) {
   const [about, setAbout] = useState(state.settings.about_you);
   const [imported, setImported] = useState("");
+  const [spell, setSpell] = useState(() => localStorage.getItem("botclaw.spellcheck") !== "off");
   const prompt = "List everything you know or have saved about me that would help another assistant work with me: my name, role, time zone, preferences for how I like work done, standing instructions, recurring projects and people. Plain bullet points, no passwords or other secrets.";
   return (
     <>
@@ -293,6 +333,19 @@ function General({ state, save, onError, openBot }: { state: State; save: (p: Pa
         <h3>Appearance{state.limited ? <span className="muted small"> · this Mac only</span> : null}</h3>
         <div className="setting"><span>Theme</span><Segmented value={state.settings.theme} options={[["system", "Follow system"], ["light", "Light"], ["dark", "Dark"]]} onChange={(theme) => save({ theme })} /></div>
         <div className="setting"><span>Accent</span><Segmented value={state.settings.accent} options={[["bot", "Bot color"], ["neutral", "Neutral"]]} onChange={(accent) => save({ accent })} /></div>
+      </section>
+      <section>
+        <h3>Time zone</h3>
+        <div className="setting"><span>Routines run by<span className="hint-text">Daily and weekly routines keep this clock. A Bot can have its own, in its details.</span></span>
+          <select value={state.settings.timezone ?? ""} onChange={(e) => save({ timezone: e.target.value })} aria-label="Time zone">
+            <option value="">Auto-detect ({state.settings.mac_timezone || "this Mac's clock"})</option>
+            {ZONES.map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
+          </select>
+        </div>
+      </section>
+      <section>
+        <h3>Writing</h3>
+        <div className="setting"><span>Check spelling as you type</span><Segmented value={spell ? "on" : "off"} options={[["on", "On"], ["off", "Off"]]} onChange={(v) => { localStorage.setItem("botclaw.spellcheck", v); setSpell(v === "on"); applySpellcheck(); }} /></div>
       </section>
       <section>
         <h3>About you</h3>

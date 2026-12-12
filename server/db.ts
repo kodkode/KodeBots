@@ -129,6 +129,8 @@ try { db.exec("ALTER TABLE bots ADD COLUMN timezone TEXT NOT NULL DEFAULT ''"); 
 try { db.exec("ALTER TABLE routines ADD COLUMN builtin TEXT NOT NULL DEFAULT ''"); } catch {}
 // What starts a routine from outside, as JSON (see hooks.ts): a webhook's source, an email's or a Slack message's filters.
 try { db.exec("ALTER TABLE routines ADD COLUMN trigger TEXT NOT NULL DEFAULT '{}'"); } catch {}
+// Things pinned to the top of a Bot's Library (see library.ts).
+db.exec("CREATE TABLE IF NOT EXISTS library_pins (bot_id TEXT NOT NULL, key TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (bot_id, key))");
 // The link a Page is shared by (see share.ts), or "" when it is not shared.
 try { db.exec("ALTER TABLE pages ADD COLUMN share TEXT NOT NULL DEFAULT ''"); } catch {}
 
@@ -244,6 +246,8 @@ const DEFAULTS: Record<string, string> = {
 export function getSetting(key: string): string {
   return get<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)?.value ?? DEFAULTS[key] ?? "";
 }
+/** The time zone a Bot's daily routines follow: its own if it has one, else the one chosen in Settings, else "" (this Mac's). */
+export const zoneFor = (botZone: string | undefined | null) => botZone || getSetting("timezone");
 export function setSetting(key: string, value: string) {
   run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
 }

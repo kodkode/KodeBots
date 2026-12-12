@@ -74,7 +74,7 @@ def read_audio(data: bytes) -> np.ndarray:
     return samples
 
 
-def transcribe_samples(samples: np.ndarray, hint: str = ""):
+def transcribe_samples(samples: np.ndarray, hint: str = "", only: str = ""):
     import mlx.core as mx
     from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_trim
     from mlx_whisper.decoding import DecodingOptions, decode, detect_language
@@ -89,7 +89,9 @@ def transcribe_samples(samples: np.ndarray, hint: str = ""):
     # as "כן" or "לא" cannot be told apart by sound ("לא" sounds Spanish), so when unsure the language of the last
     # thing said in the call (the hint) decides.
     he, en = p.get("he", 0), p.get("en", 0)
-    if max(he, en) < 0.8 and hint in ("he", "en"):
+    if only in ("he", "en"):  # the person chose the language of this call in voice settings
+        language = only
+    elif max(he, en) < 0.8 and hint in ("he", "en"):
         language = hint
     else:
         language = "he" if he >= en else "en"
@@ -107,11 +109,11 @@ def transcribe_samples(samples: np.ndarray, hint: str = ""):
     return {"text": text, "language": language, "confidence": round(result.avg_logprob, 3)}
 
 
-def speak(text: str) -> bytes:
+def speak(text: str, speed: float = 1.0) -> bytes:
     from phonikud import phonemize
 
     phonemes = phonemize(models["phonikud"].add_diacritics(text))
-    audio, rate = models["kokoro"].create(phonemes, voice="he_shaul", is_phonemes=True)
+    audio, rate = models["kokoro"].create(phonemes, voice="he_shaul", speed=min(1.5, max(0.7, speed)), is_phonemes=True)
     out = io.BytesIO()
     sf.write(out, audio, rate, format="WAV", subtype="PCM_16")
     return out.getvalue()
@@ -123,9 +125,9 @@ def handle(request: dict) -> dict:
     if op == "load":
         return {"ok": True}
     if op == "transcribe":
-        return transcribe_samples(read_audio(base64.b64decode(request["wav"])), request.get("hint", ""))
+        return transcribe_samples(read_audio(base64.b64decode(request["wav"])), request.get("hint", ""), request.get("only", ""))
     if op == "speak":
-        return {"wav": base64.b64encode(speak(request["text"])).decode()}
+        return {"wav": base64.b64encode(speak(request["text"], float(request.get("speed", 1.0)))).decode()}
     raise ValueError(f"unknown request {op!r}")
 
 

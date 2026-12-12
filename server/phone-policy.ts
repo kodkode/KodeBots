@@ -40,6 +40,12 @@ export const PHONE_ALLOW = new Set([
   "teams.create",
   "bots.template",      // a Bot's job, look and routines as a template to share; never memory, chats, logins or webhooks
   "bots.import",        // a Bot from a shared template: network and browser off, routines paused. The phone app asks for Face ID.       // a ready-made team: a few Bots and their group chat, like creating each Bot        // the person's reaction on a chat message
+  "bots.library", "bots.library.pin", // a Bot's Library: its Pages, pictures, files and links, and which are pinned. Hidden folders are left out.
+  "bots.unread", "groups.unread",     // "Mark as unread"
+  "questions.answer",   // pick an answer on a question card: it is sent as your message
+  "suggestions.decide", // add or dismiss a routine a Bot suggested; adding one is what creating a routine already allows
+  "bots.calls",         // the card a voice chat leaves in the chat: its length and what was said, read from that chat
+  "groups.upload",      // a photo or file sent to a group chat; it lands in the workspace's uploads folder
   "settings.put",       // about you, the daily cap, rollover size and Auto Review rules. The Mac's own look is not a phone's to change.
 ]);
 

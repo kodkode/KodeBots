@@ -24,6 +24,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private var retry: Timer?
     private var background: NSKeyValueObservation?
     private var loadedOnce = false
+    /// A prompt link that arrived before the page was ready.
+    private var pendingPrompt: (String, String)?
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
@@ -52,6 +54,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         if zoom > 0 { web.pageZoom = zoom }
         notifications.web = web
         notifications.onOpen = { [weak self] in self?.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
+        // "PDF" on a Page: the system's print sheet, which also saves as PDF.
+        notifications.onPrint = { [weak self] in
+            guard let self, let window = self.window else { return }
+            let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+            info.horizontalPagination = .fit
+            info.isVerticallyCentered = false
+            let operation = self.web.printOperation(with: info)
+            operation.view?.frame = self.web.bounds
+            operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        }
 
         let content = NSView(frame: window.contentLayoutRect)
         for view in [web!, offline] {
@@ -160,8 +172,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         completionHandler(disposition, credential)
     }
 
+    /// A `kodebots://app/v1/prompt?id=<bot id>&text=<message>` link: the text goes into that Bot's message box (the
+    /// primary Bot's without an id), only if the box is empty, and is never sent by itself. The page does the rest.
+    func openLink(_ url: URL) {
+        guard url.scheme == "kodebots", url.host == "app", url.path == "/v1/prompt",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return }
+        let text = String((items.first { $0.name == "text" }?.value ?? "").prefix(1000))
+        let id = items.first { $0.name == "id" }?.value ?? ""
+        guard !text.isEmpty, id.range(of: "^[A-Za-z0-9_-]{0,64}$", options: .regularExpression) != nil else { return }
+        pendingPrompt = (id, text)
+        showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if loadedOnce { deliverPrompt() }
+    }
+
+    private func deliverPrompt() {
+        guard let (id, text) = pendingPrompt,
+              let args = try? JSONSerialization.data(withJSONObject: [id, text]),
+              let json = String(data: args, encoding: .utf8) else { return }
+        pendingPrompt = nil
+        // The page takes a moment after loading before it knows its Bots.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.web.evaluateJavaScript("(function (a) { if (window.kodebotsPrompt) window.kodebotsPrompt(a[0], a[1]); })(\(json))")
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loadedOnce = true
+        deliverPrompt()
         offline.isHidden = true
         web.isHidden = false
         applyChrome(web.underPageBackgroundColor)

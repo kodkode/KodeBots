@@ -1,21 +1,102 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
-import { Avatar, COLORS, Icon, Md, Modal, SHAPES, Toggle, dollars } from "./ui.tsx";
+import { ask } from "./chat.tsx";
+import { Avatar, COLORS, FilePreview, Icon, Md, Modal, SHAPES, Toggle, Viewer, dollars, fileSize, imageUrl } from "./ui.tsx";
 
-export type PanelTab = "computer" | "pages" | "details";
+export type PanelTab = "computer" | "pages" | "library" | "details";
 type Common = { bot: Bot; detail: Detail; state: State; refresh: () => Promise<void>; onError: (m: string) => void };
 
+const TAB_NAMES: Record<PanelTab, string> = { computer: "Computer", pages: "Pages", library: "Library", details: "Details" };
 export function RightPanel({ tab, setTab, tick, pageId, onPageOpened, ...p }: Common & { tab: PanelTab; setTab: (t: PanelTab | null) => void; tick: number; pageId?: string | null; onPageOpened?: () => void }) {
+  // A Page picked in the Library opens in the Pages tab.
+  const [picked, setPicked] = useState<string | null>(null);
   return (
     <aside className="panel">
       <div className="tabs">
-        {(["computer", "pages", "details"] as const).map((t) => (
-          <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{t === "computer" ? "Computer" : t === "pages" ? "Pages" : "Details"}</button>
+        {(["computer", "pages", "library", "details"] as const).map((t) => (
+          <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{TAB_NAMES[t]}</button>
         ))}
         <button className="round quiet close" onClick={() => setTab(null)} aria-label="Close panel"><Icon name="x" /></button>
       </div>
-      {tab === "computer" ? <ComputerTab {...p} tick={tick} /> : tab === "pages" ? <PagesTab key={p.bot.id} {...p} openId={pageId} onOpened={onPageOpened} /> : <DetailsTab key={p.bot.id} {...p} />}
+      {tab === "computer" ? <ComputerTab {...p} tick={tick} />
+        : tab === "pages" ? <PagesTab key={p.bot.id} {...p} openId={pageId ?? picked} onOpened={() => { setPicked(null); onPageOpened?.(); }} />
+        : tab === "library" ? <LibraryTab key={p.bot.id} {...p} openPage={(id) => { setPicked(id); setTab("pages"); }} />
+        : <DetailsTab key={p.bot.id} {...p} />}
     </aside>
+  );
+}
+
+// ---------------------------------------------------------------- Library
+
+type LibraryEntry = { key: string; kind: "page" | "image" | "file" | "link"; title: string; ts: number; pinned: boolean; pageId?: string; shared?: boolean; path?: string; url?: string; size?: number };
+const LIB_FILTERS = [["all", "All"], ["page", "Pages"], ["image", "Media"], ["link", "Links"], ["file", "Files"], ["pinned", "Pinned"]] as const;
+const LIB_ICON = { page: "file", image: "image", file: "file", link: "link" } as const;
+const SHOWN = 5;
+
+/** Everything this Bot has made, in one list by when: Pages, pictures, files and the links in its answers. */
+function LibraryTab({ bot, detail, onError, openPage }: Common & { openPage: (id: string) => void }) {
+  const [entries, setEntries] = useState<LibraryEntry[] | null>(null);
+  const [filter, setFilter] = useState<(typeof LIB_FILTERS)[number][0]>("all");
+  const [more, setMore] = useState<Record<string, boolean>>({});
+  const [picture, setPicture] = useState<string | null>(null);
+  const [file, setFile] = useState<string | null>(null);
+  const load = () => api("GET", `/api/bots/${bot.id}/library`).then((r) => setEntries(r.entries)).catch((e) => onError(e.message));
+  // Read again when the Bot has finished something: a new message, a Page written or changed.
+  const stamp = `${detail.items.length}.${detail.items[detail.items.length - 1]?.id ?? ""}.${detail.pages.map((p) => p.updated).join()}`;
+  useEffect(() => { const t = setTimeout(load, entries ? 600 : 0); return () => clearTimeout(t); }, [stamp]); // eslint-disable-line
+
+  const shown = useMemo(() => (entries ?? []).filter((e) => filter === "all" || (filter === "pinned" ? e.pinned : e.kind === filter)), [entries, filter]);
+  const groups = useMemo(() => {
+    const day = new Date(); day.setHours(0, 0, 0, 0);
+    const today = day.getTime(), week = today - 6 * 86_400_000;
+    const out: [string, LibraryEntry[]][] = [["Pinned", []], ["Today", []], ["This week", []], ["Older", []]];
+    for (const e of shown) out[e.pinned && filter !== "pinned" ? 0 : e.ts >= today ? 1 : e.ts >= week ? 2 : 3][1].push(e);
+    return out.filter(([, list]) => list.length);
+  }, [shown, filter]);
+  const pictures = useMemo(() => shown.filter((e) => e.kind === "image").map((e) => e.path!), [shown]);
+
+  const pin = (e: LibraryEntry) => {
+    setEntries((cur) => cur?.map((x) => (x.key === e.key ? { ...x, pinned: !e.pinned } : x)) ?? cur);
+    api("PUT", `/api/bots/${bot.id}/library/pin`, { key: e.key, pinned: !e.pinned }).catch((err) => { onError(err.message); void load(); });
+  };
+  const open = (e: LibraryEntry) => {
+    if (e.kind === "page") openPage(e.pageId!);
+    else if (e.kind === "image") setPicture(e.path!);
+    else if (e.kind === "file") setFile(e.path!);
+    else window.open(e.url, "_blank", "noopener");
+  };
+  const about = (e: LibraryEntry) => [
+    e.kind === "page" ? (e.shared ? "Page · shared" : "Page") : e.kind === "image" ? "Image" : e.kind === "link" ? (() => { try { return new URL(e.url!).host.replace(/^www\./, ""); } catch { return "Link"; } })() : e.size != null ? fileSize(e.size) : "File",
+    new Date(e.ts).toLocaleDateString([], { month: "short", day: "numeric" }),
+  ].join(" · ");
+
+  return (
+    <div className="panel-body library">
+      <div className="chips pick lib-filter" role="tablist" aria-label="Show">
+        {LIB_FILTERS.map(([id, name]) => <button key={id} role="tab" aria-selected={filter === id} className={"chip" + (filter === id ? " on" : "")} onClick={() => setFilter(id)}>{name}</button>)}
+      </div>
+      {entries === null && <p className="muted small">Loading…</p>}
+      {entries !== null && shown.length === 0 && (
+        <p className="muted small">{entries.length === 0
+          ? `Nothing yet. What ${bot.name.trim()} makes for you is kept here: Pages, pictures, files and the links in its answers.`
+          : filter === "pinned" ? "Nothing pinned. Point at something in the Library and press the pin to keep it at the top." : "Nothing of this kind yet."}</p>
+      )}
+      {groups.map(([name, list]) => (
+        <div className="lib-group" key={name}>
+          <h4>{name}</h4>
+          {(more[name] ? list : list.slice(0, SHOWN)).map((e) => (
+            <div className="lib-row" key={e.key} onClick={() => open(e)}>
+              <span className="lib-thumb">{e.kind === "image" ? <img src={imageUrl(e.path!)} alt="" loading="lazy" /> : <Icon name={LIB_ICON[e.kind]} size={16} />}</span>
+              <button className="lib-text" title={e.kind === "link" ? e.url : e.path ?? e.title}><span className="lib-title">{e.title}</span><span className="muted small">{about(e)}</span></button>
+              <button className={"round quiet lib-pin" + (e.pinned ? " on" : "")} onClick={(ev) => { ev.stopPropagation(); pin(e); }} aria-label={e.pinned ? `Unpin ${e.title}` : `Pin ${e.title}`} title={e.pinned ? "Unpin" : "Pin"} aria-pressed={e.pinned}><Icon name="pin" size={15} /></button>
+            </div>
+          ))}
+          {list.length > SHOWN && <button className="link lib-more" onClick={() => setMore({ ...more, [name]: !more[name] })}>{more[name] ? "Show less" : `Show ${list.length - SHOWN} more`}</button>}
+        </div>
+      ))}
+      {picture && <Viewer paths={pictures} start={Math.max(0, pictures.indexOf(picture))} onClose={() => setPicture(null)} />}
+      {file && <FilePreview path={file} onClose={() => setFile(null)} />}
+    </div>
   );
 }
 
@@ -143,6 +224,17 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
 
 // ---------------------------------------------------------------- Pages
 
+/** Print the open Page alone, which is also how it is saved as a PDF. */
+function printPage(title: string) {
+  const was = document.title;
+  document.title = title;
+  document.documentElement.classList.add("print-page");
+  const done = () => { document.documentElement.classList.remove("print-page"); document.title = was; removeEventListener("afterprint", done); };
+  addEventListener("afterprint", done);
+  window.print();
+  setTimeout(done, 60_000);
+}
+
 function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & { openId?: string | null; onOpened?: () => void }) {
   const [open, setOpen] = useState<any>(null);
   const [editing, setEditing] = useState(false);
@@ -184,6 +276,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
             <>
               <button onClick={() => { if (open.shared) setSharing(true); else if (confirm(`Share "${open.title}" by link? Anyone with the link can read this Page, including later edits, until you stop sharing it. It goes through your Cloudflare tunnel.`)) api("POST", `/api/pages/${open.id}/share`, {}).then(() => load(open.id)).then(() => setSharing(true)).then(refresh).catch((e) => onError(e.message)); }}>{open.shared ? "Shared" : "Share"}</button>
               <button onClick={() => { setDraft({ title: open.title, content: open.content }); setEditing(true); }}>Edit</button>
+              <button onClick={() => printPage(open.title)} title="Print this Page, or save it as a PDF">PDF</button>
               <button onClick={() => { if (confirm(`Delete the Page "${open.title}"?`)) void api("DELETE", `/api/pages/${open.id}`).then(() => setOpen(null)).then(refresh); }}>Delete</button>
             </>
           )}
@@ -205,7 +298,10 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
           <textarea className="page-edit" value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} aria-label="Page content (Markdown)" />
         </div>
       ) : (
-        <article className="page-view">{!/^\s*# /.test(open.content) && <h1>{open.title}</h1>}<Md filters>{open.content}</Md></article>
+        <>
+          <button className="page-title" title="Rename this Page" onClick={() => { const title = prompt("Page name", open.title); if (title?.trim() && title.trim() !== open.title) api("PUT", `/api/pages/${open.id}`, { title: title.trim().slice(0, 200), content: open.content }).then(() => load(open.id)).then(refresh).catch((e) => onError(e.message)); }}>{open.title}</button>
+          <article className="page-view"><Md filters>{open.content.replace(/^\s*# (.*)\n?/, (line: string, t: string) => (t.trim() === open.title.trim() ? "" : line))}</Md></article>
+        </>
       )}
     </div>
   );
@@ -343,6 +439,7 @@ function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; ca
           <label className="row"><input type="checkbox" role="switch" checked={!!r.enabled} onChange={() => void call("PATCH", `/api/routines/${r.id}`, { enabled: !r.enabled }).catch(() => {})} /><span>{r.enabled ? "Active" : "Paused"}</span></label>
           <span className="row">
             <button onClick={() => { if (confirm(`Delete the routine "${r.name}"?`)) void call("DELETE", `/api/routines/${r.id}`).then(onBack).catch(() => {}); }}>Delete</button>
+            <button onClick={() => ask.prefill(`Edit your routine: ${r.name}\n`, { chat: bot.id })} title="Tell the Bot what to change, in the chat">Edit in chat</button>
             <button className="primary" onClick={() => void call("POST", `/api/routines/${r.id}/run`, {}).catch(() => {})}>Test run</button>
           </span>
         </div>

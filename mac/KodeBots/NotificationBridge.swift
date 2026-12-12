@@ -9,6 +9,8 @@ final class NotificationBridge: NSObject, WKScriptMessageHandler, UNUserNotifica
     weak var web: WKWebView?
     /// Called when a notification is clicked.
     var onOpen: (() -> Void)?
+    /// Called when the page asks to print (a web view has no `window.print` of its own).
+    var onPrint: (() -> Void)?
 
     /// Runs in the page before its own code. Covers what the page uses: the constructor with
     /// `body` and `tag`, `permission`, and `requestPermission()`.
@@ -34,6 +36,7 @@ final class NotificationBridge: NSObject, WKScriptMessageHandler, UNUserNotifica
         done.forEach(function (f) { f(answer); });
       };
       window.Notification = Notification;
+      window.print = function () { post({ type: "print" }); };
     })();
     """
 
@@ -58,6 +61,8 @@ final class NotificationBridge: NSObject, WKScriptMessageHandler, UNUserNotifica
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in
                 self?.syncPermission()
             }
+        case "print":
+            onPrint?()
         default:
             break
         }

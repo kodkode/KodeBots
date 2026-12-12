@@ -43,6 +43,19 @@ export function setReaction(id: string, emoji: string | null): boolean {
   return true;
 }
 
+/** Changes what a card in a chat holds (a question answered, a suggestion taken) and tells the open windows.
+ *  `change` gets the card's data and returns the new data, or null to leave it as it is. */
+export function changeItem(id: string, kinds: string[], change: (data: any, item: Item) => any | null): Item | null {
+  const row = get<{ id: string; bot_id: string; conv_id: string | null; ts: number; kind: string; data: string; group_id: string }>("SELECT * FROM items WHERE id = ?", id);
+  if (!row || !kinds.includes(row.kind)) return null;
+  const item: Item = { ...row, data: JSON.parse(row.data) };
+  const data = change(item.data, item);
+  if (!data) return null;
+  item.data = data;
+  updateItem(item);
+  return item;
+}
+
 function updateItem(item: Item) {
   run("UPDATE items SET data = ? WHERE id = ?", JSON.stringify(item.data), item.id);
   emit(item.bot_id, { type: "item", item });

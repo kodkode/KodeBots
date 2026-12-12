@@ -1,7 +1,7 @@
 export type Bot = {
   id: string; name: string; color: string; job: string; provider_id: string; model: string; effort: string;
   network: number; browser: number; pinned: number; hidden: number; section: string; shape: string; avatar: number;
-  is_primary: number; notifications: number; auto_review: number; label: string; timezone: string;
+  is_primary: number; notifications: number; auto_review: number; label: string; timezone: string; read_at?: number;
   running: boolean; queued: number; attention: boolean; unread: boolean; preview: string; lastTs: number;
 };
 export type Provider = { id: string; name: string; kind: string; base_url: string | null; hasKey: boolean };
@@ -22,8 +22,10 @@ export type Team = { name: string; group: string; about: string; bots: { name: s
 export type Settings = {
   about_you: string; theme: "dark" | "light" | "system"; accent: "bot" | "neutral"; daily_cap_usd: number; model_prices: Record<string, { input: number; output: number }>; rollover_tokens: number;
   review_rules: { mode: "allow" | "ask"; text: string }[];
+  /** The clock routines keep when a Bot has none of its own; "" follows the Mac's, which is `mac_timezone`. */
+  timezone: string; mac_timezone: string;
 };
-export type GroupChat = { id: string; name: string; memberIds: string[]; running: boolean; preview: string; lastTs: number; unread: boolean };
+export type GroupChat = { id: string; name: string; memberIds: string[]; running: boolean; preview: string; lastTs: number; unread: boolean; read_at?: number };
 export type State = {
   groups: GroupChat[];
   bots: Bot[]; providers: Provider[]; skills: Skill[]; connectors: Connector[]; templates: Template[]; teams: Team[];

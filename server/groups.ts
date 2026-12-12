@@ -29,6 +29,17 @@ export function createGroup(name: string, botIds: string[]): string {
   for (const b of botIds) run("INSERT INTO group_members (group_id, bot_id, last_seen) VALUES (?, ?, ?)", id, b, Date.now());
   return id;
 }
+/** Changes who is in a group. Bots that stay keep their place in the conversation; a Bot that leaves gets no more
+ *  of its turns, and one that joins reads the recent chat the first time it is addressed. */
+export function setMembers(id: string, botIds: string[]) {
+  const now = new Set(botIds);
+  for (const b of membersOf(id)) {
+    if (now.has(b.id)) continue;
+    run("DELETE FROM group_members WHERE group_id = ? AND bot_id = ?", id, b.id);
+  }
+  const have = new Set(membersOf(id).map((b) => b.id));
+  for (const b of botIds) if (!have.has(b)) run("INSERT INTO group_members (group_id, bot_id, last_seen) VALUES (?, ?, 0)", id, b);
+}
 export function deleteGroup(id: string) {
   for (const b of membersOf(id)) stopBot(b.id);
   run("DELETE FROM history WHERE conv_id IN (SELECT id FROM conversations WHERE group_id = ?)", id);
@@ -38,12 +49,13 @@ export function deleteGroup(id: string) {
 }
 
 /** The user wrote in the group. */
-export function postToGroup(groupId: string, text: string) {
+export function postToGroup(groupId: string, text: string, files: string[] = []) {
   const group = get<Group>("SELECT * FROM groups WHERE id = ?", groupId);
   if (!group) throw new Error("no such group");
   const members = membersOf(groupId);
   if (!members.length) throw new Error("This group has no Bots left.");
-  addItem("", null, "user", { text, origin: "chat" }, groupId);
+  // Files sent to a group are in the workspace's uploads folder, where every Bot in it can open them.
+  addItem("", null, "user", files.length ? { text, origin: "chat", files } : { text, origin: "chat" }, groupId);
   run("UPDATE groups SET read_at = ? WHERE id = ?", Date.now(), groupId);
   turns.set(groupId, 0);
   const targets = /@everyone\b/i.test(text) ? members : mentioned(text, members);
@@ -55,7 +67,11 @@ function wake(group: Group, bot: BotRow, origin: "chat" | "bot", from?: string) 
   const seen = get<{ last_seen: number }>("SELECT last_seen FROM group_members WHERE group_id = ? AND bot_id = ?", group.id, bot.id)?.last_seen ?? 0;
   const names = new Map(members.map((m) => [m.id, m.name.trim()]));
   const lines = all("SELECT bot_id, kind, data, ts FROM items WHERE group_id = ? AND ts > ? AND kind IN ('user', 'assistant') AND bot_id != ? ORDER BY ts, rowid", group.id, seen, bot.id)
-    .slice(-40).map((i) => `${i.bot_id ? names.get(i.bot_id) ?? "A Bot that has left" : "User"}: ${String(JSON.parse(i.data).text).slice(0, 6000)}`);
+    .slice(-40).map((i) => {
+      const d = JSON.parse(i.data);
+      const sent = Array.isArray(d.files) && d.files.length ? `\n  [Attached, in the workspace: ${d.files.join(", ")}]` : "";
+      return `${i.bot_id ? names.get(i.bot_id) ?? "A Bot that has left" : "User"}: ${String(d.text).slice(0, 6000)}${sent}`;
+    });
   run("UPDATE group_members SET last_seen = ? WHERE group_id = ? AND bot_id = ?", Date.now(), group.id, bot.id);
   const others = members.filter((m) => m.id !== bot.id).map((m) => `@${handle(m)}`).join(", ");
   const text =

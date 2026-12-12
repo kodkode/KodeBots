@@ -171,9 +171,10 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 /** `hint` is the language of the last thing said in the call ("he" or "en"), for words too short to tell by sound. */
 export async function transcribe(samples: Float32Array, hint: string): Promise<{ text: string; language: string } | null> {
   const body = wav(samples);
+  const only = voicePrefs().language;
   for (let tries = 0; tries < 2; tries++) {
     try {
-      const res = await fetch(`/api/speech/transcribe?hint=${hint}`, { method: "POST", headers: { "content-type": "audio/wav" }, body });
+      const res = await fetch(`/api/speech/transcribe?hint=${hint}${only ? `&only=${only}` : ""}`, { method: "POST", headers: { "content-type": "audio/wav" }, body });
       if (res.ok) {
         const a = await res.json();
         return { text: String(a.text ?? ""), language: String(a.language ?? "") };
@@ -183,6 +184,21 @@ export async function transcribe(samples: Float32Array, hint: string): Promise<{
   }
   return null;
 }
+/** How voice chat sounds and listens on this device: the English voice, how fast replies are read, and the
+ *  language you speak ("" lets the Mac tell Hebrew from English by itself). */
+export const VOICES: [string, string][] = [["af_heart", "Heart"], ["af_bella", "Bella"], ["af_nicole", "Nicole"], ["af_sarah", "Sarah"], ["am_michael", "Michael"], ["am_fenrir", "Fenrir"], ["bf_emma", "Emma (British)"], ["bm_george", "George (British)"]];
+export type VoicePrefs = { voice: string; speed: number; language: "" | "he" | "en" };
+export function voicePrefs(): VoicePrefs {
+  let p: Partial<VoicePrefs> = {};
+  try { p = JSON.parse(localStorage.getItem("botclaw.voice") ?? "{}"); } catch { /* defaults */ }
+  return {
+    voice: VOICES.some(([id]) => id === p.voice) ? p.voice! : "af_heart",
+    speed: typeof p.speed === "number" && p.speed >= 0.7 && p.speed <= 1.5 ? p.speed : 1,
+    language: p.language === "he" || p.language === "en" ? p.language : "",
+  };
+}
+export function saveVoicePrefs(p: VoicePrefs) { try { localStorage.setItem("botclaw.voice", JSON.stringify(p)); } catch { /* not kept */ } }
+
 /** "he" for text mostly in Hebrew letters, otherwise "en". */
 export const languageOf = (text: string) => ((text.match(/[\u0590-\u05FF]/g) ?? []).length >= (text.match(/[A-Za-z]/g) ?? []).length && /[\u0590-\u05FF]/.test(text) ? "he" : "en");
 
@@ -276,7 +292,7 @@ async function fetchSpeech(text: string): Promise<AudioBuffer | null> {
   const ctx = voiceAudio();
   for (let tries = 0; tries < 2; tries++) {
     try {
-      const res = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+      const res = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, voice: voicePrefs().voice, speed: voicePrefs().speed }) });
       if (res.ok) return await ctx.decodeAudioData(await res.arrayBuffer());
     } catch { /* tried again below */ }
     if (tries === 0) await sleep(400);

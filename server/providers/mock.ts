@@ -80,6 +80,10 @@ export function mockAdapter(): ProviderAdapter {
           : /^key (\w+)/i.test(ask) ? { name: "browser_key", input: { key: /^key (\w+)/i.exec(ask)![1] } }
           : /^read page$/i.test(ask) ? { name: "browser_read", input: {} }
           : /^sign in$/i.test(ask) ? { name: "browser_sign_in", input: {} }
+          : /^ask (.+)/i.test(ask) ? { name: "ask_user", input: { question: /^ask (.+)/i.exec(ask)![1], options: ["Send it now", "Review first", "Skip this week"] } }
+          : /^suggest$/i.test(ask) ? { name: "suggest_routine", input: { name: "Weekly pipeline digest", prompt: "Summarise the week's pipeline and save it as a Page.", schedule: { type: "daily", time: "08:00" }, why: "You ask for this every Monday." } }
+          : /^send (\S+)/i.test(ask) ? { name: "send_file", input: { path: /^send (\S+)/i.exec(ask)![1], note: "The file you asked for." } }
+          : /^write (\S+) (.+)/i.test(ask) ? { name: "write_file", input: { path: /^write (\S+) (.+)/i.exec(ask)![1], content: /^write (\S+) (.+)/i.exec(ask)![2] } }
           : /^connectors$/i.test(ask) ? { name: "connector_list_tools", input: {} }
           : /^tools (.+)/i.test(ask) ? { name: "connector_list_tools", input: { connector: /^tools (.+)/i.exec(ask)![1] } }
           : /^call (\S+) (\S+) ?(.*)/i.test(ask) ? (() => {

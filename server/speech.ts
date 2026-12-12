@@ -42,10 +42,10 @@ function thread(): Worker {
 export function warmSpeech() { thread().postMessage({ warm: true }); }
 
 /** The text spoken, as a 16-bit WAV file. The thread does one at a time, in the order asked. */
-export function speak(text: string, voice: Voice): Promise<Buffer> {
+export function speak(text: string, voice: Voice, speed = 1): Promise<Buffer> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject });
-    thread().postMessage({ id, text, voice });
+    thread().postMessage({ id, text, voice, speed });
   });
 }

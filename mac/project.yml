@@ -25,6 +25,10 @@ targets:
         NSLocalNetworkUsageDescription: Used to show the KodeBots that runs on another Mac on your network, once you pair with it.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # kodebots://app/v1/prompt?id=<bot id>&text=<message> puts a message in a Bot's box, unsent.
+        CFBundleURLTypes:
+          - CFBundleURLName: app.botclaw.mac.link
+            CFBundleURLSchemes: [kodebots]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.mac

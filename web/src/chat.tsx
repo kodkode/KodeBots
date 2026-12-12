@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
-import { Pictures, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
+import { FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
-import { MicListener, ReplyReader, Speaker, languageOf, transcribe, voiceAudio } from "./voice.ts";
+import { MicListener, ReplyReader, Speaker, VOICES, languageOf, saveVoicePrefs, transcribe, voiceAudio, voicePrefs } from "./voice.ts";
 import { useStream } from "./stream.ts";
 
 const TOOL_LABEL: Record<string, string> = {
@@ -11,6 +11,8 @@ const TOOL_LABEL: Record<string, string> = {
   create_routine: "Created a routine", browser_open: "Opened a page", browser_read: "Read the page", browser_click: "Clicked",
   browser_type: "Typed", browser_sign_in: "Signed in", browser_key: "Pressed a key", browser_back: "Went back", connector_list_tools: "Checked a connector",
   connector_call: "Used a connector", message_bot: "Messaged a Bot", page_save: "Wrote a Page", page_read: "Read a Page",
+  ask_user: "Asked you", suggest_routine: "Suggested a routine", send_file: "Sent a file", list_routines: "Looked at its routines",
+  update_routine: "Changed a routine", set_notifications: "Changed its notifications",
 };
 const DECIDED: Record<string, string> = { once: "Allowed", always: "Always allowed", deny: "Denied", expired: "Expired", stopped: "Stopped", auto: "Auto-approved" };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -64,6 +66,83 @@ function StepGroupView({ steps, bot, onError, openPages }: StepProps) {
   );
 }
 
+/** Things asked of the chat on screen from elsewhere in the app (a shortcut, a menu, a link). */
+export const ask = {
+  find: () => window.dispatchEvent(new CustomEvent("botclaw-find")),
+  /** Put text in the message box of the open chat. `quote` adds it as a quotation to what is there; without it the
+   *  text goes in only if the box is empty. */
+  prefill: (text: string, o: { chat?: string; quote?: boolean } = {}) => window.dispatchEvent(new CustomEvent("botclaw-prefill", { detail: { text, ...o } })),
+  members: () => window.dispatchEvent(new CustomEvent("botclaw-members")),
+};
+export function useAsked<T = undefined>(name: "find" | "prefill" | "members", then: (detail: T) => void) {
+  const ref = useRef(then); ref.current = then;
+  useEffect(() => {
+    const on = (e: Event) => ref.current((e as CustomEvent).detail);
+    window.addEventListener("botclaw-" + name, on);
+    return () => window.removeEventListener("botclaw-" + name, on);
+  }, [name]);
+}
+export type Prefill = { text: string; chat?: string; quote?: boolean };
+/** What the message box holds after a prefill, or null to leave it alone. */
+export const prefilled = (draft: string, p: Prefill) =>
+  p.quote ? (draft.trim() ? draft.replace(/\s+$/, "") + "\n\n" : "") + p.text.trim().split("\n").map((l) => "> " + l).join("\n") + "\n\n" : draft.trim() ? null : p.text;
+
+/** Find in the chat on screen (⌘F). Matches are marked where they are; Enter and the arrows step through them,
+ *  starting from the newest. It reads what is drawn, so it finds what you can see. */
+export function FindBar({ scroller, stick, stamp, more, loadAll, onClose }: {
+  scroller: React.RefObject<HTMLDivElement | null>; stick: React.MutableRefObject<boolean>; stamp: unknown;
+  more?: boolean; loadAll?: () => Promise<void>; onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [at, setAt] = useState(0);
+  const [count, setCount] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const ranges = useRef<Range[]>([]);
+  const lastQ = useRef("");
+  const input = useRef<HTMLInputElement>(null);
+  const marks = (CSS as any).highlights as Map<string, unknown> | undefined, Mark = (window as any).Highlight;
+  useAsked("find", () => { input.current?.focus(); input.current?.select(); });
+  useEffect(() => {
+    const needle = q.trim().toLowerCase(), root = scroller.current, found: Range[] = [];
+    if (root && needle) {
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n && found.length < 3000; n = walk.nextNode()) {
+        const text = n.nodeValue!.toLowerCase();
+        let i = text.indexOf(needle);
+        if (i < 0 || (n.parentElement as any)?.checkVisibility?.({ contentVisibilityAuto: true, visibilityProperty: true }) === false) continue;
+        for (; i >= 0; i = text.indexOf(needle, i + needle.length)) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + needle.length); found.push(r); }
+      }
+    }
+    ranges.current = found;
+    setCount(found.length);
+    const fresh = lastQ.current !== needle, last = Math.max(0, found.length - 1);
+    lastQ.current = needle;
+    setAt((cur) => (fresh ? last : Math.min(cur, last)));
+    if (marks && Mark) { if (found.length) marks.set("find", new Mark(...found)); else marks.delete("find"); }
+  }, [q, stamp]); // eslint-disable-line
+  useEffect(() => {
+    const r = ranges.current[at];
+    if (marks && Mark) { if (r) marks.set("find-current", new Mark(r)); else marks.delete("find-current"); }
+    if (!r) return;
+    stick.current = false;
+    (r.startContainer.parentElement as HTMLElement | null)?.scrollIntoView({ block: "center" });
+  }, [at, count, q]); // eslint-disable-line
+  useEffect(() => () => { marks?.delete("find"); marks?.delete("find-current"); }, []); // eslint-disable-line
+  const step = (by: number) => { if (count) setAt((i) => (i + by + count) % count); };
+  return (
+    <div className="findbar" role="search">
+      <Icon name="search" size={14} />
+      <input ref={input} autoFocus value={q} placeholder="Find in this chat" aria-label="Find in this chat" onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } else if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? 1 : -1); } }} />
+      <span className="muted small find-count" role="status">{q.trim() ? (count ? `${at + 1} of ${count}` : "No matches") : ""}</span>
+      {more && loadAll && <button className="link small" disabled={loading} onClick={() => { setLoading(true); void loadAll().finally(() => setLoading(false)); }} title="Only the newest part of this chat is loaded">{loading ? "Loading…" : "Search earlier messages too"}</button>}
+      <button className="round quiet" disabled={!count} onClick={() => step(-1)} aria-label="Previous match" title="Previous (Enter)"><Icon name="up" size={15} /></button>
+      <button className="round quiet" disabled={!count} onClick={() => step(1)} aria-label="Next match" title="Next (⇧Enter)"><Icon name="down" size={15} /></button>
+      <button className="round quiet" onClick={onClose} aria-label="Close find" title="Close (Esc)"><Icon name="x" size={15} /></button>
+    </div>
+  );
+}
+
 /** After a search: scroll the found message into the middle and mark it for a moment. */
 export function useFocusItem(scroller: React.RefObject<HTMLDivElement | null>, stick: React.MutableRefObject<boolean>, focus: string | null | undefined, ready: unknown, done?: () => void) {
   useEffect(() => {
@@ -94,10 +173,17 @@ function Actions({ item, onReply, onError }: { item: Item; onReply?: (item: Item
       <span className="msg-actions" role="toolbar" aria-label="Message actions">
         {REACTIONS.map((r) => <button key={r} className={item.data.reaction === r ? "on" : ""} onClick={() => react(item.data.reaction === r ? null : r)} aria-label={`React ${r}`}>{r}</button>)}
         {onReply && <button onClick={() => onReply(item)} aria-label="Reply" title="Reply"><Icon name="reply" size={14} /></button>}
+        <CopyButton text={String(item.data.text ?? "")} />
       </span>
       {item.data.reaction && <button className="reaction" onClick={() => react(null)} title="Remove reaction">{item.data.reaction}</button>}
     </>
   );
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  if (!text) return null;
+  return <button onClick={() => { void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }); }} aria-label="Copy message" title={done ? "Copied" : "Copy"}><Icon name={done ? "check" : "copy"} size={14} /></button>;
 }
 
 /** A voice memo from a Bot: its words, spoken in the Mac's natural voice when played (the speech route makes the
@@ -186,7 +272,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
           {d.via && <div className="tag via">via {d.via}</div>}
           {withMentions(d.text)}
           {d.files?.some(isImageName) && <Pictures paths={d.files.filter(isImageName)} />}
-          {d.files?.some((f: string) => !isImageName(f)) && <div className="filecards">{d.files.filter((f: string) => !isImageName(f)).map((f: string) => <span className="filecard" key={f}><span className="filecard-icon"><Icon name="file" size={15} /></span>{f.replace(/^uploads\/[a-z0-9]+-/, "")}</span>)}</div>}
+          {d.files?.some((f: string) => !isImageName(f)) && <div className="filecards">{d.files.filter((f: string) => !isImageName(f)).map((f: string) => <FileCard key={f} path={f} name={f.replace(/^uploads\/[a-z0-9]+-/, "")} />)}</div>}
         </div>
       );
     case "assistant":
@@ -243,6 +329,16 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
     }
     case "secure_form":
       return <SecureForm item={item} onError={onError} />;
+    case "question":
+      return <Question item={item} onError={onError} />;
+    case "suggestion":
+      return <Suggested item={item} onError={onError} />;
+    case "file":
+      return isImageName(d.path)
+        ? <div data-item={item.id}>{d.note && <div className="msg bot">{d.note}</div>}<Pictures paths={[d.path]} /></div>
+        : <div className="filecards sent" data-item={item.id}><FileCard path={d.path} name={d.name} size={d.size} note={d.note} /></div>;
+    case "call":
+      return <CallCard item={item} bot={bot} />;
     case "divider":
       return <div className="divider">{d.text}</div>;
     case "error":
@@ -250,6 +346,83 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
     default:
       return null;
   }
+}
+
+/** A file in the chat: its name and size, opened by a click. */
+function FileCard({ path, name, size, note }: { path: string; name: string; size?: number; note?: string }) {
+  const [open, setOpen] = useState(false);
+  const kind = (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? "file").toUpperCase();
+  return (
+    <>
+      <button type="button" className="filecard" onClick={() => setOpen(true)} title={`Open ${path}`}>
+        <span className="filecard-icon"><Icon name="file" size={15} /></span>
+        <span className="filecard-text"><span className="filecard-name">{name}</span><span className="muted small">{[kind, size != null ? fileSize(size) : "", note].filter(Boolean).join(" · ")}</span></span>
+      </button>
+      {open && <FilePreview path={path} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** A question from a Bot with its choices as lettered buttons. Typing an answer in the message box works too. */
+function Question({ item, onError }: { item: Item; onError: (m: string) => void }) {
+  const d = item.data;
+  const [busy, setBusy] = useState(false);
+  if (d.status !== "pending") {
+    return <div className={"decided " + (d.status === "answered" ? "once" : "closed")} data-item={item.id}><span>{d.status === "answered" ? "Answered" : "Question closed"}</span> · {d.text}{d.status === "answered" ? <code>{d.answer}</code> : null}</div>;
+  }
+  const answer = (a: string) => { setBusy(true); api("POST", `/api/questions/${item.id}`, { answer: a }).catch((e) => onError(e.message)).finally(() => setBusy(false)); };
+  return (
+    <div className="card question" data-item={item.id}>
+      <div className="card-label">Question</div>
+      <div className="card-title">{d.text}</div>
+      <div className="options">
+        {(d.options as string[]).map((o, i) => (
+          <button key={i} disabled={busy} onClick={() => answer(o)}><span className="option-letter">{String.fromCharCode(65 + i)}</span><span>{o}</span></button>
+        ))}
+      </div>
+      <div className="muted small">Or type your own answer below.</div>
+    </div>
+  );
+}
+
+/** A routine the Bot suggests. It becomes a routine only when you choose Add. */
+function Suggested({ item, onError }: { item: Item; onError: (m: string) => void }) {
+  const d = item.data;
+  const [busy, setBusy] = useState(false);
+  if (d.status !== "pending") {
+    return <div className={"decided " + (d.status === "added" ? "once" : "deny")} data-item={item.id}><span>{d.status === "added" ? "Routine added" : "Suggestion dismissed"}</span> · {d.name}<code>{d.scheduleText}</code></div>;
+  }
+  const decide = (add: boolean) => { setBusy(true); api("POST", `/api/suggestions/${item.id}`, { add }).catch((e) => onError(e.message)).finally(() => setBusy(false)); };
+  return (
+    <div className="card suggested" data-item={item.id}>
+      <div className="card-label">Suggested routine</div>
+      <div className="card-title">{d.name}</div>
+      <div className="card-reason"><Icon name="clock" size={13} /> {cap(String(d.scheduleText ?? ""))}</div>
+      {d.why && <div className="card-reason">{d.why}</div>}
+      <details className="card-more"><summary>What it would do</summary><pre className="card-detail">{d.prompt}</pre></details>
+      <div className="row">
+        <button className="primary" disabled={busy} onClick={() => decide(true)}>Add</button>
+        <button disabled={busy} onClick={() => decide(false)}>Dismiss</button>
+      </div>
+    </div>
+  );
+}
+
+const callLength = (s: number) => (s < 60 ? `${s} sec` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} sec` : ""}`);
+/** A voice chat that ended: how long it lasted, and what was said if you open it. */
+function CallCard({ item, bot }: { item: Item; bot: Bot }) {
+  const d = item.data;
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="card call" data-item={item.id}>
+      <div className="call-head">
+        <span className="call-icon"><Icon name="phone" size={15} /></span>
+        <span className="call-text"><strong>Voice chat</strong><span className="muted small">{callLength(d.seconds)} · {timeLabel(item.ts)}</span></span>
+        <button onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Hide transcript" : "Show transcript"}</button>
+      </div>
+      {open && <div className="call-lines">{(d.lines as { who: string; text: string }[]).map((l, i) => <p key={i}><strong>{l.who === "you" ? "You" : bot.name.trim()}</strong> {l.text}</p>)}</div>}
+    </div>
+  );
 }
 
 // Asks for a login without the Bot seeing it: what is typed here goes to the app and straight into the page.
@@ -291,6 +464,13 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
   /** Who hears you: the Mac's models, or the browser while they are not ready. Null while the Mac gets ready. */
   const [hearing, setHearing] = useState<"mac" | "browser" | null>(null);
   const [writing, setWriting] = useState(false);
+  const [lines, setLines] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const [prefs, setPrefs] = useState(voicePrefs);
+  const change = (p: Partial<typeof prefs>) => { const next = { ...prefs, ...p }; setPrefs(next); saveVoicePrefs(next); };
+  /** When this call began: what was said since then is its transcript, and its card when you hang up. */
+  const started = useRef(Date.now());
+  const said = useMemo(() => detail.items.filter((i) => i.ts >= started.current && ((i.kind === "user" && i.data.spoken) || i.kind === "assistant") && i.data.text), [detail.items]);
   const recog = useRef<any>(null);
   const mic = useRef<MicListener | null>(null);
   const alive = useRef(true);
@@ -353,7 +533,8 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
     if (hearingRef.current !== "browser" || !Speech) return;
     try { recog.current?.abort(); } catch {}
     const r = new Speech();
-    r.continuous = false; r.interimResults = false; r.lang = navigator.language;
+    const chosen = voicePrefs().language;
+    r.continuous = false; r.interimResults = false; r.lang = chosen === "he" ? "he-IL" : chosen === "en" ? "en-US" : navigator.language;
     r.onresult = (e: any) => { if (phaseRef.current === "listening") send([...e.results].map((x: any) => x[0].transcript).join(" ")); };
     // "?voicetest" keeps the voice bar open without a microphone, so the loop can be checked with botclawVoiceSay().
     const testing = location.search.includes("voicetest");
@@ -411,6 +592,8 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
       speaker.current.stop();
       if ("speechSynthesis" in window) speechSynthesis.cancel();
       delete (window as any).botclawVoiceSay;
+      // Hanging up leaves a "Voice chat" card in the chat, if anything was said.
+      api("POST", `/api/bots/${bot.id}/calls`, { started: started.current }).catch(() => {});
     };
   }, []); // eslint-disable-line
   useEffect(() => { if (phase === "listening" && !muted) listen(); else stopHearing(); }, [phase, muted]); // eslint-disable-line
@@ -442,11 +625,29 @@ function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail
   const hint = hearing === "mac" ? "Say something, in Hebrew or English. This Mac turns your speech into text; it is not sent anywhere."
     : hearing === "browser" ? "Say something. Your browser turns speech into text and may send the audio to its maker to do so." : "This Mac is loading its speech models. It takes a few seconds.";
   return (
-    <div className="voicebar" role="status">
-      <span className={"bob" + (phase === "listening" && !muted && hearing !== null ? "" : " still")}><Avatar bot={bot} size={30} /></span>
-      <span className="voice-text"><strong>Voice chat · {label}</strong><span className="muted small clamp1">{heard ? `You: ${heard}` : hint}</span></span>
-      <button onClick={() => setMuted((m) => !m)}>{muted ? "Unmute" : "Mute"}</button>
-      <button className="danger" onClick={onClose}>Hang up</button>
+    <div className="voicecall">
+      {settings && (
+        <div className="voice-settings">
+          <label>Voice<select value={prefs.voice} onChange={(e) => change({ voice: e.target.value })}>{VOICES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+          <label>Speed<select value={String(prefs.speed)} onChange={(e) => change({ speed: Number(e.target.value) })}>{[["0.8", "Slower"], ["1", "Normal"], ["1.15", "Faster"], ["1.3", "Fast"]].map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>
+          <label>Language<select value={prefs.language} onChange={(e) => change({ language: e.target.value as "" | "he" | "en" })}><option value="">Hebrew or English</option><option value="he">Hebrew</option><option value="en">English</option></select></label>
+          <span className="muted small">The voice is for English; Hebrew has its own. Changes apply from the next sentence.</span>
+        </div>
+      )}
+      {lines && (
+        <div className="voice-lines" aria-label="Transcript of this call">
+          {said.length === 0 ? <span className="muted small">Nothing has been said yet.</span>
+            : [...said].reverse().map((i) => <p key={i.id}><strong>{i.kind === "user" ? "You" : bot.name.trim()}</strong> {String(i.data.text)}</p>)}
+        </div>
+      )}
+      <div className="voicebar" role="status">
+        <span className={"bob" + (phase === "listening" && !muted && hearing !== null ? "" : " still")}><Avatar bot={bot} size={30} /></span>
+        <span className="voice-text"><strong>Voice chat · {label}</strong><span className="muted small clamp1">{heard ? `You: ${heard}` : hint}</span></span>
+        <button className={"round" + (lines ? " on" : "")} onClick={() => setLines((v) => !v)} aria-label={lines ? "Hide transcript" : "Show transcript"} title={lines ? "Hide transcript" : "Show transcript"} aria-pressed={lines}><Icon name="chat" size={15} /></button>
+        <button className={"round" + (settings ? " on" : "")} onClick={() => setSettings((v) => !v)} aria-label="Voice settings" title="Voice settings" aria-pressed={settings}><Icon name="gear" size={15} /></button>
+        <button onClick={() => setMuted((m) => !m)}>{muted ? "Unmute" : "Mute"}</button>
+        <button className="danger" onClick={onClose}>Hang up</button>
+      </div>
     </div>
   );
 }
@@ -502,13 +703,15 @@ const Transcript = memo(function Transcript({ bot, items, onError, openPages, on
   );
 }, (a, b) => a.items === b.items && a.bot.id === b.bot.id && a.onError === b.onError && a.openPages === b.openPages && a.onReply === b.onReply);
 
-export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, focus, onFocused, loadEarlier }: {
+export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, focus, onFocused, loadEarlier, loadAll }: {
   bot: Bot; detail: Detail; state: State;
   panel: PanelTab | null; setPanel: (p: PanelTab | null) => void; onError: (m: string) => void; refresh: () => Promise<void>;
-  focus?: string | null; onFocused?: () => void; loadEarlier: () => Promise<void>;
+  focus?: string | null; onFocused?: () => void; loadEarlier: () => Promise<void>; loadAll: () => Promise<void>;
 }) {
   // The message the next one answers, if any.
   const [replyTo, setReplyTo] = useState<Item | null>(null);
+  const [finding, setFinding] = useState(false);
+  useAsked("find", () => setFinding(true));
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
@@ -546,9 +749,11 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
         <span className="spacer right">
           <button className="pill" disabled={bot.running} onClick={() => api("POST", `/api/bots/${bot.id}/reset`, {}).then(refresh).catch((e) => onError(e.message))} title="Start a fresh conversation; memory carries over">New chat</button>
           <button className={"pill" + (panel === "pages" ? " on" : "")} onClick={() => setPanel(panel === "pages" ? null : "pages")}>Pages{detail.pages.length ? ` ${detail.pages.length}` : ""}</button>
+          <button className={"pill" + (panel === "library" ? " on" : "")} onClick={() => setPanel(panel === "library" ? null : "library")} title="Everything this Bot has made">Library</button>
           <button className={"round" + (panel === "computer" ? " on" : "")} onClick={() => setPanel(panel === "computer" ? null : "computer")} aria-label="Computer" title="Computer"><Icon name="monitor" /></button>
         </span>
       </header>
+      {finding && <FindBar scroller={scroller} stick={stick} stamp={detail.items} more={detail.more} loadAll={loadAll} onClose={() => { setFinding(false); input.current?.focus(); }} />}
 
       <div className="transcript" ref={scroller} onScroll={onScroll}>
         <div className="column">
@@ -588,6 +793,12 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
   const recog = useRef<any>(null);
 
   useEffect(() => { sessionStorage.setItem(`draft.${bot.id}`, draft); }, [draft, bot.id]);
+  useAsked<Prefill>("prefill", (p) => {
+    if (p.chat && p.chat !== bot.id) return;
+    const next = prefilled(draft, p);
+    if (next !== null) setDraft(next);
+    requestAnimationFrame(() => { const el = input.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+  });
   useAutoGrow(input, draft);
   useEffect(() => () => recog.current?.stop(), []);
 
@@ -698,7 +909,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
         <div className="composer">
           <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
-          <textarea ref={input} value={draft} rows={1} placeholder={`Message ${bot.name.trim()}`}
+          <textarea ref={input} value={draft} rows={1} placeholder={`Message ${bot.name.trim()}`} spellCheck={document.documentElement.dataset.spell !== "off"}
             onChange={(e) => onDraft(e.target.value, e.target.selectionStart)}
             onPaste={(e) => { const imgs = [...e.clipboardData.files]; if (imgs.length) { e.preventDefault(); void addFiles(imgs); } }}
             onKeyDown={(e) => {

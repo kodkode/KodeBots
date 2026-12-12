@@ -1,4 +1,4 @@
-import { all, get, run, uid } from "./db.ts";
+import { all, get, run, uid, zoneFor } from "./db.ts";
 import { isRunning, submit } from "./agent.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 
@@ -8,7 +8,7 @@ export type Routine = {
 };
 
 /** A Bot's time zone for its daily routines; "" is this Mac's. */
-export const zoneOf = (botId: string): string => get<{ timezone: string }>("SELECT timezone FROM bots WHERE id = ?", botId)?.timezone ?? "";
+export const zoneOf = (botId: string): string => zoneFor(get<{ timezone: string }>("SELECT timezone FROM bots WHERE id = ?", botId)?.timezone);
 
 /** After a Bot's time zone changes, its scheduled routines move to the new clock. */
 export function rescheduleBot(botId: string) {

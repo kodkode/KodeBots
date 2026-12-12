@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { all, get, run, uid } from "./db.ts";
+import { all, get, run, uid, zoneFor } from "./db.ts";
 import { resolveInWorkspace, runSandboxed, workspaceRoot } from "./sandbox.ts";
 import { nextRun, scheduleSchema, describeSchedule } from "./schedule.ts";
 import type { ToolSpec } from "./providers/types.ts";
@@ -9,6 +9,7 @@ import { tool } from "./tool-types.ts";
 import { BROWSER_TOOLS } from "./browser-tools.ts";
 import { CONNECTOR_TOOLS } from "./connector-tools.ts";
 import { TEAM_TOOLS } from "./team-tools.ts";
+import { CARD_TOOLS } from "./card-tools.ts";
 
 export type { BotRow } from "./tool-types.ts";
 
@@ -134,9 +135,9 @@ export const TOOLS = [
     run: async (i, ctx) => {
       run(
         "INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run) VALUES (?, ?, ?, ?, ?, 1, ?)",
-        uid(), ctx.bot.id, i.name, i.prompt, JSON.stringify(i.schedule), nextRun(i.schedule, Date.now(), ctx.bot.timezone),
+        uid(), ctx.bot.id, i.name, i.prompt, JSON.stringify(i.schedule), nextRun(i.schedule, Date.now(), zoneFor(ctx.bot.timezone)),
       );
-      return `Routine "${i.name}" created: ${describeSchedule(i.schedule, ctx.bot.timezone)}.`;
+      return `Routine "${i.name}" created: ${describeSchedule(i.schedule, zoneFor(ctx.bot.timezone))}.`;
     },
   }),
   tool({
@@ -156,6 +157,7 @@ export const TOOLS = [
   ...BROWSER_TOOLS,
   ...CONNECTOR_TOOLS,
   ...TEAM_TOOLS,
+  ...CARD_TOOLS,
 ];
 
 // Keep schemas to the plain subset every provider accepts: drop keywords some of them reject.

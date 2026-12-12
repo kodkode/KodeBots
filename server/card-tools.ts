@@ -1,0 +1,109 @@
+// Cards a Bot can put in the chat (as in Grok Bot): a question with choices, a routine it suggests, a file it
+// made. And the small things a person asks a Bot for in chat instead of opening settings: its routines and its
+// notifications.
+import fs from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import { all, get, run, zoneFor } from "./db.ts";
+import { resolveInWorkspace, workspaceRoot } from "./sandbox.ts";
+import { describeSchedule, nextRun, scheduleSchema, type Schedule } from "./schedule.ts";
+import { tool } from "./tool-types.ts";
+
+export const CARD_TOOLS = [
+  tool({
+    name: "ask_user",
+    description:
+      "Ask the person one question and show the possible answers as buttons (lettered A, B, C…). Use it when you " +
+      "need a choice from them before you can go on, and the choices are few and clear. They can also type their " +
+      "own answer. After calling it, end your turn: their answer arrives as their next message. Do not use it for " +
+      "permission to run a tool (the app asks for that itself), or for passwords and codes.",
+    input: z.object({
+      question: z.string().trim().min(1).max(600),
+      options: z.array(z.string().trim().min(1).max(160)).min(2).max(6).describe("The choices, each a few words"),
+    }),
+    summarize: (i) => i.question.slice(0, 80),
+    run: async (i, ctx) => {
+      ctx.post("question", { text: i.question, options: i.options, status: "pending" });
+      return "The question is in the chat with its choices as buttons. End your turn now and wait; the answer comes as the person's next message.";
+    },
+  }),
+  tool({
+    name: "suggest_routine",
+    description:
+      "Suggest a routine instead of creating it: the person sees a 'Suggested routine' card with Add and Dismiss. " +
+      "Use it when you notice recurring work you could take over and they have not asked for a routine. When they " +
+      "ask for one outright, use create_routine. Write the prompt to stand alone, as for create_routine.",
+    input: z.object({
+      name: z.string().trim().min(1).max(80), prompt: z.string().trim().min(1).max(20000), schedule: scheduleSchema,
+      why: z.string().trim().max(300).default("").describe("One line: what this would take off their plate"),
+    }),
+    summarize: (i) => `${i.name} — ${describeSchedule(i.schedule)}`,
+    run: async (i, ctx) => {
+      ctx.post("suggestion", { name: i.name, prompt: i.prompt, schedule: i.schedule, scheduleText: describeSchedule(i.schedule, zoneFor(ctx.bot.timezone)), why: i.why, status: "pending" });
+      return "Suggested. The card is in the chat; it becomes a routine only if the person chooses Add. Do not create it yourself.";
+    },
+  }),
+  tool({
+    name: "send_file",
+    description:
+      "Put a file from the workspace into the chat as a card the person can open (and find later in your Library). " +
+      "Use it for a finished result: a report, a spreadsheet, a document, an image. Path is relative to the workspace root.",
+    input: z.object({ path: z.string().min(1).max(400), note: z.string().trim().max(200).default("").describe("Optional: one line on what the file is") }),
+    summarize: (i) => i.path,
+    run: async (i, ctx) => {
+      const p = resolveInWorkspace(i.path);
+      const st = fs.statSync(p);
+      if (!st.isFile()) return "That is a folder, not a file.";
+      const rel = path.relative(fs.realpathSync(workspaceRoot), p);
+      ctx.post("file", { path: rel, name: path.basename(rel), size: st.size, note: i.note });
+      return `Sent ${rel} to the chat as a file card.`;
+    },
+  }),
+  tool({
+    name: "list_routines",
+    description: "List this Bot's own routines: name, when each runs, whether it is paused, and its instruction.",
+    input: z.object({}),
+    summarize: () => "",
+    run: async (_i, ctx) => all("SELECT * FROM routines WHERE bot_id = ? ORDER BY rowid", ctx.bot.id).map((r) =>
+      `${r.name}${r.enabled ? "" : " (paused)"} — ${r.kind === "schedule" ? describeSchedule(JSON.parse(r.schedule) as Schedule, zoneFor(ctx.bot.timezone)) : `started by ${r.kind}`}\n  ${String(r.prompt).slice(0, 600)}`).join("\n\n") || "(no routines yet)",
+  }),
+  tool({
+    name: "update_routine",
+    description:
+      "Change one of this Bot's own routines, found by its current name: its name, its instruction, its schedule, or " +
+      "whether it is paused. Give only what should change. The person approves each change. Routines started by a " +
+      "webhook, an email or Slack keep their trigger; only their name, instruction and pause can change here.",
+    input: z.object({
+      routine: z.string().trim().min(1).max(80).describe("The routine's current name"),
+      name: z.string().trim().min(1).max(80).optional(), prompt: z.string().trim().min(1).max(20000).optional(),
+      schedule: scheduleSchema.optional(), paused: z.boolean().optional(),
+    }),
+    gate: (i) => ({
+      title: `change the routine “${i.routine}”`,
+      summary: [i.name && `New name: ${i.name}`, i.schedule && `When: ${describeSchedule(i.schedule)}`, i.paused !== undefined && (i.paused ? "Pause it" : "Resume it"), i.prompt && `New instruction:\n${i.prompt}`].filter(Boolean).join("\n") || "(nothing to change)",
+      review: false,
+    }),
+    summarize: (i) => i.routine,
+    run: async (i, ctx) => {
+      const r = get("SELECT * FROM routines WHERE bot_id = ? AND lower(name) = lower(?)", ctx.bot.id, i.routine);
+      if (!r) return `No routine named "${i.routine}". Use list_routines to see their names.`;
+      if (r.builtin) return "That routine is kept by the app (the daily check-in); the person changes it under the Bot's details.";
+      const schedule = r.kind === "schedule" && i.schedule ? i.schedule : (JSON.parse(r.schedule) as Schedule);
+      const enabled = i.paused === undefined ? !!r.enabled : !i.paused;
+      run("UPDATE routines SET name = ?, prompt = ?, schedule = ?, enabled = ?, next_run = ? WHERE id = ?",
+        i.name ?? r.name, i.prompt ?? r.prompt, JSON.stringify(schedule), enabled ? 1 : 0,
+        r.kind === "schedule" && enabled ? nextRun(schedule, Date.now(), zoneFor(ctx.bot.timezone)) : null, r.id);
+      return `Routine "${i.name ?? r.name}" updated${r.kind === "schedule" ? `: ${describeSchedule(schedule, zoneFor(ctx.bot.timezone))}` : ""}${enabled ? "" : " (paused)"}.`;
+    },
+  }),
+  tool({
+    name: "set_notifications",
+    description: "Turn this Bot's notifications to the person on or off, when they ask for that. With them off, the person is not alerted when you finish or wait for them.",
+    input: z.object({ on: z.boolean() }),
+    summarize: (i) => (i.on ? "on" : "off"),
+    run: async (i, ctx) => {
+      run("UPDATE bots SET notifications = ? WHERE id = ?", i.on ? 1 : 0, ctx.bot.id);
+      return `Notifications are now ${i.on ? "on" : "off"} for this Bot.`;
+    },
+  }),
+];

@@ -11,6 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    // kodebots:// links (see MainWindowController.openLink).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { main?.openLink(url) }
+    }
+
     // Clicking the Dock icon brings the window back after it was closed.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         main?.showWindow(nil)
@@ -24,7 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum MainMenu {
-    // No item here uses ⌘K, ⌘B or ⌘I: the page handles those itself, and a menu shortcut would swallow them.
+    // No item here uses the page's own shortcuts (⌘K, ⌘B, ⌘I, ⌘N, ⌘F, ⌘L, ⌘/, ⌘, and the rest in its ⌘/ list):
+    // the page handles those itself, and a menu shortcut would swallow them.
     static func build() -> NSMenu {
         let name = "KodeBots"
         let bar = NSMenu()
