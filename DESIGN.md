@@ -357,3 +357,13 @@ A watch that pauses itself (a number there changes at every check) reads "paused
 routine switched off, shows the reason in the warning colour where the last check is shown, and leaves one grey
 line in the Bot's chat, so it is not found out days later.
 
+Fourteenth pass (2026-12-13): a watch asked for in chat
+
+Seen for this pass: the same text of xAI's "Routine triggers" page as for the thirteenth pass (you ask the Bot and
+it sets the watch up); no screenshot of that conversation. So nothing new was drawn: the request is an ordinary
+approval card, titled "Watch a web page" or "Watch <app>", with the name, when it runs, the address and the
+instruction in the card's grey box, in that order so the instruction is not cut off on the phone. The step in the
+chat reads "Set up a watch". One thing is new in the card: when only the Mac may allow it (a watch on a connected
+app), the iPhone's card has no "Allow once", only "Deny", and its small grey line reads "To allow this, answer on
+the Mac", in the place where "To always allow this, answer on the Mac" stands on other cards.
+

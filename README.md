@@ -258,6 +258,41 @@ card before you answer (OpenRouter prices some models per picture and others per
 Left out on purpose, on the owner's word (December 12): CarPlay and an iPad layout ("maybe in the future"), and
 voice chat (below).
 
+Built (December 13, Grok Bot features, round 10):
+- A Bot can set up a watch when you ask it in chat (`server/watch-tools.ts`, the `create_watch` tool), as in Grok
+  Bot: "tell me when this page shows it back in stock", "watch my inbox for invoices". It is the same watch as in
+  round 9, made through the same code as the routine form (`addWatch` in `server/watch.ts`), so the limits are
+  the same: public pages only, every 15 minutes at the most, 5 pages; an app every 10 minutes at the most.
+  - A card comes first, for every watch: there is no "always allow" for it. The card shows the whole address
+    (query included), when it runs, and what the Bot will be told each time.
+  - Nothing is fetched before you allow the card. An address that plainly names this Mac is refused before any card.
+  - A watch on a connected app calls that app afterwards with no card. So it needs a tool the Bot is already
+    always allowed to use, and its card can be allowed on the Mac only: on the iPhone it shows Deny and "To allow
+    this, answer on the Mac" (the server refuses a phone's "allow" too). This is a new kind of card, `macOnly`,
+    for anything that sets up something that then runs unattended.
+  - Only in the Bot's own chat, when you ask. In a run started by a routine, a watch, a webhook or another Bot,
+    and in a group chat, the tool refuses in words: text on a watched page cannot ask for another watch.
+  - `list_routines` now tells the Bot what a watch watches; `update_routine` can rename, reword and pause one.
+  - One tool was added and one description changed, so each Bot starts a new conversation at its next message
+    (memory carries over). No live Bot had talked since round 8's tool change, so it is still one restart, not two.
+Tested in round 10, on the test copy with the test model (it calls the tool when told `use create_watch {…}`), the
+Mac interface and the iPhone 18 Pro simulator:
+- A page watch asked for in chat: the card showed the name, when it runs, the whole address and the instruction;
+  the test page got no request before the card was answered and one after; allowed, the watch was there with no
+  runs. Denied: nothing saved. Allowed from the iPhone's card ("Allow once", "Deny", "This one asks every time"):
+  the watch was created.
+- Refused with the reason and no card: this Mac's address, localhost, 12 and 5 minutes, a file address, an app
+  that is not connected, an app tool the Bot is not always allowed to use.
+- An app watch: the Mac's card had "Allow once" and "Deny" and no "Always allow"; the iPhone's card had only
+  "Deny" and the line about the Mac; allowed on the Mac, the watch was there.
+- The same request in a run a routine started: refused in words, nothing set up.
+- `list_routines` listed both watches with what they watch.
+- Two test Bots each got exactly one "tools were updated" divider, however many messages followed.
+- The security check passed in full with two new cases (a phone cannot allow an app watch's card, only deny it;
+  a watch card offers no standing permission, this Mac's address gets no card, an unasked run sets up nothing).
+Not tested in round 10: a real model choosing the tool from an ordinary sentence and filling it in well, and a
+real connected app.
+
 Built (December 13, Grok Bot features, round 9):
 - A routine can watch a web page or a connected app and run when something new shows up there (`server/watch.ts`),
   Grok Bot's "Watch an app or web page". In a routine's "When to run", choose "When a web page or an app shows
@@ -344,9 +379,8 @@ a test-only host name, `BOTCLAW_WATCH_TEST`, under which a watch's minutes pass 
 Not tested in round 9: a real connected app such as Gmail,
 a real model acting on what was found, and the form in the real Mac app window (it was the same page in the
 test browser).
-Different from Grok Bot, or not built: there you ask the Bot in chat and it sets the watch up; here you set it up
-in the routine form (a chat tool would have restarted every Bot's conversation a second time in two days; it can
-come with the next tool change). One routine watches one page or one thing in an app, not three. No "describe
+Different from Grok Bot, or not built: in round 9 a watch was set up in the routine form only; asking the Bot in
+chat came in round 10 (above). One routine watches one page or one thing in an app, not three. No "describe
 what counts" judged by a model at each check: the words filter instead, and the Bot's own instruction decides
 what to do with what is new.
 

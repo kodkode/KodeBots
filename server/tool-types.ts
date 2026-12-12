@@ -16,6 +16,8 @@ export type DraftField = { key: string; label: string; value: string; long: bool
 export type ApprovalRequest = {
   title: string; summary: string; rule?: { kind: string; pattern: string }; review?: boolean;
   draft?: DraftField[]; edits?: Record<string, string>; app?: string;
+  /** Allowed on the Mac only: a paired phone sees the card and can deny it, never allow it. */
+  macOnly?: boolean;
   /** The Page a draft was saved as, when the user kept it instead of sending it. */
   saved?: string;
 };

@@ -9,7 +9,7 @@ import { DATA_DIR, WORKSPACE, all, db, get, getKey, getSetting, run, setKey, set
 import { libraryOf, pinInLibrary } from "./library.ts";
 import { capDollars, customPriced, spentToday } from "./costs.ts";
 import { TEAMS, TEMPLATES } from "./templates.ts";
-import { REACTIONS, addItem, answerPhoneRequest, anyRunning, bus, changeItem, claimPhoneRequest, openPhoneRequests, isRunning, newConversation, queued, resolveApproval, resolveSecureForm, setReaction, stopBot, submit } from "./agent.ts";
+import { REACTIONS, addItem, answerPhoneRequest, anyRunning, bus, changeItem, claimPhoneRequest, openPhoneRequests, isRunning, macOnlyApproval, newConversation, queued, resolveApproval, resolveSecureForm, setReaction, stopBot, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, setMembers, type Group } from "./groups.ts";
 import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
 import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
@@ -25,7 +25,7 @@ import { describeSchedule, nextRun, scheduleSchema, validZone } from "./schedule
 import { rescheduleBot, runRoutine, zoneOf, type Routine } from "./scheduler.ts";
 import { buttonsIn } from "../web/src/page-button.ts";
 import { triggerOf } from "./hooks.ts";
-import { MAX_PAGES, cleanWatch, describeWatch, firstLook, pagesWatched, resumed, sameTarget, testRun, watchOf, watchStatus } from "./watch.ts";
+import { addWatch, cleanWatch, describeWatch, firstLook, plannedWatch, resumed, sameTarget, testRun, watchOf, watchStatus } from "./watch.ts";
 import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
@@ -163,10 +163,9 @@ const CHECKIN_PROMPT = "Check in with me. Use team_overview to see what my other
 /** A watch as sent by an app, checked. An app is read with a standing permission, so only the Mac may point a watch at one. */
 function watchFrom(t: z.infer<typeof triggerInput>, who: Caller, routineId = "", old?: ReturnType<typeof cleanWatch>): ReturnType<typeof cleanWatch> {
   let w: ReturnType<typeof cleanWatch>;
-  try { w = cleanWatch(t); } catch (e) { throw new HttpError(400, (e as Error).message); }
+  try { w = plannedWatch(t, routineId); } catch (e) { throw new HttpError(400, (e as Error).message); }
   // A phone may change how often an app is checked and what counts, never which app or what is asked of it.
   if (w.target === "app" && who.via === "phone" && !(old && sameTarget(old, w))) throw new HttpError(403, "Watching an app is set up on the Mac.");
-  if (w.target === "page" && pagesWatched(routineId) >= MAX_PAGES) throw new HttpError(400, `Up to ${MAX_PAGES} web pages can be watched, across all routines.`);
   return w;
 }
 const firstLookOr400 = (botId: string, w: ReturnType<typeof cleanWatch>) => firstLook(botId, w).catch((e) => { throw new HttpError(400, `It could not be checked, so it was not saved. ${(e as Error).message}`); });
@@ -693,6 +692,9 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const { decision, edits } = parse(z.object({ decision: z.enum(["once", "always", "deny", "save"]), edits: z.record(z.string().max(60), z.string().max(100_000)).optional() }), await body(req));
     // A phone can allow once, deny, or keep a draft unsent. Saving an "always allow" rule stays on the Mac.
     if (who.via === "phone" && decision === "always") throw new HttpError(403, "To always allow this, answer in KodeBots on the Mac.");
+    // Some cards set up something that then runs with no card (a watch on a connected app). Those are allowed on
+    // the Mac only; a phone can still deny them.
+    if (who.via === "phone" && decision !== "deny" && macOnlyApproval(m[1])) throw new HttpError(403, "To allow this, answer in KodeBots on the Mac.");
     const done = resolveApproval(m[1], decision, edits);
     if (done === "gone") throw new HttpError(410, "This approval is no longer waiting.");
     if (done === "refused") throw new HttpError(400, "Only a draft of a message can be saved.");
@@ -782,18 +784,20 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     if (all("SELECT id FROM routines WHERE bot_id = ?", m[1]).length >= 50) throw new HttpError(400, "A Bot can have up to 50 routines.");
     if (r.kind === "schedule" && !r.schedule) throw new HttpError(400, "A scheduled routine needs a schedule.");
     // A watch looks once before it is saved: if that fails nothing is saved, and what is there now counts as seen.
-    const watch = r.kind === "watch" ? watchFrom(r.trigger, who) : null;
-    const seen = watch ? await firstLookOr400(m[1], watch) : "{}";
-    const trigger = watch ?? cleanTrigger(r.kind, r.trigger);
+    if (r.kind === "watch") {
+      const watch = watchFrom(r.trigger, who);
+      return { id: await addWatch(m[1], r.name, r.prompt, watch).catch((e) => { throw new HttpError(400, (e as Error).message); }) };
+    }
+    const trigger = cleanTrigger(r.kind, r.trigger);
     const linear = r.kind === "webhook" && "source" in trigger && trigger.source === "linear";
     if (linear && !r.secret) throw new HttpError(400, "Paste the signing secret Linear shows for this webhook.");
     // A webhook routine gets a secret key. It is returned once, here, and never sent to the interface again.
     // For Linear the key is the signing secret Linear made, which the person already has.
     const key = r.kind === "webhook" ? (linear ? r.secret! : randomBytes(24).toString("base64url")) : null;
     const id = uid();
-    run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, hook_key, trigger, watch_state) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
+    run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, hook_key, trigger) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
       id, m[1], r.name, r.prompt, JSON.stringify(r.schedule ?? { type: "interval", minutes: 60 }),
-      r.kind === "schedule" ? nextRun(r.schedule!, Date.now(), zoneOf(m[1])) : null, r.kind, key, JSON.stringify(trigger), seen);
+      r.kind === "schedule" ? nextRun(r.schedule!, Date.now(), zoneOf(m[1])) : null, r.kind, key, JSON.stringify(trigger));
     return { id, hookKey: key && !linear ? key : undefined, ...(r.kind === "webhook" ? hookAddress(id) : {}) };
   }],
   ["routines.patch", "PATCH", /^\/api\/routines\/([\w-]+)$/, async (m, req, _url, who) => {

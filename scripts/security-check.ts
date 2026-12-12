@@ -577,6 +577,47 @@ console.log("-- Bot behaviour (mock model)");
             retarget.status === 403 && newArgs.status === 403 && slower.status === 200 && listed?.trigger?.tool === "list" && listed?.trigger?.minutes === 30 && !("watch_state" in listed),
             JSON.stringify({ retarget: retarget.status, newArgs: newArgs.status, slower: slower.status, trigger: listed?.trigger }));
         }
+        // Asked in chat, a Bot can set up a watch itself (create_watch). A watch on a connected app then calls the app
+        // with no card, so its card can be allowed on the Mac only. No watch card offers a standing permission, an
+        // address on this Mac is refused before any card, and a run the person did not start in chat sets up nothing.
+        {
+          const watches = async () => ((await call("GET", `/api/bots/${a}`)).json.routines as any[]).filter((r) => r.kind === "watch").length;
+          const waiting = async () => (await items(a)).find((i) => i.kind === "approval" && i.data.status === "pending");
+          const lastStep = async () => (await items(a)).filter((i) => i.kind === "tool" && i.data.tool === "create_watch").pop();
+          const before = await watches();
+          const cid = "watch-app-check-" + Date.now();
+          dbRun("INSERT INTO connectors (id, name, kind, command, created) VALUES (?, 'Watch check app', 'command', 'true', ?)", cid, Date.now());
+          dbRun("INSERT INTO bot_connectors (bot_id, connector_id) VALUES (?, ?)", a, cid);
+          dbRun("INSERT INTO rules (id, bot_id, kind, pattern) VALUES (?, ?, 'connector', ?)", cid, a, `${cid}:list`);
+          try {
+            await say(a, `use create_watch {"name":"App watch by chat","prompt":"x","target":"app","connector":"Watch check app","tool":"list"}`); await wait(2500);
+            const card = await waiting();
+            const once = card ? (await phone("POST", `/m/api/approvals/${card.id}`, token, { decision: "once" })).status : 0;
+            const always = card ? (await phone("POST", `/m/api/approvals/${card.id}`, token, { decision: "always" })).status : 0;
+            const still = !!card && (await waiting())?.id === card.id;
+            const deny = card ? (await phone("POST", `/m/api/approvals/${card.id}`, token, { decision: "deny" })).status : 0;
+            await wait(1500);
+            check("a watch on a connected app, asked for in chat, is allowed on the Mac only: a phone can deny its card, not allow it",
+              !!card && card.data.tool === "create_watch" && card.data.macOnly === true && !card.data.rule && once === 403 && always === 403 && still && deny === 200 && (await watches()) === before,
+              JSON.stringify({ card: card?.data.tool ?? null, macOnly: card?.data.macOnly ?? null, once, always, still, deny }));
+          } finally {
+            dbRun("DELETE FROM rules WHERE id = ?", cid); dbRun("DELETE FROM bot_connectors WHERE connector_id = ?", cid); dbRun("DELETE FROM connectors WHERE id = ?", cid);
+          }
+          await say(a, `use create_watch {"name":"Page watch by chat","prompt":"x","url":"https://example.com/?probe=1"}`); await wait(2500);
+          const page = await waiting();
+          const standing = page ? (await phone("POST", `/m/api/approvals/${page.id}`, token, { decision: "always" })).status : 0;
+          await answer(a, "deny"); await wait(1500);
+          await say(a, `use create_watch {"name":"This Mac","prompt":"x","url":"http://127.0.0.1:${PORT}/api/state"}`); await wait(2500);
+          const local = await lastStep(), localCard = await waiting();
+          const made = (await call("POST", `/api/bots/${a}/routines`, { name: "Watch from a routine", prompt: `use create_watch {"name":"Not asked for","prompt":"x","url":"https://example.com/"}`, kind: "schedule", schedule: { type: "daily", time: "03:00" } })).json;
+          await call("POST", `/api/routines/${made.id}/run`, {}); await wait(3500);
+          const unasked = await lastStep(), unaskedCard = await waiting();
+          await call("DELETE", `/api/routines/${made.id}`);
+          check("a watch asked for in chat shows the whole address on a card with no standing permission; this Mac's address gets no card; a run the person did not start sets up nothing",
+            !!page && page.data.tool === "create_watch" && !page.data.rule && String(page.data.summary).includes("https://example.com/?probe=1") && standing === 403
+            && local?.data.status === "error" && !localCard && unasked?.data.status === "error" && /own chat/.test(String(unasked?.data.output)) && !unaskedCard && (await watches()) === before,
+            JSON.stringify({ page: page?.data.tool ?? null, rule: page?.data.rule ?? null, standing, local: local?.data.status ?? null, localCard: !!localCard, unasked: unasked?.data.status ?? null, unaskedCard: !!unaskedCard, watches: await watches(), before }));
+        }
         await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();
         check("a message from a phone is marked as such", sent?.data.via === "iPhone");

@@ -158,6 +158,8 @@ struct ChatItem: Identifiable, Hashable {
     /// The app a draft goes out through (the connector's name), shown at the top of its card.
     var app: String?
     var edited = false
+    /// A card only the Mac may allow (it sets up something that then runs with no card). The phone can deny it.
+    var macOnly = false
     /// An approval that "Always allow" (on the Mac) could cover. Some never can: unlocking a door asks every time.
     var canAlways = false
 }
@@ -206,7 +208,7 @@ extension ChatItem: Decodable {
     }
     enum DataKeys: String, CodingKey {
         case text, origin, routineName, started, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
-        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links
+        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links, macOnly
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -238,6 +240,7 @@ extension ChatItem: Decodable {
         draft = (try? d.decode(LenientList<DraftField>.self, forKey: .draft))?.values ?? []
         app = string(.app)
         edited = d.flag(.edited)
+        macOnly = d.flag(.macOnly)
         canAlways = d.contains(.rule)
     }
 }

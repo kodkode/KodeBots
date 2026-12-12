@@ -17,7 +17,7 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import zlib from "node:zlib";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { all, get, hasRule, run } from "./db.ts";
 import { resolvePublic } from "./browser.ts";
 import { callTool, connectorsFor, readsOnly } from "./connectors.ts";
@@ -330,4 +330,30 @@ export function describeWatch(w: Watch, botId: string): string {
   if (w.target === "page") { let u: URL | null = null; try { u = new URL(w.url); } catch {} what = u ? u.host + (u.pathname.length > 1 ? u.pathname.slice(0, 40) : "") : "a web page"; }
   else what = where(w, botId);
   return `new ${w.target === "page" ? "on" : "in"} ${what}${w.contains ? ` that mentions “${w.contains}”` : ""}, checked every ${every}`;
+}
+
+/** A watch as asked for, checked against every limit except the first look. Throws with the reason, in words. */
+export function plannedWatch(t: Partial<Watch>, routineId = ""): Watch {
+  const w = cleanWatch(t);
+  if (w.target === "page" && pagesWatched(routineId) >= MAX_PAGES) throw new Error(`Up to ${MAX_PAGES} web pages can be watched, across all routines.`);
+  return w;
+}
+
+/** Looks once, then saves the routine: the one way a watch comes to be, from the routine form or from a Bot's tool. */
+export async function addWatch(botId: string, name: string, prompt: string, w: Watch): Promise<string> {
+  if (all("SELECT id FROM routines WHERE bot_id = ?", botId).length >= 50) throw new Error("A Bot can have up to 50 routines.");
+  const seen = await firstLook(botId, w).catch((e) => { throw new Error(`It could not be checked, so it was not saved. ${(e as Error).message}`); });
+  // The limit again: a card may have waited while another page was added.
+  if (w.target === "page" && pagesWatched() >= MAX_PAGES) throw new Error(`Up to ${MAX_PAGES} web pages can be watched, across all routines.`);
+  const id = randomUUID();
+  run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, hook_key, trigger, watch_state) VALUES (?, ?, ?, ?, ?, 1, NULL, 'watch', NULL, ?, ?)",
+    id, botId, name.slice(0, 80), prompt, JSON.stringify({ type: "interval", minutes: 60 }), JSON.stringify(w), seen);
+  return id;
+}
+
+/** Refuses an address that plainly names this Mac or a private address, without touching the network. */
+export async function refusePlainlyLocal(w: Watch) {
+  if (w.target !== "page") return;
+  const host = new URL(w.url).hostname.replace(/^\[|\]$/g, "");
+  if (net.isIP(host) || /(^|\.)localhost$/i.test(host)) await resolvePublic(host);
 }

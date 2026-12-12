@@ -88,15 +88,18 @@ export const CARD_TOOLS = [
     description: "List this Bot's own routines: name, when each runs, whether it is paused, and its instruction.",
     input: z.object({}),
     summarize: () => "",
-    run: async (_i, ctx) => all("SELECT * FROM routines WHERE bot_id = ? ORDER BY rowid", ctx.bot.id).map((r) =>
-      `${r.name}${r.enabled ? "" : " (paused)"} — ${r.kind === "schedule" ? describeSchedule(JSON.parse(r.schedule) as Schedule, zoneFor(ctx.bot.timezone)) : `started by ${r.kind}`}\n  ${String(r.prompt).slice(0, 600)}`).join("\n\n") || "(no routines yet)",
+    run: async (_i, ctx) => {
+      const { describeWatch, watchOf } = await import("./watch.ts"); // loaded here: watch.ts needs the agent, which needs this list
+      return all("SELECT * FROM routines WHERE bot_id = ? ORDER BY rowid", ctx.bot.id).map((r) =>
+        `${r.name}${r.enabled ? "" : " (paused)"} — ${r.kind === "schedule" ? describeSchedule(JSON.parse(r.schedule) as Schedule, zoneFor(ctx.bot.timezone)) : r.kind === "watch" ? `runs when there is something ${describeWatch(watchOf(r), ctx.bot.id)}` : `started by ${r.kind}`}\n  ${String(r.prompt).slice(0, 600)}`).join("\n\n") || "(no routines yet)";
+    },
   }),
   tool({
     name: "update_routine",
     description:
       "Change one of this Bot's own routines, found by its current name: its name, its instruction, its schedule, or " +
       "whether it is paused. Give only what should change. The person approves each change. Routines started by a " +
-      "webhook, an email or Slack keep their trigger; only their name, instruction and pause can change here.",
+      "webhook, an email, Slack or a watch keep their trigger; only their name, instruction and pause can change here.",
     input: z.object({
       routine: z.string().trim().min(1).max(80).describe("The routine's current name"),
       name: z.string().trim().min(1).max(80).optional(), prompt: z.string().trim().min(1).max(20000).optional(),

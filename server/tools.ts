@@ -12,6 +12,7 @@ import { TEAM_TOOLS } from "./team-tools.ts";
 import { CARD_TOOLS } from "./card-tools.ts";
 import { PHONE_TOOLS } from "./phone-tools.ts";
 import { IMAGE_TOOLS } from "./images.ts";
+import { WATCH_TOOLS } from "./watch-tools.ts";
 
 export type { BotRow } from "./tool-types.ts";
 
@@ -130,7 +131,8 @@ export const TOOLS = [
     description:
       "Schedule a task this Bot will run on its own. The prompt is what the Bot will be told each time, so write " +
       "it to stand alone. Schedules: every N minutes (5 or more), or daily at a local time. The user approves " +
-      "each new routine. Routine runs happen unattended: commands that need approval wait for the user.",
+      "each new routine. Routine runs happen unattended: commands that need approval wait for the user. To run " +
+      "when a web page or a connected app shows something new, rather than on a clock, use create_watch.",
     input: z.object({ name: z.string().min(1).max(80), prompt: z.string().min(1), schedule: scheduleSchema }),
     gate: (i) => ({ title: "create a routine", summary: `${i.name} — ${describeSchedule(i.schedule)}\n${i.prompt}`, review: false }),
     summarize: (i) => `${i.name} — ${describeSchedule(i.schedule)}`,
@@ -162,6 +164,7 @@ export const TOOLS = [
   ...CARD_TOOLS,
   ...PHONE_TOOLS,
   ...IMAGE_TOOLS,
+  ...WATCH_TOOLS,
 ];
 
 // Keep schemas to the plain subset every provider accepts: drop keywords some of them reject.

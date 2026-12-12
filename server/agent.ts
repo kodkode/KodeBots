@@ -159,6 +159,8 @@ export function newConversation(bot: BotRow, note?: string, group = groupOf(bot.
 const pending = new Map<string, (d: "once" | "always" | "deny" | "save", edits?: Record<string, string>) => boolean>();
 /** `edits` are the user's changes to a draft card's editable fields; anything else in them is ignored. */
 /** "gone" when the card is no longer waiting; "refused" when it cannot be answered that way (only a draft can be saved). */
+/** True for a waiting card that only the Mac may allow. */
+export const macOnlyApproval = (id: string) => !!get<{ m: number | null }>("SELECT json_extract(data, '$.macOnly') AS m FROM items WHERE id = ? AND kind = 'approval'", id)?.m;
 export function resolveApproval(id: string, decision: "once" | "always" | "deny" | "save", edits?: Record<string, string>): "ok" | "gone" | "refused" {
   const fn = pending.get(id);
   if (!fn) return "gone";
@@ -244,7 +246,7 @@ function approver(bot: BotRow, convId: string, tool: string, origin: string, sig
     const item = addItem(bot.id, null, "approval", {
       tool, title: req.title, summary: req.summary, rule: req.rule, status: "pending", origin,
       reason: review?.reason, warning: review?.warning ? WARNINGS[review.warning] : undefined,
-      draft: req.draft, app: req.draft ? req.app : undefined,
+      draft: req.draft, app: req.draft ? req.app : undefined, macOnly: req.macOnly || undefined,
     }, "");
     let timer: NodeJS.Timeout | undefined;
     const decision = await new Promise<Decision>((resolve) => {
