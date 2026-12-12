@@ -130,7 +130,7 @@ struct ChatItem: Identifiable, Hashable {
     var links: [LinkPreview] = []
     /// The person's reaction on this message ("👍"), if any.
     var reaction: String?
-    /// A voice memo: its text is spoken in the Mac's natural voice when played.
+    /// A voice memo: its text is read aloud by the phone's own voice when played.
     var voice = false
     /// The earlier message this one answers, as a short quote.
     var replyTo: ReplyQuote?

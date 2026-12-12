@@ -27,8 +27,6 @@ import { triggerOf } from "./hooks.ts";
 import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
-import { MAX_SPEECH_CHARS, VOICES, speak, warmSpeech } from "./speech.ts";
-import { isHebrew, isWav, prepareVoice, speakHebrew, transcribe, voiceLoaded, voiceProblem, voiceState } from "./voice.ts";
 import { backupNow, backupStatus, revealBackup } from "./backup.ts";
 
 // What the app can be asked to do. Two doors lead here: the web server on this Mac (index.ts), which serves
@@ -462,7 +460,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   }],
   ["bots.messages", "POST", /^\/api\/bots\/([\w-]+)\/messages$/, async (m, req, _url, who) => {
     const bot = botOr404(m[1]);
-    const msg = parse(z.object({ text: z.string().max(100_000).default(""), files: z.array(z.string().max(300)).max(10).default([]), replyTo: z.string().max(64).optional(), spoken: z.boolean().default(false) }), await body(req));
+    const msg = parse(z.object({ text: z.string().max(100_000).default(""), files: z.array(z.string().max(300)).max(10).default([]), replyTo: z.string().max(64).optional() }), await body(req));
     if (!msg.text.trim() && !msg.files.length) throw new HttpError(400, "Write a message or attach a file.");
     // A reply carries a short quote of the message it answers, so both the Bot and a phone that has not
     // loaded that far back can see what it refers to.
@@ -490,7 +488,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     badgeSoon();
     closeQuestions(bot.id);
     const wasBusy = isRunning(bot.id);
-    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, replyTo, spoken: msg.spoken, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
+    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, replyTo, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
     return { queued: wasBusy };
   }],
   ["items.react", "POST", /^\/api\/items\/([\w-]+)\/react$/, async (m, req) => {
@@ -536,19 +534,6 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
         uid(), bot.id, String(d.name).slice(0, 80), String(d.prompt), JSON.stringify(schedule), nextRun(schedule, Date.now(), zoneOf(bot.id)));
     }
     return {};
-  }],
-  // A voice chat that just ended: a card in the chat with how long it lasted and what was said, read from the
-  // messages of that stretch (your spoken turns and the Bot's replies). Nothing new is recorded.
-  ["bots.calls", "POST", /^\/api\/bots\/([\w-]+)\/calls$/, async (m, req) => {
-    const bot = botOr404(m[1]);
-    const { started } = parse(z.object({ started: z.number().int().min(0) }), await body(req));
-    const from = Math.max(started, Date.now() - 6 * 3600_000);
-    const lines = all("SELECT kind, data FROM items WHERE bot_id = ? AND group_id = '' AND ts >= ? AND kind IN ('user', 'assistant') ORDER BY ts, rowid", bot.id, from)
-      .map((r) => ({ kind: r.kind, d: JSON.parse(r.data) })).filter((r) => (r.kind === "user" ? r.d.spoken : true) && r.d.text)
-      .map((r) => ({ who: r.kind === "user" ? "you" : "bot", text: String(r.d.text).slice(0, 4000) })).slice(-200);
-    if (!lines.some((l) => l.who === "you")) return { added: false };   // nothing was said: no card
-    addItem(bot.id, null, "call", { seconds: Math.max(1, Math.round((Date.now() - from) / 1000)), lines }, "");
-    return { added: true };
   }],
   ["bots.read", "POST", /^\/api\/bots\/([\w-]+)\/read$/, (m) => { run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), m[1]); badgeSoon(); return {}; }],
   ["bots.primary", "POST", /^\/api\/bots\/([\w-]+)\/primary$/, (m) => {
@@ -948,40 +933,6 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   ["bots.upload", "POST", /^\/api\/bots\/([\w-]+)\/upload$/, async (m, req, url) => {
     botOr404(m[1]);
     return saveUpload(req, url);
-  }],
-  // Natural voices for voice chat (see speech.ts). "warm" starts loading the model when voice chat opens, so the
-  // first answer is not kept waiting for it.
-  // "hearing" says whether this Mac's own models hear voice chat now (voice.ts); until they are ready the apps use
-  // their own speech recognition, and warming starts fetching them. "loaded" says whether those models are in memory:
-  // starting them takes about 20 seconds, so voice chat asks again until it is true before it listens. "problem"
-  // is why the last try to load them failed, if it did.
-  ["speech.warm", "POST", /^\/api\/speech\/warm$/, async (_m, req) => {
-    const w = parse(z.object({ listen: z.boolean().default(false) }), await body(req));
-    warmSpeech();
-    const problem = voiceProblem();   // of the last try, read before this call starts another
-    if (w.listen) void prepareVoice();
-    const state = voiceState();
-    const loaded = state === "ready" && voiceLoaded();
-    return { ok: true, hearing: state === "ready", loaded, voice: state, problem: loaded ? "" : problem };
-  }],
-  // Hebrew is read by the Hebrew voice (voice.ts), everything else by the English one (speech.ts).
-  ["speech", "POST", /^\/api\/speech$/, async (_m, req): Promise<Raw> => {
-    const s = parse(z.object({ text: z.string().trim().min(1).max(MAX_SPEECH_CHARS), voice: z.enum(VOICES).default("af_heart"), speed: z.number().min(0.7).max(1.5).default(1) }), await body(req));
-    let raw: Buffer;
-    try { raw = isHebrew(s.text) ? (voiceState() === "ready" ? await speakHebrew(s.text, s.speed) : Buffer.alloc(0)) : await speak(s.text, s.voice, s.speed); }
-    catch { raw = Buffer.alloc(0); }
-    if (!raw.length) throw new HttpError(503, "The natural voice is not available on the Mac right now.");
-    return { raw, type: "audio/wav", cache: "no-store" };
-  }],
-  // What was said in voice chat: a WAV recording in, the words and their language out. Nothing is kept.
-  ["speech.transcribe", "POST", /^\/api\/speech\/transcribe$/, async (_m, req, url) => {
-    const hint = url.searchParams.get("hint") === "he" ? "he" : url.searchParams.get("hint") === "en" ? "en" : "";
-    const wav = await rawBody(req, 4_000_000);
-    if (!isWav(wav)) throw new HttpError(415, "WAV recordings only");
-    if (voiceState() !== "ready") throw new HttpError(503, "The Mac's speech models are not ready yet.");
-    const only = url.searchParams.get("only") === "he" ? "he" : url.searchParams.get("only") === "en" ? "en" : "";
-    try { return await transcribe(wav, hint, only); }
-    catch { throw new HttpError(503, "The Mac could not turn that speech into text."); }
   }],
   ["bots.seen.shot", "GET", /^\/api\/bots\/([\w-]+)\/seen\/([a-f0-9]{16})\.jpg$/, (m): Raw => {
     const raw = seenShot(m[1], m[2]);

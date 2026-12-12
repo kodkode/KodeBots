@@ -822,7 +822,7 @@ function Backups({ onError }: { onError: (m: string) => void }) {
         Every night KodeBots copies your Bots, chats, memory, routines, Pages and settings, the saved keys (still encrypted),
         the Apple push key, the tunnel sign-in, the phone certificate and the Bots' workspace into a dated folder on this Mac,
         outside the app's own folder. Backups older than {st?.keepDays ?? 7} days are removed, but the newest three are always kept.
-        The browser's cookies are kept, but not the rest of its profile, and the voice model is left out: it downloads again by itself.
+        The browser's cookies are kept, but not the rest of its profile.
       </p>
       <div className="setting">
         <span>Last backup<br /><span className="muted small">{last ? `${when(last.ts)} · ${mb(last.bytes)}${last.reason === "manual" ? " · made by you" : ""}` : "None yet. The first one is made about a minute after KodeBots starts."}</span></span>

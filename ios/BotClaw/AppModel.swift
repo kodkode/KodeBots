@@ -383,28 +383,12 @@ final class AppModel: ObservableObject {
 
     /// Returns false, having shown the error, if the message did not go out, so the composer can keep what was typed.
     @discardableResult
-    func send(_ text: String, files: [String] = [], to botId: String, replyTo: String? = nil, spoken: Bool = false) async -> Bool {
+    func send(_ text: String, files: [String] = [], to botId: String, replyTo: String? = nil) async -> Bool {
         guard let client else { return false }
         var body: [String: Any] = ["text": text, "files": files]
         if let replyTo { body["replyTo"] = replyTo }
-        // Said in voice chat: the Bot answers briefly, in words meant to be heard.
-        if spoken { body["spoken"] = true }
         do { _ = try await client.send("POST", "/m/api/bots/\(botId)/messages", body: body); lastSentTo = botId; lastSentAt = Date(); return true }
         catch { report(error); return false }
-    }
-
-    /// A sentence or two spoken in the Mac's natural voice (Kokoro, made on the Mac), as WAV audio. Nil if the
-    /// Mac cannot do it right now; voice chat then reads it with the phone's own voice, so nothing is reported.
-    func speech(_ text: String) async -> Data? {
-        guard let client else { return nil }
-        let prefs = VoicePrefs.current
-        return try? await client.fetch("POST", "/m/api/speech", body: ["text": text, "voice": prefs.voice, "speed": prefs.speed])
-    }
-
-    /// Voice chat ended: the Mac adds a card to the chat with how long it was and what was said.
-    func endCall(_ botId: String, started: Date) async {
-        guard let client else { return }
-        _ = try? await client.send("POST", "/m/api/bots/\(botId)/calls", body: ["started": Int(started.timeIntervalSince1970 * 1000)])
     }
 
     /// Send one photo or file to the Mac for a group chat's next message.
@@ -413,27 +397,6 @@ final class AppModel: ObservableObject {
         let safe = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "file"
         do { return try await client.upload("POST", "/m/api/groups/\(groupId)/upload?name=\(safe)", data: data, as: Uploaded.self) }
         catch { report(error); return nil }
-    }
-
-    /// Have the Mac load its voice now, so the first answer in voice chat is not kept waiting for it. With `listen`
-    /// (voice chat) it also readies its speech models, and the answer says how far along they are: voice chat asks
-    /// again until they are loaded. Nil if the Mac did not answer.
-    @discardableResult
-    func warmSpeech(listen: Bool = false) async -> VoiceSession.Readiness? {
-        struct Warm: Decodable { let hearing: Bool?; let loaded: Bool?; let problem: String? }
-        guard let client, let answer = try? await client.send("POST", "/m/api/speech/warm", body: ["listen": listen], as: Warm.self) else { return nil }
-        // A Mac whose KodeBots is older does not say "loaded"; it is taken to be ready, as it always was.
-        return .init(hearing: answer.hearing ?? false, loaded: answer.loaded ?? true, problem: answer.problem ?? "")
-    }
-
-    /// What was said in voice chat, written down by the Mac from a WAV recording: the words and their language.
-    /// `hint` is the language of the last thing said in the call, for words too short to tell. Nil if the Mac could not.
-    func transcribe(_ wav: Data, hint: String) async -> (text: String, language: String)? {
-        struct Heard: Decodable { let text: String; let language: String? }
-        guard let client else { return nil }
-        let only = VoicePrefs.current.language
-        guard let heard = try? await client.upload("POST", "/m/api/speech/transcribe?hint=\(hint)" + (only.isEmpty ? "" : "&only=\(only)"), data: wav, as: Heard.self) else { return nil }
-        return (heard.text, heard.language ?? "")
     }
 
     /// Answer a Bot's sign-in form, or close it. The login goes straight to the Mac, which types it into the page;

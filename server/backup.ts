@@ -7,7 +7,7 @@ import { DATA_DIR, db } from "./db.ts";
 // Backups of everything in data/ that cannot be made again: the database (Bots, chats, memory, routines,
 // Pages, settings), the encrypted keys, the Apple push key (Apple gives it out once), the tunnel's sign-in,
 // the phone certificate (paired phones trust only it), Bot pictures and the Bots' workspace.
-// Left out because they can be made again or are large: the browser profile, the voice model and logs.
+// Left out because they can be made again or are large: the browser profile and logs.
 //
 // They go outside data/ so that losing or deleting that folder does not take the backups with it. A development
 // copy (BOTCLAW_DEV=1) keeps its own inside its data folder, so tests never touch the real ones. (The released app

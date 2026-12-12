@@ -28,13 +28,13 @@ enum BotShelf {
     }
 }
 
-/// What a link, Siri or a shortcut asked the app to do once it is open: start talking or dictating to a Bot.
+/// What a link, Siri or a shortcut asked the app to do once it is open: start dictating to a Bot.
 @MainActor
 final class Launch: ObservableObject {
     static let shared = Launch()
-    enum Action: Equatable { case voice(String), dictate(String) }
+    enum Action: Equatable { case dictate(String) }
     @Published var action: Action?
-    func botId(of action: Action) -> String { switch action { case .voice(let id), .dictate(let id): id } }
+    func botId(of action: Action) -> String { switch action { case .dictate(let id): id } }
 }
 
 /// Links into the app, the same as on the Mac:
@@ -129,26 +129,6 @@ struct SendMessageIntent: AppIntent {
     }
 }
 
-struct StartVoiceChatIntent: AppIntent {
-    static let title: LocalizedStringResource = "Start Voice Chat"
-    static let description = IntentDescription("Opens KodeBots and starts a voice chat with a Bot. With no Bot chosen, it is your primary Bot.")
-    static let openAppWhenRun = true
-
-    @Parameter(title: "Bot") var bot: BotEntity?
-
-    @MainActor func perform() async throws -> some IntentResult {
-        // Run again while on the line (the Action Button pressed a second time): it hangs up.
-        if CallCenter.shared.botId != nil { CallCenter.shared.hangUp(); return .result() }
-        guard !BotShelf.all.isEmpty else { throw IntentProblem.noBot }
-        // No Bot picked for the shortcut: the primary Bot, and without one, ask which (as Grok Bot does).
-        var id = bot?.id ?? BotShelf.all.first(where: \.primary)?.id
-        if id == nil { id = try await $bot.requestValue("Which Bot?").id }
-        guard let id else { throw IntentProblem.noBot }
-        Launch.shared.action = .voice(id)
-        return .result()
-    }
-}
-
 /// Dictate a message to a Bot without opening the app: Siri asks what to say and writes it down, shows it for you
 /// to send or cancel, and sends it. Run from the Shortcuts app or Spotlight, the same question takes typed or
 /// dictated words.
@@ -190,9 +170,6 @@ struct StartDictationIntent: AudioRecordingIntent, LiveActivityIntent {
 
 struct KodeBotsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: StartVoiceChatIntent(),
-                    phrases: ["Start a voice chat in \(.applicationName)", "Talk to \(\.$bot) in \(.applicationName)", "Talk to my Bot in \(.applicationName)"],
-                    shortTitle: "Start Voice Chat", systemImageName: "waveform")
         AppShortcut(intent: StartDictationIntent(),
                     phrases: ["Start dictation in \(.applicationName)", "Dictate to \(\.$bot) in \(.applicationName)"],
                     shortTitle: "Start Dictation", systemImageName: "mic")

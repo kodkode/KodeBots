@@ -378,11 +378,6 @@ label.check.small { font-size: 12.500px; margin: 0; }
 .section.first-section { margin-top: 0; }
 .section-name.gap { margin-top: 10px; }
 
-/* Voice chat */
-.voicebar { display: flex; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 9px 12px; margin-bottom: 8px; }
-.voice-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.bob.still { animation: none; }
-
 /* Teach a task */
 .steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; font-size: 13px; }
 .steps li > span { margin-right: 10px; }
@@ -449,7 +444,7 @@ label.check.small { font-size: 12.500px; margin: 0; }
 .fold[open] > summary::after { transform: rotate(90deg); }
 .fold > .form { padding-top: 6px; }
 .modal { border-radius: 22px; }
-/* Message field: one rounded box whose "+" and microphone are quiet circles, the voice button solid. */
+/* Message field: one rounded box whose "+" and microphone are quiet circles, the send button solid. */
 .composer { border-color: transparent; background: var(--surface); border-radius: 24px; }
 .composer:focus-within { border-color: var(--line); }
 
@@ -703,17 +698,6 @@ kbd { font: inherit; font-size: 12.5px; background: var(--surface); border-radiu
 
 .bot-row.renaming input { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; font-weight: 550; }
 .setting select { max-width: 260px; }
-
-/* Voice chat: the bar, with its transcript and settings opening above it. */
-.voicecall { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
-.voicecall .voicebar { margin-bottom: 0; }
-.voice-lines, .voice-settings { background: var(--surface); border-radius: 14px; padding: 10px 14px; font-size: 14px; }
-.voice-lines { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column-reverse; gap: 6px; }
-.voice-lines p { margin: 0; } .voice-lines strong { color: var(--muted); font-weight: 500; margin-right: 6px; }
-.voice-settings { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
-.voice-settings label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13.5px; }
-.voice-settings select { width: auto; padding: 4px 8px; }
-.voice-settings > span { flex-basis: 100%; }
 
 button.page-title { border: 0; padding: 2px 6px; margin: 0 -6px; border-radius: 8px; font-size: 22px; font-weight: 650; text-align: left; white-space: normal; align-self: flex-start; }
 @media print {

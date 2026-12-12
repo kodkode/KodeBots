@@ -319,3 +319,13 @@ What follows it now:
 
 Still not seen in the real app, so still ours: everything in this pass (no screenshot of their Health row, card or
 answer was found), plus the list at the end of the ninth pass.
+
+## Eleventh pass (2026-12-12): voice chat taken out for now
+
+The owner asked for voice chat and its local models to be removed for the time being (too slow, too much storage),
+keeping Apple's own dictation. So, on the Mac and the iPhone, the message field's right end is now the grey
+microphone (dictation) and the black button that is Send or Stop; the black button is no longer a wave when the field
+is empty, and shows greyed-out Send on the Mac and nothing on the iPhone, as before voice chat existed. This is a
+known difference from Grok Bot, whose field has a voice button, and it is on purpose. The voice bar, the "Voice
+chat" bar under the header and the call's Live Activity described in the passes above are gone with it; the "Voice
+chat" card stays for calls already in a chat. Nothing new was drawn, so no reference was looked at for this pass.

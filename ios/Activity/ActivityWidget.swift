@@ -8,7 +8,6 @@ import WidgetKit
 struct KodeBotsWidgets: WidgetBundle {
     var body: some Widget {
         BotActivityWidget()
-        CallActivityWidget()
         DictationActivityWidget()
         if #available(iOS 26.0, *) { BotAlarmWidget() }
     }
@@ -175,8 +174,6 @@ private struct AlarmWords: View {
 }
 
 
-// MARK: Voice chat
-
 /// A round button on a Live Activity.
 private struct RoundSign: View {
     let symbol: String
@@ -185,54 +182,6 @@ private struct RoundSign: View {
     var body: some View {
         Image(systemName: symbol).font(.system(size: size * 0.4, weight: .semibold)).foregroundStyle(.white)
             .frame(width: size, height: size).background(fill, in: Circle())
-    }
-}
-
-/// A voice chat while you are on the line, after Grok Bot's (seen in its Action Button demo): the Bot at the left,
-/// the call's clock over the Bot's name in grey, then a grey microphone button and a red button that ends the call.
-struct CallActivityWidget: Widget {
-    private func row(_ context: ActivityViewContext<CallActivityAttributes>, island: Bool) -> some View {
-        HStack(spacing: 12) {
-            Dot(color: context.attributes.color, symbol: "waveform", size: 40)
-            VStack(alignment: .leading, spacing: 1) {
-                Group {
-                    if context.state.phase == "calling" { Text("Calling…") }
-                    else { Text(Date(timeIntervalSince1970: context.state.since), style: .timer) }
-                }
-                .font(.system(.title3, design: .rounded).monospacedDigit()).foregroundStyle(island ? Color.white.opacity(0.75) : Color.primary)
-                Text(context.attributes.botName).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            Button(intent: MuteCallIntent()) { RoundSign(symbol: context.state.muted ? "mic.slash.fill" : "mic.fill", fill: Color.white.opacity(context.state.muted ? 0.38 : 0.2)) }
-                .buttonStyle(.plain).accessibilityLabel(context.state.muted ? "Unmute" : "Mute")
-            Button(intent: HangUpCallIntent()) { RoundSign(symbol: "xmark", fill: Color(red: 0.92, green: 0.25, blue: 0.27)) }
-                .buttonStyle(.plain).accessibilityLabel("Hang up")
-        }
-    }
-
-    var body: some WidgetConfiguration {
-        ActivityConfiguration(for: CallActivityAttributes.self) { context in
-            row(context, island: true)
-                .padding(.horizontal, 16).padding(.vertical, 14)
-                .activityBackgroundTint(Color.black.opacity(0.82)).activitySystemActionForegroundColor(.white)
-                .widgetURL(URL(string: "kodebots://app/v1/chat?id=\(context.attributes.botId)"))
-        } dynamicIsland: { context in
-            DynamicIsland {
-                DynamicIslandExpandedRegion(.bottom) { row(context, island: true).padding(.horizontal, 6).padding(.bottom, 4) }
-            } compactLeading: {
-                Dot(color: context.attributes.color, symbol: nil, size: 18)
-            } compactTrailing: {
-                Group {
-                    if context.state.phase == "calling" { Image(systemName: "phone.fill").font(.system(size: 12, weight: .semibold)) }
-                    else { Text(Date(timeIntervalSince1970: context.state.since), style: .timer).monospacedDigit().frame(maxWidth: 44) }
-                }
-                .font(.system(.caption, design: .rounded)).foregroundStyle(context.state.muted ? .orange : .white)
-            } minimal: {
-                Image(systemName: context.state.muted ? "mic.slash.fill" : "waveform").font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(colours(context.attributes.color).fill)
-            }
-            .widgetURL(URL(string: "kodebots://app/v1/chat?id=\(context.attributes.botId)"))
-        }
     }
 }
 

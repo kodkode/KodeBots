@@ -43,7 +43,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         window.delegate = self
 
         let config = WKWebViewConfiguration()
-        // A Bot's voice memo arrives from the Mac a moment after Play is clicked; let it play then.
+        // Sound a page starts may play without a further click.
         config.mediaTypesRequiringUserActionForPlayback = []
         config.userContentController.addUserScript(
             WKUserScript(source: NotificationBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))

@@ -20,17 +20,17 @@ targets:
         NSLocalNetworkUsageDescription: KodeBots connects to the KodeBots app on your Mac over your local network.
         NSCameraUsageDescription: Used to scan the pairing code shown on your Mac, and to take a photo to send to a Bot.
         NSFaceIDUsageDescription: Used to check it is you before a Bot is deleted, given more access or sent a login.
-        NSMicrophoneUsageDescription: Used in voice chat, to hear what you say to a Bot.
+        NSMicrophoneUsageDescription: Used for dictation, to hear what you say to a Bot.
         NSCalendarsFullAccessUsageDescription: Lets a Bot read your calendar and add, change or delete events when you ask it to in its chat.
         NSRemindersFullAccessUsageDescription: Lets a Bot read your reminders and add, change, check off or delete them when you ask it to in its chat.
         NSContactsUsageDescription: Lets a Bot look someone up in your contacts when you ask it to in its chat. It never changes them.
         NSHomeKitUsageDescription: Lets a Bot read your Apple Home accessories and change them when you ask it to in its chat.
         NSHealthShareUsageDescription: Lets a Bot read the Health data you choose, like steps, sleep and heart rate, when you ask about it in its chat. It never changes your Health data.
         NSAlarmKitUsageDescription: "A Bot can set a timer or an alarm for you, after you allow it in the chat."
-        # A voice chat goes on, and Siri dictation listens, without the app on screen.
+        # Dictation started from Siri or a shortcut listens without the app on screen.
         UIBackgroundModes: [audio]
         NSLocationWhenInUseUsageDescription: Lets a Bot read where this iPhone is when you ask it to in its chat.
-        NSSpeechRecognitionUsageDescription: Used in voice chat, to turn what you say into the message sent to a Bot.
+        NSSpeechRecognitionUsageDescription: Used for dictation, to turn what you say into the message for a Bot.
         # The Mac is reached by its local address with a certificate it made itself. The app checks that
         # certificate's fingerprint itself (see Client.swift), so the usual checks are relaxed for local addresses only.
         NSAppTransportSecurity:

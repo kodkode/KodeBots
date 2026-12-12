@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import NaturalLanguage
 
 private let toolLabels: [String: String] = [
     "phone_calendar": "Used the iPhone's calendar", "phone_reminders": "Used the iPhone's reminders", "phone_contacts": "Looked in the iPhone's contacts",
@@ -73,11 +74,6 @@ struct ChatView: View {
     /// The message the next one answers, chosen with Reply in a message's menu.
     @State private var replyTo: ChatItem?
     @State private var uploading = 0
-    /// The voice chat belongs to the app, so it goes on when this screen is left (CallCenter.swift).
-    @ObservedObject private var call = CallCenter.shared
-    private var voice: VoiceSession { call.voice }
-    private var voiceOn: Bool { call.isOn(botId) }
-    @State private var askEndCall = false
     @StateObject private var dictation = Dictation()
     @State private var dictationBase = ""
     /// A message opened to select part of its text.
@@ -107,7 +103,6 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CallBanner(inChat: botId)   // on the line with another Bot
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -170,8 +165,7 @@ struct ChatView: View {
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                     if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                 }
-                .onChange(of: "\(attached.count + uploading)-\(voiceOn)") {
-                    // Also when voice chat opens or closes: its bar is taller than the message field.
+                .onChange(of: attached.count + uploading) {
                     Task { try? await Task.sleep(for: .milliseconds(150)); if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
                 }
                 .task { await model.open(botId) }
@@ -186,9 +180,6 @@ struct ChatView: View {
                 if note.userInfo?["botId"] as? String == botId { Task { await attachHandedOver() } }
             }
             .task { await attachHandedOver() }
-            if voiceOn, let bot {
-                VoiceBar(voice: voice, bot: bot) { hangUp() }
-            } else {
             Composer(placeholder: "Ask \(bot?.name ?? "")", draft: $draft, running: bot?.running == true,
                      send: { text in
                          let going = attached, answering = replyTo
@@ -210,24 +201,21 @@ struct ChatView: View {
                      }),
                      leading: AnyView(AttachButton(room: 10 - attached.count - uploading) { name, data, thumb in await attach(name, data, thumb) }),
                      hasAttachments: !attached.isEmpty, busy: uploading > 0,
-                     voice: { dictation.stop(); startVoice() },
                      dictate: { toggleDictation() }, dictating: dictation.on)
-            }
         }
         .background(Theme.bg)
         .environment(\.mineTint, bot?.color)
         .environment(\.replyAction, { item in replyTo = item })
         .environment(\.selectAction, { item in selecting = item })
         .sheet(item: $selecting) { item in SelectTextSheet(text: item.text ?? "", botId: botId) }
-        // Siri or a shortcut opened this chat to talk or dictate: start once the chat is on screen.
+        // A shortcut opened this chat to dictate: start once the chat is on screen.
         .onReceive(Launch.shared.$action) { action in
             guard let action, Launch.shared.botId(of: action) == botId else { return }
             Launch.shared.action = nil
             Task {
                 try? await Task.sleep(for: .milliseconds(450))
                 switch action {
-                case .voice: if !voiceOn { dictation.stop(); startVoice() }
-                case .dictate: if !voiceOn, !dictation.on { toggleDictation() }
+                case .dictate: if !dictation.on { toggleDictation() }
                 }
             }
         }
@@ -257,34 +245,19 @@ struct ChatView: View {
         }
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .botDialogs(dialogs, onDeleted: { nav.home() })
-        // Voice chat follows the conversation: when the Bot has answered, the answer is read aloud.
         .onChange(of: dictation.problem) { if let problem = dictation.problem { model.error = problem; dictation.problem = nil } }
-        // One voice chat at a time: starting one here while on the line with another Bot asks first.
-        .confirmationDialog("End the current voice chat?", isPresented: $askEndCall, titleVisibility: .visible) {
-            Button("End and Chat") { call.hangUp(); dictation.stop(); startVoice() }
-            Button("Cancel", role: .cancel) {}
-        }
         .onDisappear { dictation.stop() }
     }
 }
 
 extension ChatView {
-    fileprivate func startVoice() {
-        if call.botId != nil, !voiceOn { askEndCall = true; return }
-        call.start(botId, model: model)
-    }
-
     /// The microphone in the message field: what you say is written into the field, for you to read and send.
     fileprivate func toggleDictation() {
         if dictation.on { dictation.stop(); return }
-        // On a voice chat (with another Bot: here the call's bar replaces the field) the microphone is taken.
-        if call.botId != nil { model.error = "The microphone is in use by the voice chat. Hang up to dictate."; return }
         dictationBase = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         dictation.heard = { text in draft = dictationBase.isEmpty ? text : dictationBase + " " + text }
         Task { await dictation.start() }
     }
-
-    fileprivate func hangUp() { if voiceOn { call.hangUp() } }
 
     private func attachHandedOver() async {
         for file in Handoffs.files(for: botId) {
@@ -304,8 +277,7 @@ extension ChatView {
 
 /// The message field, as in the reference: a round "+" floating at the left, then a white pill that floats on a
 /// faint shadow. Inside its right end: a grey microphone that writes what you say into the field, and a black
-/// button that is voice chat while the field is empty, Send once there is something to send, and Stop while
-/// the Bot works.
+/// button that is Send once there is something to send, and Stop while the Bot works.
 struct Composer: View {
     let placeholder: String
     @Binding var draft: String
@@ -319,8 +291,6 @@ struct Composer: View {
     /// True when there is something to send besides text, and while that something is still on its way to the Mac.
     var hasAttachments = false
     var busy = false
-    /// Starts voice chat. Offered while there is nothing to send.
-    var voice: (() -> Void)? = nil
     /// Starts or stops dictation into the field.
     var dictate: (() -> Void)? = nil
     var dictating = false
@@ -351,8 +321,6 @@ struct Composer: View {
                             Button(action: stop) { face("stop.fill") }.accessibilityLabel("Stop")
                         } else if ready {
                             Button { draft = ""; send(text) } label: { face("arrow.up") }.accessibilityLabel("Send")
-                        } else if !busy, !dictating, let voice {
-                            Button(action: voice) { face("waveform") }.accessibilityLabel("Start voice chat")
                         }
                     }
                     .padding(.trailing, 6)
@@ -756,16 +724,14 @@ struct ReplyingBar: View {
     }
 }
 
-/// A voice memo from a Bot: tap to hear its words in the Mac's natural voice (made on the Mac, nothing stored),
-/// or in the phone's own voice when the Mac cannot make it.
+/// A voice memo from a Bot: tap to hear its words read by this phone's own voice. Nothing is recorded.
 struct MemoPlayer: View {
     let text: String
-    @EnvironmentObject private var model: AppModel
     @StateObject private var audio = MemoAudio()
 
     var body: some View {
         Button {
-            if audio.state == .idle { Task { await audio.play(text, model: model) } } else { audio.stop() }
+            if audio.state == .idle { audio.play(text) } else { audio.stop() }
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: audio.state == .idle ? "play.fill" : "stop.fill").font(.system(size: 12, weight: .bold))
@@ -775,54 +741,38 @@ struct MemoPlayer: View {
                         Capsule().frame(width: 2.5, height: CGFloat(4 + (i * 7) % 11)).opacity(audio.state == .playing ? 0.9 : 0.45)
                     }
                 }
-                Text(audio.state == .loading ? "…" : "Voice memo · 0:\(String(format: "%02d", max(2, text.split(separator: " ").count * 10 / 26)))")
+                Text("Voice memo · 0:\(String(format: "%02d", max(2, text.split(separator: " ").count * 10 / 26)))")
                     .font(.small).foregroundStyle(Theme.muted).monospacedDigit()
             }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(audio.state == .idle ? "Play voice memo" : "Stop voice memo")
         .onDisappear { audio.stop() }
-        // The Mac's voice takes a while to load the first time, so it starts loading as soon as a memo is on screen.
-        .task { await model.warmSpeech() }
     }
 }
 
 @MainActor
-final class MemoAudio: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
-    enum State { case idle, loading, playing }
+final class MemoAudio: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    enum State { case idle, playing }
     @Published var state = State.idle
-    private var player: AVAudioPlayer?
     private let speaker = AVSpeechSynthesizer()
 
-    func play(_ text: String, model: AppModel) async {
-        state = .loading
-        // On a voice chat the audio is already set up for speaking and listening: leave it so.
-        if CallCenter.shared.botId == nil {
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-            try? AVAudioSession.sharedInstance().setActive(true)
-        }
-        if let data = await model.speech(text), let player = try? AVAudioPlayer(data: data) {
-            guard state == .loading else { return }
-            player.delegate = self
-            self.player = player
-            player.play()
-        } else {
-            guard state == .loading else { return }
-            speaker.delegate = self
-            speaker.speak(AVSpeechUtterance(string: text))
-        }
+    func play(_ text: String) {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let words = AVSpeechUtterance(string: text)
+        // Read in the memo's own language where the phone has a voice for it; otherwise in the phone's usual voice.
+        if let language = NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue, let voice = AVSpeechSynthesisVoice(language: language) { words.voice = voice }
+        speaker.delegate = self
+        speaker.speak(words)
         state = .playing
     }
 
     func stop() {
-        player?.stop(); player = nil
         if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
         state = .idle
     }
 
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.state = .idle }
-    }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in self.state = .idle }
     }

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 // What the open Bot is writing right now: its reply so far, its thinking, and a word for what it is doing.
 // It is kept outside the app's own state on purpose. A reply arrives as hundreds of small pieces, and only the
-// few parts of the screen that show it (the growing bubble, the activity line, voice chat) need to hear about
+// few parts of the screen that show it (the growing bubble, the activity line) need to hear about
 // each one: the sidebar and the messages already written are left alone. Pieces that arrive within one frame
 // are shown together.
 export type Stream = { text: string; thinking: string; activity: string };
@@ -19,7 +19,7 @@ function publish() {
   shown = latest;
   for (const tell of listeners) tell();
 }
-// A timer rather than an animation frame: voice chat reads the reply aloud from here, also while the window is hidden.
+// A timer rather than an animation frame, so the reply keeps arriving while the window is hidden.
 function set(next: Stream) { latest = next; if (!timer) timer = window.setTimeout(publish, 32); }
 
 export const stream = {

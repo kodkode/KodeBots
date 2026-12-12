@@ -36,8 +36,6 @@ export const PHONE_ALLOW = new Set([
   "usage",              // how many tokens the Bots used, read-only
   "search",             // finds messages and Pages by their words; the phone could read all of them already
   "today",              // what waits for an OK, routine runs, latest replies and Pages, read-only
-  "speech", "speech.warm", // voice chat's natural voice: text in, audio out, made on the Mac. Nothing is stored.
-  "speech.transcribe", // voice chat's hearing: a recording in, its words out, worked out on the Mac. Nothing is stored.
   "items.react",
   "teams.create",
   "bots.template",      // a Bot's job, look and routines as a template to share; never memory, chats, logins or webhooks
@@ -46,7 +44,6 @@ export const PHONE_ALLOW = new Set([
   "bots.unread", "groups.unread",     // "Mark as unread"
   "questions.answer",   // pick an answer on a question card: it is sent as your message
   "suggestions.decide", // add or dismiss a routine a Bot suggested; adding one is what creating a routine already allows
-  "bots.calls",         // the card a voice chat leaves in the chat: its length and what was said, read from that chat
   "groups.upload",      // a photo or file sent to a group chat; it lands in the workspace's uploads folder
   "settings.put",       // about you, the daily cap, rollover size and Auto Review rules. The Mac's own look is not a phone's to change.
 ]);

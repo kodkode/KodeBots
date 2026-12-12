@@ -117,7 +117,7 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   losing that folder does not lose them. It holds the database (a consistent copy made while the app runs),
   `secrets.enc` (still encrypted; it opens only with this Mac's Keychain item), the push key, the tunnel's
   sign-in, the phone certificate, Bot pictures, the Bots' browser cookies and the workspace (without symlinks,
-  tool caches or files over 100 MB). Left out: the browser profile and the voice model. Seven days are kept,
+  tool caches or files over 100 MB). Left out: the browser profile. Seven days are kept,
   and always the newest three. Settings, Backups shows them and has "Back up now"; each backup has a
   "HOW TO RESTORE" note. The folder is readable by you only. A development copy (`BOTCLAW_DEV=1`) keeps its
   backups in its own data folder instead (`BOTCLAW_BACKUPS` overrides both). Backups stay on the Mac and are not offered
@@ -198,6 +198,31 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
+
+Removed for now (December 12): voice chat, with all its local models, from the Mac interface and the iPhone app.
+The owner asked for it: it was very slow and the models took about 7 GB of storage; it will be looked at again later.
+Until then, every line below that describes voice chat, the Mac's natural voice (Kokoro), the Mac's speech models
+(Whisper, the Hebrew models), the "Start Voice Chat" shortcut or the call's Live Activity describes something that
+is no longer in the app. The last commit that has it is tagged `voice-chat-last` (`git show voice-chat-last`), so
+it can be brought back from there. Do not rebuild it as a missing Grok Bot feature without being asked.
+- Gone: the wave button in the message field (Mac and iPhone), the voice bar, the call that went on outside the
+  app with its bar, Live Activity and Lock Screen buttons, the "Start Voice Chat" shortcut (an Action Button set to
+  it must be pointed at something else, such as "Start Dictation"), the voice and speed choices, the `spoken` mark
+  on a message, and on the Mac `server/speech.ts`, `server/speech-worker.ts`, `server/voice.ts`, `server/voice.py`,
+  the `kokoro-js` package and the `data/models` folder.
+- Stays: dictation with Apple's own speech recognition (the microphone in the message field and ⌘D on the Mac, the
+  microphone on the iPhone, and the "Start Dictation" shortcut with its Live Activity), and voice memos from a Bot,
+  now read by the device's own voice (the Mac's or the iPhone's) instead of a voice made on the Mac. "Voice chat"
+  cards from earlier calls still show in a chat, with their transcript.
+- Tested after the removal, on the test copy with the Mac interface and the iPhone simulator: the four removed
+  routes answer 404; no chat got a "tools were updated" divider (no tool changed); the message field shows the
+  microphone and Send and no wave button in both; a voice memo plays and stops in both; old "Voice chat" cards
+  still show; in-chat dictation on the simulator asks for speech recognition with the new wording and starts the
+  microphone; the Shortcuts app lists "Start Dictation" and "Send Message" and no "Start Voice Chat"; "Start
+  Dictation" with a scripted line shows its Live Activity ("Ready to send") and Send delivers the message; both
+  iPhone builds (with and without Apple Home and Health) compile; the full security check passes.
+- Not tested: real speech into dictation on a real iPhone (the simulator has no speech model), and how the
+  iPhone's own voice sounds reading a Hebrew memo.
 
 Built (December 12, Grok Bot features, round 7):
 - Apple Health (`server/phone-tools.ts` `phone_health`, `ios/BotClaw/HealthApp.swift`). Grok Bot added a Health
@@ -670,27 +695,23 @@ see what it returned, load earlier messages, stop a Bot, and allow once or deny 
 details hold its look, label, switches, setup (job, model, browser, network), connected apps, routines,
 Pages, memory, saved permissions and skills. You can create a Bot (with the Mac's suggestions) or a group
 chat, add, edit, pause, test-run and delete routines, and read, edit and delete Pages. In a Bot's chat the "+"
-attaches photos (from the library or the camera) and files, and the wave button starts voice chat: what you
-say is sent as a message, the answer is read aloud, and an approval card or a sign-in form is never answered
-by voice. A sign-in form is answered on the phone, for that one sign-in. A Bot's Computer screen shows what
+attaches photos (from the library or the camera) and files. A sign-in form is answered on the phone, for that one sign-in. A Bot's Computer screen shows what
 its browser shows and lets you look through the workspace. A Bot can be given a picture. Face ID is asked
 before deleting a Bot or a group, before starting a new chat, before creating a Bot or copying one that has
 Auto Review on (new Bots start with it on), before giving a Bot more reach, and before a login is sent. Its look
 follows the reference screenshots in `design/reference/` (see DESIGN.md, and `phone-comparison.png` there
 for the app beside the reference). The microphone in the message field dictates into the field; the black
-button beside it starts voice chat. Replies in English are read in a natural voice made on the Mac by Kokoro, a
-small open model (`server/speech.ts`; about 100 MB, fetched from Hugging Face once into `data/models`); other
-languages, or a Mac that cannot, use the phone's best installed voice. `scripts/install-iphone.sh` builds it signed and installs it on
+button beside it sends. (Voice chat was removed for now on December 12; see Status.) `scripts/install-iphone.sh` builds it signed and installs it on
 a connected, unlocked iPhone. Then on the Mac: Settings, Phone, switch phone access on, Pair a phone.
 
 Photos leave the phone as JPEG, scaled down and without their location data, because the Mac does not read
 an iPhone's own photo format as a picture; a picture chosen through Files in a format the Mac reads is sent
 as it is. The workspace is also the home folder of the Bots' shell, so the phone's file view leaves out its
 hidden files and `Library`, where command-line tools keep settings and sign-in tokens. Speech is turned into text on the phone where the phone can do
-that itself; where it cannot, the voice bar says the audio goes to Apple. Attachments are for a Bot's own
+that itself. Attachments are for a Bot's own
 chat, not for groups, as on the Mac.
 
-Voice chat, on the phone and in the Mac app alike: while the Mac loads its speech models (`server/voice.ts`,
+(Removed for now on December 12, see Status; kept here for when it comes back.) Voice chat, on the phone and in the Mac app alike: while the Mac loads its speech models (`server/voice.ts`,
 kept loaded for an hour after the last use) the bar says "Getting ready" and only then "Listening". The room's
 noise is measured once per call from the quietest moments of the first 0.4 seconds, and what was said in that
 time is kept, so speaking at once works. A turn sent by voice is marked `spoken`; the Bot is told its reply is

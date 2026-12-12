@@ -20,7 +20,7 @@ final class SiriDictation {
     /// Starts listening. False when it could not (no microphone, not allowed, Live Activities off): the caller
     /// then asks the old way, with Siri's own question.
     func start(botId: String, name: String, color: String) async -> Bool {
-        guard !busy, CallCenter.shared.botId == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
+        guard !busy, ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
         await clearLeftovers()
         heard = ""
         var scripted: String?
