@@ -107,6 +107,7 @@ final class AppModel: ObservableObject {
         client = nil
         TokenStore.clear()
         UserDefaults.standard.removeObject(forKey: "connection")
+        BotShelf.clear()
         connection = nil
         bots = []; groups = []; items = [:]; groupItems = [:]; extras = [:]; streaming = [:]; online = false; route = nil
     }
@@ -156,6 +157,7 @@ final class AppModel: ObservableObject {
         do {
             let state = try await client.send("GET", "/m/api/state", as: StateResponse.self)
             bots = state.bots.values
+            if BotShelf.save(bots) { KodeBotsShortcuts.updateAppShortcutParameters() }
             groups = state.groups?.values ?? []
             providers = state.providers?.values ?? []
             skills = state.skills?.values ?? []
@@ -208,6 +210,15 @@ final class AppModel: ObservableObject {
             item(7, "approval", status: "deny", title: "send an email"),
             item(8, "secure_form", status: "pending", site: "acme.zendesk.com"),
             item(9, "error", text: "The model did not answer: the daily cap was reached."),
+            ChatItem(id: "demo-10", botId: botId, ts: now + 10, kind: "question", text: "Which one should I book?", status: "pending",
+                     options: ["The 9:40 direct flight", "The 7:15 with one stop, $80 less", "Neither, keep looking"]),
+            ChatItem(id: "demo-11", botId: botId, ts: now + 11, kind: "question", text: "Send the summary to Dana too?", status: "answered", options: ["Yes", "No"], answer: "Yes"),
+            ChatItem(id: "demo-12", botId: botId, ts: now + 12, kind: "suggestion", status: "pending", name: "Weekly flight prices",
+                     prompt: "Check prices for Tel Aviv to London in March and tell me if they dropped.", scheduleText: "every Monday at 08:00",
+                     why: "You asked for this three weeks in a row."),
+            ChatItem(id: "demo-13", botId: botId, ts: now + 13, kind: "file", name: "q4-report.pdf", path: "reports/q4-report.pdf", size: 482_133, note: "The full report, with the charts."),
+            ChatItem(id: "demo-14", botId: botId, ts: now + 14, kind: "call", seconds: 95,
+                     lines: [CallLine(who: "you", text: "What is on my calendar tomorrow?"), CallLine(who: "bot", text: "Two things: the dentist at 3:30 and dinner with Dana at eight.")]),
         ]
     }
     #endif
@@ -366,7 +377,22 @@ final class AppModel: ObservableObject {
     /// Mac cannot do it right now; voice chat then reads it with the phone's own voice, so nothing is reported.
     func speech(_ text: String) async -> Data? {
         guard let client else { return nil }
-        return try? await client.fetch("POST", "/m/api/speech", body: ["text": text])
+        let prefs = VoicePrefs.current
+        return try? await client.fetch("POST", "/m/api/speech", body: ["text": text, "voice": prefs.voice, "speed": prefs.speed])
+    }
+
+    /// Voice chat ended: the Mac adds a card to the chat with how long it was and what was said.
+    func endCall(_ botId: String, started: Date) async {
+        guard let client else { return }
+        _ = try? await client.send("POST", "/m/api/bots/\(botId)/calls", body: ["started": Int(started.timeIntervalSince1970 * 1000)])
+    }
+
+    /// Send one photo or file to the Mac for a group chat's next message.
+    func attachToGroup(_ groupId: String, name: String, data: Data) async -> Uploaded? {
+        guard let client else { return nil }
+        let safe = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "file"
+        do { return try await client.upload("POST", "/m/api/groups/\(groupId)/upload?name=\(safe)", data: data, as: Uploaded.self) }
+        catch { report(error); return nil }
     }
 
     /// Have the Mac load its voice now, so the first answer in voice chat is not kept waiting for it. With `listen`
@@ -385,7 +411,8 @@ final class AppModel: ObservableObject {
     func transcribe(_ wav: Data, hint: String) async -> (text: String, language: String)? {
         struct Heard: Decodable { let text: String; let language: String? }
         guard let client else { return nil }
-        guard let heard = try? await client.upload("POST", "/m/api/speech/transcribe?hint=\(hint)", data: wav, as: Heard.self) else { return nil }
+        let only = VoicePrefs.current.language
+        guard let heard = try? await client.upload("POST", "/m/api/speech/transcribe?hint=\(hint)" + (only.isEmpty ? "" : "&only=\(only)"), data: wav, as: Heard.self) else { return nil }
         return (heard.text, heard.language ?? "")
     }
 

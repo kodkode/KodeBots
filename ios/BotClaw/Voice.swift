@@ -462,6 +462,7 @@ final class VoiceSession: NSObject, ObservableObject {
         let utterance = AVSpeechUtterance(string: line)
         let voice = Self.bestVoice(for: line)
         utterance.voice = voice
+        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * Float(VoicePrefs.current.speed))
         basicVoice = voice.map { $0.quality == .default } ?? true
         let id = ObjectIdentifier(utterance)
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -538,6 +539,9 @@ struct VoiceBar: View {
     @ObservedObject var voice: VoiceSession
     let bot: Bot
     let hangUp: () -> Void
+    @AppStorage(VoicePrefs.voiceKey) private var voiceName = "af_heart"
+    @AppStorage(VoicePrefs.speedKey) private var speed = 1.0
+    @AppStorage(VoicePrefs.languageKey) private var language = ""
 
     private var label: String {
         switch voice.phase {
@@ -573,6 +577,22 @@ struct VoiceBar: View {
             HStack(spacing: 8) {
                 Button(voice.muted ? "Unmute" : "Mute") { voice.muted.toggle() }.buttonStyle(PillButtonStyle())
                 Button("Hang up", action: hangUp).buttonStyle(PillButtonStyle(kind: .danger))
+                Spacer(minLength: 0)
+                // How the call sounds and listens. A change takes effect from the next sentence.
+                Menu {
+                    Picker("Voice", selection: $voiceName) { ForEach(VoicePrefs.voices, id: \.id) { Text($0.name).tag($0.id) } }.pickerStyle(.menu)
+                    Picker("Speed", selection: $speed) { ForEach(VoicePrefs.speeds, id: \.value) { Text($0.name).tag($0.value) } }.pickerStyle(.menu)
+                    Picker("Language", selection: $language) {
+                        Text("Hebrew and English").tag("")
+                        Text("English only").tag("en")
+                        Text("Hebrew only").tag("he")
+                    }
+                    .pickerStyle(.menu)
+                } label: {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
+                        .frame(width: 38, height: 38).background(Theme.raised.opacity(0.8), in: Circle())
+                }
+                .accessibilityLabel("Voice settings")
             }
             .padding(.leading, 42)
         }

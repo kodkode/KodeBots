@@ -16,6 +16,7 @@ struct BotClawApp: App {
             }
             .environmentObject(model)
             .onReceive(Push.shared.$address) { model.push(address: $0) }
+            .onOpenURL { Links.open($0) }
             .tint(Theme.text)   // the product has no accent colour of its own: colour comes from the Bots
             .preferredColorScheme(Appearance(rawValue: appearance)?.scheme)
             // With notifications on, ask iOS for the short while it allows after you leave the app, so a Bot

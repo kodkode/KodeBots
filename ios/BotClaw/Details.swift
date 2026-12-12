@@ -229,7 +229,7 @@ struct BotDetailsView: View {
             HStack(alignment: .top, spacing: 0) {
                 Button { dialogs.resetting = bot } label: { QuickAction(symbol: "square.and.pencil", title: "New chat") }
                 NavigationLink(value: Route.computer(bot.id)) { QuickAction(symbol: "display", title: "Computer") }
-                Button { patch(bot, ["pinned": !bot.pinned]) } label: { QuickAction(symbol: bot.pinned ? "pin.slash" : "pin", title: bot.pinned ? "Unpin" : "Pin") }
+                NavigationLink(value: Route.library(bot.id)) { QuickAction(symbol: "square.stack", title: "Library") }
                 Button { editingLook = true } label: { QuickAction(symbol: "paintbrush", title: "Look") }
                 Menu { BotMenuItems(bot: bot, dialogs: dialogs) } label: { QuickAction(symbol: "ellipsis", title: "More") }
             }

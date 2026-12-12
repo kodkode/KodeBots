@@ -132,6 +132,26 @@ struct ChatItem: Identifiable, Hashable {
     var voice = false
     /// The earlier message this one answers, as a short quote.
     var replyTo: ReplyQuote?
+    /// A question card: its choices, and the answer once given.
+    var options: [String] = []
+    var answer: String?
+    /// A suggested routine: its name, what it would do, when, and why the Bot suggests it.
+    var name: String?
+    var prompt: String?
+    var scheduleText: String?
+    var why: String?
+    /// A file card: where the file is in the workspace, its size, and a line about it.
+    var path: String?
+    var size: Double?
+    var note: String?
+    /// A voice chat that ended: how long it was, and what was said.
+    var seconds: Double?
+    var lines: [CallLine] = []
+}
+
+struct CallLine: Decodable, Hashable {
+    let who: String
+    let text: String
 }
 
 struct ReplyQuote: Decodable, Hashable {
@@ -147,6 +167,7 @@ extension ChatItem: Decodable {
     }
     enum DataKeys: String, CodingKey {
         case text, origin, routineName, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
+        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -168,6 +189,12 @@ extension ChatItem: Decodable {
         reaction = string(.reaction)
         voice = d.flag(.voice)
         replyTo = try? d.decode(ReplyQuote.self, forKey: .replyTo)
+        options = (try? d.decode([String].self, forKey: .options)) ?? []
+        answer = string(.answer); name = string(.name); prompt = string(.prompt); scheduleText = string(.scheduleText); why = string(.why)
+        path = string(.path); note = string(.note)
+        size = try? d.decode(Double.self, forKey: .size)
+        seconds = try? d.decode(Double.self, forKey: .seconds)
+        lines = (try? d.decode(LenientList<CallLine>.self, forKey: .lines))?.values ?? []
     }
 }
 
@@ -328,12 +355,16 @@ struct MacSettings: Decodable, Equatable {
     var dailyCap = 0.0          // dollars per day for unattended work, all Bots together; 0 = no cap
     var rolloverTokens = 0.0
     var reviewRules: [ReviewRule] = []
-    enum CodingKeys: String, CodingKey { case aboutYou = "about_you", dailyCap = "daily_cap_usd", rolloverTokens = "rollover_tokens", reviewRules = "review_rules" }
+    /// The clock routines keep when a Bot has none of its own; "" follows the Mac's, which is `macTimezone`.
+    var timezone = ""
+    var macTimezone = ""
+    enum CodingKeys: String, CodingKey { case aboutYou = "about_you", dailyCap = "daily_cap_usd", rolloverTokens = "rollover_tokens", reviewRules = "review_rules", timezone, macTimezone = "mac_timezone" }
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         aboutYou = c.text(.aboutYou); dailyCap = c.number(.dailyCap); rolloverTokens = c.number(.rolloverTokens)
         reviewRules = (try? c.decode(LenientList<ReviewRule>.self, forKey: .reviewRules))?.values ?? []
+        timezone = c.text(.timezone); macTimezone = c.text(.macTimezone)
     }
 }
 /// What the Bots' model calls cost: today in dollars, the daily cap for unattended work (dollars), and the
@@ -524,14 +555,60 @@ struct SearchReport: Decodable {
             id = c.text(.id); botId = c.text(.botId); title = c.text(.title); updated = c.number(.updated); snippet = c.text(.snippet)
         }
     }
+    struct RoutineHit: Decodable, Identifiable {
+        let id: String, botId: String, name: String, snippet: String
+        enum CodingKeys: String, CodingKey { case id, name, snippet, botId = "bot_id" }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.text(.id); botId = c.text(.botId); name = c.text(.name); snippet = c.text(.snippet)
+        }
+    }
+    struct FileHit: Decodable, Identifiable {
+        let id: String, botId: String, ts: Double, path: String
+        enum CodingKeys: String, CodingKey { case id, ts, path, botId = "bot_id" }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.text(.id); botId = c.text(.botId); ts = c.number(.ts); path = c.text(.path)
+        }
+    }
     let q: String
     let messages: [Message]
     let pages: [PageHit]
-    enum CodingKeys: String, CodingKey { case q, messages, pages }
+    let routines: [RoutineHit]
+    let files: [FileHit]
+    enum CodingKeys: String, CodingKey { case q, messages, pages, routines, files }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         q = c.text(.q)
         messages = (try? c.decode(LenientList<Message>.self, forKey: .messages))?.values ?? []
         pages = (try? c.decode(LenientList<PageHit>.self, forKey: .pages))?.values ?? []
+        routines = (try? c.decode(LenientList<RoutineHit>.self, forKey: .routines))?.values ?? []
+        files = (try? c.decode(LenientList<FileHit>.self, forKey: .files))?.values ?? []
     }
 }
+
+/// One thing in a Bot's Library: a Page, a picture, a file or a link it made, newest first.
+struct LibraryEntry: Decodable, Identifiable, Hashable {
+    let key: String
+    let kind: String
+    let title: String
+    let ts: Double
+    var pinned: Bool
+    let pageId: String?
+    let shared: Bool
+    let path: String?
+    let url: String?
+    let size: Double?
+    var id: String { key }
+    enum CodingKeys: String, CodingKey { case key, kind, title, ts, pinned, pageId, shared, path, url, size }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        kind = c.text(.kind); title = c.text(.title); ts = c.number(.ts); pinned = c.flag(.pinned); shared = c.flag(.shared)
+        pageId = try? c.decode(String.self, forKey: .pageId)
+        path = try? c.decode(String.self, forKey: .path)
+        url = try? c.decode(String.self, forKey: .url)
+        size = try? c.decode(Double.self, forKey: .size)
+    }
+}
+struct LibraryResponse: Decodable { let entries: LenientList<LibraryEntry> }

@@ -8,6 +8,8 @@ private let toolLabels: [String: String] = [
     "browser_type": "Typed", "browser_sign_in": "Signed in", "browser_key": "Pressed a key", "browser_back": "Went back",
     "connector_list_tools": "Checked a connector", "connector_call": "Used a connector", "message_bot": "Messaged a Bot",
     "page_save": "Wrote a Page", "page_read": "Read a Page",
+    "ask_user": "Asked you", "suggest_routine": "Suggested a routine", "send_file": "Sent a file",
+    "list_routines": "Looked at routines", "update_routine": "Changed a routine", "set_notifications": "Changed notifications",
 ]
 private let decided: [String: String] = ["once": "Allowed", "always": "Always allowed", "deny": "Denied", "expired": "Expired", "stopped": "Stopped", "auto": "Auto-approved"]
 
@@ -45,7 +47,12 @@ func stampText(_ ts: Double) -> String {
 struct ChatView: View {
     @EnvironmentObject private var model: AppModel
     let botId: String
-    @State private var draft = ""
+    /// What was typed here and not sent comes back with the chat.
+    @State private var draft: String
+    init(botId: String) {
+        self.botId = botId
+        _draft = State(initialValue: Drafts.load(Drafts.key(bot: botId)))
+    }
     @State private var typing = false
     @State private var loadingEarlier = false
     @State private var overflows = false
@@ -57,6 +64,9 @@ struct ChatView: View {
     @StateObject private var dictation = Dictation()
     @State private var dictationBase = ""
     @State private var voiceOn = false
+    @State private var callStarted = Date()
+    /// A message opened to select part of its text.
+    @State private var selecting: ChatItem?
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var dialogs = BotDialogs()
     @EnvironmentObject private var nav: Nav
@@ -150,6 +160,11 @@ struct ChatView: View {
                 }
                 .task { await model.open(botId) }
             }
+            // Anything put here from outside (a link, Siri, "Add to chat") lands in the message field.
+            .onChange(of: draft) { Drafts.save(Drafts.key(bot: botId), draft) }
+            .onReceive(NotificationCenter.default.publisher(for: Prefill.arrived)) { note in
+                if note.userInfo?["botId"] as? String == botId, let text = note.userInfo?["text"] as? String { draft = text }
+            }
             if voiceOn, let bot {
                 VoiceBar(voice: voice, bot: bot) { hangUp() }
             } else {
@@ -158,6 +173,7 @@ struct ChatView: View {
                          let going = attached, answering = replyTo
                          attached = []
                          replyTo = nil
+                         Haptics.tap()
                          Task {
                              // If it did not go out, put the message back so nothing typed or attached is lost.
                              if !(await model.send(text, files: going.map(\.file.path), to: botId, replyTo: answering?.id)) {
@@ -180,6 +196,20 @@ struct ChatView: View {
         .background(Theme.bg)
         .environment(\.mineTint, bot?.color)
         .environment(\.replyAction, { item in replyTo = item })
+        .environment(\.selectAction, { item in selecting = item })
+        .sheet(item: $selecting) { item in SelectTextSheet(text: item.text ?? "", botId: botId) }
+        // Siri or a shortcut opened this chat to talk or dictate: start once the chat is on screen.
+        .onReceive(Launch.shared.$action) { action in
+            guard let action, Launch.shared.botId(of: action) == botId else { return }
+            Launch.shared.action = nil
+            Task {
+                try? await Task.sleep(for: .milliseconds(450))
+                switch action {
+                case .voice: if !voiceOn { dictation.stop(); startVoice() }
+                case .dictate: if !voiceOn, !dictation.on { toggleDictation() }
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // As in the reference: the Bot's name sits right after the back button and opens its profile,
@@ -227,6 +257,7 @@ extension ChatView {
         voice.warm = { await model.warmSpeech(listen: true) }
         voice.transcribe = { wav, hint in await model.transcribe(wav, hint: hint) }
         voiceOn = true
+        callStarted = Date()
         Task { await voice.start() }
     }
 
@@ -242,6 +273,9 @@ extension ChatView {
         guard voiceOn else { return }
         voice.stop()
         voiceOn = false
+        // The call becomes a card in the chat: how long it was and what was said. Nothing is added if nothing was.
+        let started = callStarted
+        Task { await model.endCall(botId, started: started) }
     }
 
     /// Send one photo or file to the Mac now, so it is ready when the message goes out.
@@ -330,6 +364,11 @@ private struct ReplyAction: EnvironmentKey { static let defaultValue: ((ChatItem
 extension EnvironmentValues {
     var replyAction: ((ChatItem) -> Void)? { get { self[ReplyAction.self] } set { self[ReplyAction.self] = newValue } }
 }
+/// Where "Select text" in a message's menu opens the message: set in a Bot's own chat.
+private struct SelectAction: EnvironmentKey { static let defaultValue: ((ChatItem) -> Void)? = nil }
+extension EnvironmentValues {
+    var selectAction: ((ChatItem) -> Void)? { get { self[SelectAction.self] } set { self[SelectAction.self] = newValue } }
+}
 let reactions = ["👍", "❤️", "😂", "😮", "🙏", "👎"]
 
 struct Bubble<Content: View>: View {
@@ -341,6 +380,7 @@ struct Bubble<Content: View>: View {
     @Environment(\.mineTint) private var tint
     @Environment(\.colorScheme) private var scheme
     @Environment(\.replyAction) private var reply
+    @Environment(\.selectAction) private var select
     var body: some View {
         // In light mode, in a Bot's own chat, yours is in that Bot's colour, as on the Mac.
         let colored = mine && scheme == .light ? tint : nil
@@ -358,7 +398,10 @@ struct Bubble<Content: View>: View {
                         }
                     } label: { Label("React", systemImage: "face.smiling") }
                     if let reply { Button { reply(item) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") } }
-                    if let text = item.text, !text.isEmpty { Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") } }
+                    if let text = item.text, !text.isEmpty {
+                        Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                        if let select { Button { select(item) } label: { Label("Select text", systemImage: "text.cursor") } }
+                    }
                     if item.reaction != nil { Button(role: .destructive) { react(item, nil) } label: { Label("Remove reaction", systemImage: "xmark") } }
                 }
             }
@@ -461,6 +504,10 @@ struct ItemRow: View {
                 }
                 .font(.small).padding(.leading, 4)
             }
+        case "question": QuestionCard(item: item)
+        case "suggestion": SuggestedCard(item: item)
+        case "file": FileCard(item: item)
+        case "call": CallCard(item: item, bot: bot)
         case "secure_form":
             if item.status == "pending" { SecureFormCard(item: item) } else {
                 HStack(spacing: 5) {

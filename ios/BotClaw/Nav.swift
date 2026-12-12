@@ -15,6 +15,8 @@ enum Route: Hashable {
     /// A folder or a file of the workspace, by its path inside it.
     case folder(String)
     case file(String)
+    /// Everything a Bot has made: Pages, pictures, files and links.
+    case library(String)
 }
 
 @MainActor

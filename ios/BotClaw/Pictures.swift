@@ -133,6 +133,16 @@ struct PictureViewer: View {
             }
             .padding(.leading, 18).padding(.top, 8).accessibilityLabel("Close")
         }
+        .overlay(alignment: .topTrailing) {
+            // Save it or send it on, through the iPhone's own share sheet.
+            if let image {
+                ShareLink(item: Image(uiImage: image), preview: SharePreview((path as NSString).lastPathComponent, image: Image(uiImage: image))) {
+                    Image(systemName: "square.and.arrow.up").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 42, height: 42).background(.white.opacity(0.18), in: Circle())
+                }
+                .padding(.trailing, 18).padding(.top, 8).accessibilityLabel("Share or save")
+            }
+        }
         .overlay(alignment: .bottom) {
             Text((path as NSString).lastPathComponent).font(.tiny).foregroundStyle(.white.opacity(0.7)).lineLimit(1).padding(.bottom, 10)
         }

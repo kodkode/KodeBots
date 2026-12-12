@@ -25,6 +25,10 @@ targets:
         # certificate's fingerprint itself (see Client.swift), so the usual checks are relaxed for local addresses only.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # Links into the app: kodebots://app/v1/prompt?id=<bot>&text=<words> puts the words in that Bot's message field.
+        CFBundleURLTypes:
+          - CFBundleURLName: app.botclaw.ios
+            CFBundleURLSchemes: [kodebots]
     # Push notifications. The app is installed from this Mac with a development signature, so it is Apple's
     # "development" (sandbox) push service that reaches it.
     entitlements:

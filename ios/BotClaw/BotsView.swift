@@ -25,6 +25,14 @@ struct BotsView: View {
     @StateObject private var dialogs = BotDialogs()
     /// What the chats and Pages hold for the current search, asked of the Mac a moment after typing stops.
     @State private var found: SearchReport?
+    /// Which kind of thing the search shows.
+    @State private var scope = Scope.all
+    private enum Scope: String, CaseIterable, Identifiable {
+        case all = "All", messages = "Messages", bots = "Bots", groups = "Group chats", pages = "Pages", files = "Files", routines = "Routines"
+        var id: String { rawValue }
+    }
+    private func shows(_ wanted: Scope) -> Bool { scope == .all || scope == wanted }
+    private var groupMatches: [GroupChat] { model.groups.filter { $0.name.lowercased().contains(wanted) || $0.preview.lowercased().contains(wanted) } }
 
     private var wanted: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
     /// What a search finds, hidden Bots included: looking for one by name is how you get it back.
@@ -44,25 +52,49 @@ struct BotsView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if !wanted.isEmpty {
-                        ForEach(matches) { row($0) }
+                        if shows(.bots) { ForEach(matches) { row($0) } }
+                        if shows(.groups) {
+                            ForEach(groupMatches) { group in
+                                NavigationLink(value: Route.group(group.id)) { GroupRow(group: group) }.buttonStyle(RowButtonStyle())
+                            }
+                        }
                         if let found, found.q.lowercased() == wanted {
-                            if !found.messages.isEmpty {
+                            if shows(.messages), !found.messages.isEmpty {
                                 SectionLabel("In chats").frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 2)
                                 ForEach(found.messages) { hit in
                                     NavigationLink(value: hit.groupId.isEmpty ? Route.chat(hit.botId) : Route.group(hit.groupId)) { messageHit(hit) }
                                         .buttonStyle(RowButtonStyle())
                                 }
                             }
-                            if !found.pages.isEmpty {
+                            if shows(.pages), !found.pages.isEmpty {
                                 SectionLabel("In Pages").frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 2)
                                 ForEach(found.pages) { hit in
                                     NavigationLink(value: Route.page(bot: hit.botId, id: hit.id)) { pageHit(hit) }
                                         .buttonStyle(RowButtonStyle())
                                 }
                             }
-                            if matches.isEmpty, found.messages.isEmpty, found.pages.isEmpty { emptyNote }
-                        } else if matches.isEmpty {
-                            Text(wanted.count < 2 ? "No Bot matches “\(query)”." : "Searching chats and Pages…").font(.reading).foregroundStyle(Theme.muted)
+                            if shows(.routines), !found.routines.isEmpty {
+                                SectionLabel("Routines").frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 2)
+                                ForEach(found.routines) { hit in
+                                    NavigationLink(value: Route.routine(bot: hit.botId, id: hit.id)) {
+                                        FoundRow(face: nil, symbol: "clock", title: hit.name, detail: model.bots.first { $0.id == hit.botId }?.name ?? "", snippet: hit.snippet, needle: wanted)
+                                    }
+                                    .buttonStyle(RowButtonStyle())
+                                }
+                            }
+                            if shows(.files), !found.files.isEmpty {
+                                SectionLabel("Files").frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 2)
+                                ForEach(found.files) { hit in
+                                    NavigationLink(value: Route.file(hit.path)) {
+                                        FoundRow(face: nil, symbol: FileCard.symbol(for: hit.path), title: FileView.shortName(hit.path),
+                                                 detail: (model.bots.first { $0.id == hit.botId }?.name ?? "") + " · " + shortTime(hit.ts), snippet: hit.path, needle: wanted)
+                                    }
+                                    .buttonStyle(RowButtonStyle())
+                                }
+                            }
+                            if nothingFound(found) { emptyNote }
+                        } else if matches.isEmpty, groupMatches.isEmpty {
+                            Text(wanted.count < 2 ? "No Bot matches “\(query)”." : "Searching…").font(.reading).foregroundStyle(Theme.muted)
                                 .frame(maxWidth: .infinity).padding(.top, 60).padding(.horizontal, 30)
                         }
                     } else {
@@ -72,6 +104,11 @@ struct BotsView: View {
                         if !pinned.isEmpty { tiles }
                         ForEach(model.groups) { group in
                             NavigationLink(value: Route.group(group.id)) { GroupRow(group: group) }.buttonStyle(RowButtonStyle())
+                                .contextMenu {
+                                    Button(group.unread ? "Mark as read" : "Mark as unread", systemImage: group.unread ? "envelope.open" : "envelope.badge") {
+                                        Task { await model.call("POST", "/groups/\(group.id)/\(group.unread ? "read" : "unread")") }
+                                    }
+                                }
                         }
                         ForEach(loose) { row($0) }
                         ForEach(sections, id: \.name) { section in
@@ -119,6 +156,7 @@ struct BotsView: View {
                 case .computer(let id): ComputerView(botId: id)
                 case .folder(let path): FolderView(path: path)
                 case .file(let path): FileView(path: path)
+                case .library(let id): LibraryView(botId: id)
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
@@ -132,6 +170,14 @@ struct BotsView: View {
                 nav.path = [route]
                 Push.shared.open = nil
             }
+            // Siri or a shortcut asked to talk or dictate to a Bot: go to its chat, which starts it.
+            .onReceive(Launch.shared.$action) { action in
+                guard let action else { return }
+                let id = Launch.shared.botId(of: action)
+                guard model.bots.contains(where: { $0.id == id }) else { if !model.bots.isEmpty { Launch.shared.action = nil }; return }
+                showSettings = false; newBot = false; newGroup = false
+                if nav.path != [.chat(id)] { nav.path = [.chat(id)] }
+            }
             #if DEBUG
             // For automated checks: "-openBot <name>" opens that Bot's chat, "-openSettings 1" the settings sheet.
             .onChange(of: model.bots.count) {
@@ -144,6 +190,12 @@ struct BotsView: View {
             #endif
         }
         .environmentObject(nav)
+    }
+
+    /// True when the search, in the scope chosen, has nothing to show.
+    private func nothingFound(_ found: SearchReport) -> Bool {
+        !((shows(.bots) && !matches.isEmpty) || (shows(.groups) && !groupMatches.isEmpty) || (shows(.messages) && !found.messages.isEmpty)
+          || (shows(.pages) && !found.pages.isEmpty) || (shows(.routines) && !found.routines.isEmpty) || (shows(.files) && !found.files.isEmpty))
     }
 
     /// A message a search found: where it was said, who said it and when, then the words around the match.
@@ -192,7 +244,7 @@ struct BotsView: View {
                 Spacer(minLength: 8)
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { searching.toggle() }
-                    if searching { searchFocused = true } else { query = "" }
+                    if searching { searchFocused = true } else { query = ""; scope = .all }
                 } label: { RoundIcon(symbol: searching ? "xmark" : "magnifyingglass") }
                     .accessibilityLabel(searching ? "Close search" : "Search")
                 Menu {
@@ -204,12 +256,30 @@ struct BotsView: View {
             if searching {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
-                    TextField("Search Bots, chats and Pages", text: $query).focused($searchFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Search", text: $query).focused($searchFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.search).font(.callout)
                 }
                 .padding(.horizontal, 16).frame(height: 46)
                 .background(Capsule().fill(Theme.float).floatShadow())
                 .transition(.move(edge: .top).combined(with: .opacity))
+                if !wanted.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Scope.allCases) { choice in
+                                Button { scope = choice } label: {
+                                    Text(choice.rawValue).font(.system(.footnote, weight: .medium))
+                                        .foregroundStyle(scope == choice ? Theme.onSolid : Theme.text)
+                                        .padding(.horizontal, 13).padding(.vertical, 7)
+                                        .background(scope == choice ? Theme.solid : Theme.surface, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(scope == choice ? .isSelected : [])
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .padding(.horizontal, -20)
+                }
             }
         }
         .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 10)
@@ -335,6 +405,11 @@ private struct RowText: View {
 struct GroupRow: View {
     @EnvironmentObject private var model: AppModel
     let group: GroupChat
+    @AppStorage private var draft: String
+    init(group: GroupChat) {
+        self.group = group
+        _draft = AppStorage(wrappedValue: "", Drafts.key(group: group.id))
+    }
 
     var body: some View {
         let faces = group.memberIds.prefix(2).compactMap { id in model.bots.first { $0.id == id } }
@@ -347,7 +422,7 @@ struct GroupRow: View {
             }
             .frame(width: 48, height: 48)
             RowText(name: group.name, time: group.lastTs,
-                    preview: group.running ? "Working…" : (group.preview.isEmpty ? "\(group.memberIds.count) Bots" : group.preview),
+                    preview: group.running ? "Working…" : !draft.isEmpty ? "Draft: \(draft)" : (group.preview.isEmpty ? "\(group.memberIds.count) Bots" : group.preview),
                     unread: group.unread, attention: false)
         }
         .padding(.horizontal, 22).padding(.vertical, 18)
@@ -357,13 +432,19 @@ struct GroupRow: View {
 
 struct BotRow: View {
     let bot: Bot
+    /// Something typed in this chat and not sent yet shows in place of the latest message.
+    @AppStorage private var draft: String
+    init(bot: Bot) {
+        self.bot = bot
+        _draft = AppStorage(wrappedValue: "", Drafts.key(bot: bot.id))
+    }
 
     var body: some View {
         HStack(spacing: 17) {
             BotAvatar(bot: bot, size: 48)
                 .overlay(alignment: .bottomTrailing) { BotMark(bot: bot, showAttention: false).offset(x: 2, y: 2) }
             RowText(name: bot.name, label: bot.label, time: bot.lastTs,
-                    preview: bot.running ? "Working…" : (bot.preview.isEmpty ? "No messages yet" : bot.preview),
+                    preview: bot.running ? "Working…" : !draft.isEmpty ? "Draft: \(draft)" : (bot.preview.isEmpty ? "No messages yet" : bot.preview),
                     unread: bot.unread, attention: bot.attention)
         }
         .padding(.horizontal, 22).padding(.vertical, 18)
@@ -375,6 +456,7 @@ struct BotRow: View {
 /// A search result: a face (or a page icon), where and when, and the found words in bold within their sentence.
 struct FoundRow: View {
     let face: Bot?
+    var symbol = "doc.text"
     let title: String
     let detail: String
     let snippet: String
@@ -388,7 +470,7 @@ struct FoundRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             if let face { BotAvatar(bot: face, size: 36) } else {
-                Image(systemName: "doc.text").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.muted)
+                Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.muted)
                     .frame(width: 36, height: 36).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 4) {

@@ -20,6 +20,9 @@ struct BotMenuItems: View {
     var body: some View {
         let sections = Set(model.bots.map(\.section).filter { !$0.isEmpty }).sorted()
         Button("New chat", systemImage: "square.and.pencil") { dialogs.resetting = bot }
+        Button(bot.unread ? "Mark as read" : "Mark as unread", systemImage: bot.unread ? "envelope.open" : "envelope.badge") {
+            Task { await model.call("POST", "/bots/\(bot.id)/\(bot.unread ? "read" : "unread")") }
+        }
         Button(bot.pinned ? "Unpin" : "Pin", systemImage: bot.pinned ? "pin.slash" : "pin") { change(["pinned": !bot.pinned]) }
         if !bot.primary { Button("Make primary Bot", systemImage: "star") { Task { await model.makePrimary(bot) } } }
         Button("Rename", systemImage: "pencil") { dialogs.text = bot.name; dialogs.renaming = bot }

@@ -6,11 +6,18 @@ struct GroupChatView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var nav: Nav
     let groupId: String
-    @State private var draft = ""
+    @State private var draft: String
+    init(groupId: String) {
+        self.groupId = groupId
+        _draft = State(initialValue: Drafts.load(Drafts.key(group: groupId)))
+    }
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
     @State private var overflows = false
+    @State private var attached: [Attachment] = []
+    @State private var uploading = 0
+    @State private var editingMembers = false
 
     private var group: GroupChat? { model.groups.first { $0.id == groupId } }
     private var members: [Bot] { (group?.memberIds ?? []).compactMap { id in model.bots.first { $0.id == id } } }
@@ -89,11 +96,28 @@ struct GroupChatView: View {
                     if now { proxy.scrollTo("end", anchor: .bottom) }
                 }
                 .onChange(of: items.last?.id) { if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+                .onChange(of: attached.count + uploading) {
+                    Task { try? await Task.sleep(for: .milliseconds(150)); if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+                }
                 .task { await model.openGroup(groupId) }
             }
+            .onChange(of: draft) { Drafts.save(Drafts.key(group: groupId), draft) }
             Composer(placeholder: "Message \(group?.name ?? "the group")", draft: $draft, running: group?.running == true,
-                     send: { text in Task { await model.call("POST", "/groups/\(groupId)/messages", ["text": text]) } },
-                     stop: { Task { await model.call("POST", "/groups/\(groupId)/stop") } })
+                     send: { text in
+                         let going = attached
+                         attached = []
+                         Haptics.tap()
+                         Task {
+                             // If it did not go out, put the message back so nothing typed or attached is lost.
+                             if await model.call("POST", "/groups/\(groupId)/messages", ["text": text, "files": going.map(\.file.path)]) == nil {
+                                 attached = going; if draft.isEmpty { draft = text }
+                             }
+                         }
+                     },
+                     stop: { Task { await model.call("POST", "/groups/\(groupId)/stop") } },
+                     above: attached.isEmpty && uploading == 0 ? nil : AnyView(AttachmentStrip(attached: $attached, uploading: uploading)),
+                     leading: AnyView(AttachButton(room: 10 - attached.count - uploading) { name, data, thumb in await attach(name, data, thumb) }),
+                     hasAttachments: !attached.isEmpty, busy: uploading > 0)
         }
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
@@ -111,13 +135,19 @@ struct GroupChatView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button("Members…", systemImage: "person.2") { editingMembers = true }
                     Button("Rename", systemImage: "pencil") { newName = group?.name ?? ""; renaming = true }
+                    Button("Mark as unread", systemImage: "envelope.badge") {
+                        Task { await model.call("POST", "/groups/\(groupId)/unread"); nav.home() }
+                    }
+                    Divider()
                     Button("Delete group…", systemImage: "trash", role: .destructive) { confirmDelete = true }
                 } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("More")
             }
         }
         .toolbarBackground(Theme.bg, for: .navigationBar)
+        .sheet(isPresented: $editingMembers) { if let group { GroupMembersSheet(group: group) } }
         .alert("Rename group", isPresented: $renaming) {
             TextField("Group name", text: $newName)
             Button("Save") {
@@ -137,6 +167,73 @@ struct GroupChatView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Its conversation is deleted. The Bots themselves stay.") }
+    }
+
+    /// Send one photo or file to the Mac now, so it is ready when the message goes out.
+    private func attach(_ name: String, _ data: Data, _ thumb: UIImage?) async {
+        guard attached.count + uploading < 10 else { return }
+        uploading += 1
+        defer { uploading -= 1 }
+        if let file = await model.attachToGroup(groupId, name: name, data: data) { attached.append(Attachment(file: file, thumb: thumb)) }
+    }
+}
+
+/// Who is in a group chat: add or remove Bots, two to six. The first one answers when no one is mentioned.
+struct GroupMembersSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let group: GroupChat
+    @State private var picked: [String] = []
+    @State private var saving = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "Members") { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    DetailSection(title: "Bots", note: "two to six") {
+                        VStack(spacing: 0) {
+                            // Members first, in their order, then everyone else.
+                            let listed = picked.compactMap { id in model.bots.first { $0.id == id } } + model.bots.filter { !picked.contains($0.id) }
+                            ForEach(Array(listed.enumerated()), id: \.element.id) { index, bot in
+                                if index > 0 { Hairline() }
+                                Button {
+                                    if let at = picked.firstIndex(of: bot.id) { picked.remove(at: at) } else if picked.count < 6 { picked.append(bot.id) }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        BotAvatar(bot: bot, size: 36)
+                                        Text(bot.name).font(.reading).foregroundStyle(Theme.text).lineLimit(1)
+                                        if picked.first == bot.id { LabelChip(text: "answers first") }
+                                        Spacer(minLength: 8)
+                                        Image(systemName: picked.contains(bot.id) ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 22)).foregroundStyle(picked.contains(bot.id) ? Theme.text : Theme.trim)
+                                    }
+                                    .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .card(padding: 0)
+                    }
+                    Text(picked.count < 2 ? "A group needs at least two Bots." : "A Bot you remove keeps what it said here, but no longer answers in this chat.")
+                        .font(.small).foregroundStyle(picked.count < 2 ? Theme.warn : Theme.muted).padding(.horizontal, 6)
+                }
+                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button("Save") {
+                saving = true
+                Task {
+                    if await model.call("PATCH", "/groups/\(group.id)", ["botIds": picked]) != nil { dismiss() }
+                    saving = false
+                }
+            }
+            .buttonStyle(PillButtonStyle(kind: .primary, wide: true)).disabled(picked.count < 2 || saving || picked == group.memberIds)
+            .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 12).background(Theme.sheet)
+        }
+        .onAppear { picked = group.memberIds }
+        .sheetStyle()
     }
 }
 

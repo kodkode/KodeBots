@@ -8,7 +8,8 @@ import PhotosUI
 struct SettingsSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    private enum Page: String { case front = "Settings", usage = "Usage", about = "About you", rules = "Auto Review", mac = "Your Mac" }
+    private enum Page: String { case front = "Settings", usage = "Usage", about = "About you", rules = "Auto Review", zone = "Time zone", mac = "Your Mac" }
+    @AppStorage(Haptics.key) private var haptics = true
     @State private var page = Page.front
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
     @AppStorage(Notifier.key) private var notify = false
@@ -26,6 +27,7 @@ struct SettingsSheet: View {
                     case .usage: UsagePage()
                     case .about: AboutPage()
                     case .rules: RulesPage()
+                    case .zone: ZonePage { withAnimation(.snappy(duration: 0.2)) { page = .front } }
                     case .mac: mac
                     }
                 }
@@ -83,6 +85,8 @@ struct SettingsSheet: View {
                             else { model.error = "Notifications are off for KodeBots. You can allow them in the Settings app, under KodeBots." }
                         }
                     }
+                    Hairline()
+                    ToggleRow(title: "Haptics", hint: "A light tap when you send, choose an answer or pin something.", isOn: haptics) { haptics = $0 }
                 }
                 .card(padding: 0)
             }
@@ -94,6 +98,8 @@ struct SettingsSheet: View {
                     link(.about, "person", detail: model.settings.aboutYou.isEmpty ? "not set" : "")
                     Hairline()
                     link(.rules, "checkmark.shield", detail: model.settings.reviewRules.isEmpty ? "no rules" : "\(model.settings.reviewRules.count)")
+                    Hairline()
+                    link(.zone, "globe", detail: model.settings.timezone.isEmpty ? "The Mac's" : model.settings.timezone.replacingOccurrences(of: "_", with: " "))
                 }
                 .card(padding: 0)
             }
@@ -143,6 +149,57 @@ struct SettingsSheet: View {
             value().font(.reading).foregroundStyle(Theme.muted)
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
+    }
+}
+
+/// The clock every Bot's daily routines keep, unless a Bot has its own: the Mac's, or one you choose.
+private struct ZonePage: View {
+    @EnvironmentObject private var model: AppModel
+    let done: () -> Void
+    @State private var query = ""
+
+    private var zones: [String] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: " ", with: "_")
+        return q.isEmpty ? TimeZone.knownTimeZoneIdentifiers : TimeZone.knownTimeZoneIdentifiers.filter { $0.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Daily routines run by this clock, for every Bot that has no time zone of its own. Useful while you travel.")
+                .font(.small).foregroundStyle(Theme.muted).padding(.horizontal, 6)
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.muted)
+                TextField("City or region", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled().font(.callout)
+            }
+            .padding(.horizontal, 14).frame(height: 44).background(Theme.sheetField, in: Capsule())
+            LazyVStack(spacing: 0) {
+                if query.isEmpty {
+                    row("", "Auto-detect" + (model.settings.macTimezone.isEmpty ? "" : " (\(model.settings.macTimezone.replacingOccurrences(of: "_", with: " ")))"))
+                    Hairline()
+                }
+                ForEach(Array(zones.enumerated()), id: \.element) { index, zone in
+                    if index > 0 { Hairline() }
+                    row(zone, zone.replacingOccurrences(of: "_", with: " "))
+                }
+            }
+            .card(padding: 0)
+        }
+        .padding(.top, 8)
+    }
+
+    private func row(_ zone: String, _ title: String) -> some View {
+        Button {
+            Haptics.tap()
+            Task { if await model.call("PUT", "/settings", ["timezone": zone]) != nil { done() } }
+        } label: {
+            HStack {
+                Text(title).font(.reading).foregroundStyle(Theme.text)
+                Spacer()
+                if zone == model.settings.timezone { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text) }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 13).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
