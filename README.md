@@ -231,21 +231,23 @@ Built (December 12, Grok Bot features, round 3), in the Mac interface and the iP
   reply no longer redraws the conversation (on a 6,000-item test chat: opening 2.2 s to 0.16 s, 880 ms to 7 ms per
   key). On the iPhone a message's Markdown is parsed once and kept, so a streaming reply does not re-parse the
   messages on screen (the app stayed under 6% of one processor core in the simulator while a reply streamed into the
-  6,000-item chat).
+  6,000-item chat; there is no figure from before the change, and the reply was one short scripted sentence).
 The new tools start a new conversation for every Bot once ("The app's tools were updated").
 Tested on the test copy: each new server route and the security check; the new table and the Library on a copy of the
 real database. On the Mac in the browser pane: Library with pins and filters, file preview, picture viewer with two
 pictures, members dialog, search with file results, the time zone setting, a suggested routine added from its card
-(the routine was created), the new pieces in the light theme, a Page's button (it asked, then ran the routine; a button
+(the routine was created), the Library and the suggested-routine card in the light theme, a Page's button (it asked, then ran the routine; a button
 for a routine that is gone said so; a routine the Page has no button for was refused), and comments on a paragraph
-and a table sent with a message and by themselves. On the iPhone simulator: every card with made-up and
+and a table sent with a message, and on a long table and a chart sent by themselves. On the iPhone simulator: every card with made-up and
 real data, a question answered from its card, Library with pinning and the picture viewer, drafts, the prompt link,
 Select text and Add to chat, search scopes, group members (saved, and seen on the Mac), the time zone page (saved),
 the voice bar menu and a scripted voice chat ending in its card (seen on the Mac too), the cards in dark, and a Page's
 buttons (the question, the run, and the reason shown when the routine is gone).
 Not tested: any of it with a real model (the test Bots use a scripted stand-in); the Mac's voice bar and live
 transcript (the test browser blocks the microphone); anything new inside the real Mac app or on a real iPhone; Siri
-and Shortcuts actions run from Siri; haptics; the share button; iPhone group attachments; a `kodebots://` link in the
+and Shortcuts actions run from Siri or the Action Button; haptics; the share button; on the iPhone, group
+attachments, mark as unread, Add and Dismiss on a suggested routine, opening a file card, and dark for anything but
+the chat cards; Page buttons and comments in the light theme, and Page buttons on the iPhone in dark; a `kodebots://` link in the
 real Mac app; printing a Page; mark as unread on the Mac by hand (its route was tested); a shared link leaving a
 Page's buttons out (the code path is the chart's); commenting on selected words; a real model writing a button block.
 Not built, and why. X Chat and tagging a Bot on X: KodeBots has no X account behind it. Shopping, hotel booking and
@@ -253,9 +255,12 @@ payments: a Bot can browse, but KodeBots stores no payment card and never pays. 
 need a phone and speech service plus an account for the bot. Microsoft Teams, Team Bots, shared workspaces, billing
 and accounts: KodeBots is one person's app on their own Mac, with no accounts or server of ours. A cloud computer:
 Bots work on this Mac. Image generation: no image model is connected. A Page button that calls a connected app
-directly (only routine buttons exist; a routine can make that call). Still open: a share extension on the iPhone
-(sharing from other apps into a Bot's chat) and a Live Activity while a Bot works. Both need a second signed target
-in the iPhone app with access to the pairing, which is better done with the phone in hand.
+directly (only routine buttons exist; a routine can make that call). Video generation, for the same reason as images.
+Still open: an editable draft card for an email or Slack message a Bot wants to send (today a send asks for your OK
+with Allow or Deny, and the text cannot be changed in the card); a Bot using the phone's own apps (calendar,
+contacts, location, timers); dictation from Siri without opening the app (the action opens the app first); a share extension on the iPhone
+(sharing from other apps into a Bot's chat); and a Live Activity during dictation or a voice chat. The last two need
+a second signed target in the iPhone app with access to the pairing, which is better done with the phone in hand.
 
 Built (November 28, Grok Bot features, round 2), in the Mac interface and the iPhone app alike:
 - Routines started from outside (`server/hooks.ts`). Besides a schedule, a routine can now start when its webhook is

@@ -353,7 +353,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
               {target ? (
                 <>
                   <span className="comment-on">On {target}</span>
-                  <input autoFocus value={remark} placeholder="What should change?" aria-label="Your comment" maxLength={500}
+                  <input key={target} autoFocus value={remark} placeholder="What should change?" aria-label="Your comment" maxLength={500}
                     onChange={(e) => setRemark(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveRemark(); } else if (e.key === "Escape") { e.stopPropagation(); setTarget(null); } }} />
                 </>
