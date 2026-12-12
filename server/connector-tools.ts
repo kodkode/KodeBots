@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { callTool, connectorsFor, listTools, type ConnectorRow } from "./connectors.ts";
-import { DENIED, EXPIRED, tool, type ApprovalRequest, type Ctx, type DraftField } from "./tool-types.ts";
+import { DENIED, EXPIRED, SAVED, tool, type ApprovalRequest, type Ctx, type DraftField } from "./tool-types.ts";
 
 // Two fixed tools reach every connector, so the tool list the model sees never changes when the user
 // adds or removes one. A Bot can only use connectors the user ticked for it; both tools enforce that.
@@ -92,6 +92,7 @@ export const CONNECTOR_TOOLS = [
       const decision = await ctx.approve(request);
       if (decision === "deny") throw new Error(DENIED);
       if (decision === "expired") throw new Error(EXPIRED);
+      if (decision === "saved") throw new Error(SAVED(request.saved ?? "Draft"));
       // What the user changed in the draft is what gets sent, and the Bot is told so it knows what went out.
       const edits = request.edits;
       const result = await callTool(c, i.tool, edits ? { ...i.arguments, ...edits } : i.arguments, ctx.signal);

@@ -199,6 +199,76 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (December 12, Grok Bot features, round 6):
+- A voice chat goes on when you leave the chat or the app (iPhone). The call now belongs to the app, not to the chat's
+  screen (`ios/BotClaw/CallCenter.swift`): open another chat and a "Voice chat" bar sits under the header with the
+  Bot, the call's clock, Mute and a red Hang up; leave the app and a Live Activity shows it on the Lock Screen and in
+  the Dynamic Island, drawn after Grok Bot's (the Bot at the left, the clock over the Bot's name in grey, a grey
+  microphone button and a red ✕), with "Calling…" until the Bot answers. Its buttons mute and hang up without opening
+  the app. Starting a voice chat while on the line with another Bot asks "End the current voice chat?" with "End and
+  Chat". A phone call, FaceTime or another app taking the microphone ends the voice chat, like Hang up. The "Start
+  Voice Chat" shortcut hangs up when run while on the line (the Action Button pressed again), and asks which Bot when
+  none is chosen and there is no primary one. The app declares background audio for this (`UIBackgroundModes: audio`).
+  The Mac has none of this: its voice chat lives in the window, and a Mac has no Lock Screen activity or Action Button.
+- Dictation from Siri, Spotlight, the Action Button or a shortcut listens by itself (iPhone; `SiriDictation.swift`):
+  "Start Dictation" starts the microphone without opening the app, and a Live Activity shows "Listening", who it is
+  for and the words heard so far, with Cancel and Send. Nothing is sent until Send; a long pause stops the listening
+  and leaves it "Ready to send"; three minutes without an answer drops it unsent. If the Mac cannot be reached on
+  Send, the words go to that chat's message field instead of being lost. Where listening cannot start (microphone or
+  speech recognition not allowed yet, Live Activities off, a voice chat on), Siri asks the old way. iPhone only.
+- Save Draft, on the Mac and the iPhone: a draft card has "Save Draft" beside Discard and Send. It keeps the draft,
+  with your changes, as a Page of that Bot named "Draft: <subject>", sends nothing, and tells the Bot so ("it was NOT
+  sent… wait until the user asks"). The chat then reads "Saved to Pages, not sent". Only a draft can be answered
+  this way: any other approval card refuses it (the security check tries, from the Mac and from a phone). A phone may
+  save a draft: it is less than sending.
+- A connected app's tile, on the Mac and the iPhone: the app card and the draft card show the app's first letter on a
+  colour of its own (the same tile Connect apps always used for its featured list; the same letter and colour in both
+  apps, from `appTint` in `web/src/ui.tsx` and `AppTile` in `ios/BotClaw/Cards.swift`). It is not the app's real
+  icon: connectors do not come with one, and the app does not fetch pictures from the internet for them.
+- The Mac's live-update stream opens at once (one line sent on connect) instead of at the first event.
+- For testing: `KodeBots -Diagnose YES -Measure <file>` runs a script in the Mac app's own web view and prints its
+  answer, which is how speed is now measured there; on a DEBUG iPhone build the `dictateSay` setting stands in for
+  the microphone, as `-voiceSay` does for voice chat.
+
+Tested in round 6, on the test copy with the test model and the iPhone 18 Pro simulator (iOS 27.2):
+- Voice chat: started in a chat with the real microphone path (the simulator asked for the microphone and listened);
+  the bar under the header in the Bot list and in another Bot's chat, with a running clock; the Live Activity in the
+  Dynamic Island (compact and expanded) and on the Lock Screen; Mute from the Dynamic Island (the button and the
+  small clock changed); Hang up from the Lock Screen while locked, after which the call's card was in the chat;
+  "End the current voice chat?" → "End and Chat"; the "Start Voice Chat" shortcut from the Shortcuts app, and run
+  again from another app while on the line, which hung up and left the call's card.
+- Dictation: "Start Dictation" from the Shortcuts app showed the Live Activity, then the words, then "Ready to
+  send"; Send delivered the message to the Bot; on a second run Cancel sent nothing and kept nothing. The words were
+  scripted (`dictateSay`): the simulator run did not use the microphone for this, so real listening in the
+  background is unproven until it runs on the iPhone. The first try failed usefully: iOS refused to start the Live
+  Activity from the background until the shortcut was also declared a Live Activity shortcut, and it fell back to
+  Siri's question as designed.
+- Save Draft: on the Mac page, a draft with an added sentence was saved; the test mail server received nothing, the
+  Page "Draft: Q3 plan" held the edited text, the Pages count went up, and the Bot's step said it was not sent. On
+  the simulator the same with a second draft.
+- App tiles: Mailer (purple M) and Gmail (red G) looked the same on the Mac page and on the simulator.
+- Speed, in the Mac app's own web view (a test build of the Mac app pointed at the test copy, window on screen):
+  first paint 128 ms; the 6,010-message chat opened in 86 ms (median of five, slowest 114 ms), a normal chat in
+  51 ms; a typed letter showed within one frame (17 ms, slowest 18); scrolling the long chat up kept every one of
+  120 frames at 17 to 18 ms, none late; no long tasks. On the simulator the 6,010-message chat was open and still
+  0.9 s after the tap, slide-in included (a simulator on this Mac, not the iPhone itself).
+- Running "Start Dictation" a second time while it listens answered "Already listening." and changed nothing.
+- The security check passed in full (114 checks) with the new case.
+- Seen in the live app's own record (read, not changed): after round 5 went live, a message sent from the real
+  iPhone was answered by a real model with every new tool on offer and no error from the provider. So the phone's
+  copy runs and the provider accepts the tools; no real model has yet chosen to call one of them.
+Not tested in round 6: the new parts on the real iPhone (see "Only on your iPhone" below); a real phone call cutting
+into a voice chat; the Action Button itself; real speech into the dictation Live Activity, and whether Siri saying
+"Listening." aloud is itself heard as the first word (if it is, it shows in the words before you send, and Cancel
+drops it); a real model answering a "saved as a draft" step.
+Only on your iPhone, so not done by the build: Apple Home needs Xcode signed in to the developer account once
+(Xcode › Settings › Accounts), then `scripts/install-iphone.sh` again; the first real alarm is the first timer a
+Bot sets on the phone; the Action Button is set in Settings › Action Button › Shortcut › Start Voice Chat.
+Still different from Grok Bot: a link card appears only for a page the Bot's own browser opened, with the Bot's
+own view of the page as its picture; the app tile is a letter, not the app's real icon; their share sheet, their
+dictation Live Activity, their Apple Home screens and their alarm countdown have still not been seen, so ours are
+drawn from their documentation's words.
+
 Built (December 12, Grok Bot features, round 5):
 - Apple Home (iPhone only; `server/phone-tools.ts` `phone_home`, `ios/BotClaw/HomeApp.swift`): a Bot can read your
   Apple Home accessories and change them: lights (on, brightness, colour), fans, blinds, thermostats, locks, garage
@@ -279,10 +349,10 @@ until Xcode has an account), so listing, changing, the range checks and the lock
 anything on the real iPhone beyond installing and starting the app; a real model; a Dock drop (the same code path as
 Open With, not tried); speed on the iPhone (nothing in the iPhone app changed for speed this round, though it gets the
 smaller answers too) and in the Mac app's own web view (the figures are from Chrome).
-Still different from Grok Bot: there is no Live Activity for dictation or a voice chat; no "Save Draft" on a draft
-card; a link card appears only for a page the Bot's own browser opened (theirs appear for any link), and its picture
-is the Bot's own view of the page, not the page's chosen picture; the connected app's card shows a plug sign, not
-the app's own icon.
+Still different from Grok Bot after round 5 (round 6, above, closed the first three): there was no Live Activity for
+dictation or a voice chat; no "Save Draft" on a draft card; the connected app's card showed a plug sign; and a link
+card appears only for a page the Bot's own browser opened (theirs appear for any link), with the Bot's own view of
+the page as its picture.
 
 Built (December 12, Grok Bot features, round 4):
 - Draft cards, on the Mac and the iPhone: when a Bot is about to send an email or a message through a connected app,
@@ -337,8 +407,8 @@ Different from Grok Bot, on purpose or by limit:
   is how approvals already work here; routines that post by themselves depend on it.
 - Reading the phone's calendar, contacts or position asks first too, like changing them.
 - Timers and alarms were KodeBots notifications. (Real ones, and Apple Home, came in round 5.)
-- The Live Activity follows a Bot's work, not dictation or a voice chat: both stop when you leave the app here, so
-  there would be nothing to show.
+- The Live Activity followed a Bot's work, not dictation or a voice chat, which both stopped when you left the app.
+  (Round 6 changed that: a voice chat goes on, and both have a Live Activity.)
 - "Open in KodeBots" for a file from another app came in round 5.
 
 Built (December 12, Grok Bot features, round 3), in the Mac interface and the iPhone app alike unless marked:

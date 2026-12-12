@@ -9,6 +9,15 @@ struct BotClawApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var lingering = UIBackgroundTaskIdentifier.invalid
 
+    init() {
+        // The buttons on the voice chat's and dictation's Live Activities run here, in the app (BotActivity.swift).
+        ActivityButtons.hangUp = { await CallCenter.shared.hangUpFromActivity() }
+        ActivityButtons.mute = { await CallCenter.shared.muteFromActivity() }
+        ActivityButtons.sendDictation = { await SiriDictation.shared.send() }
+        ActivityButtons.cancelDictation = { await SiriDictation.shared.cancel() }
+        CallCenter.shared.clearLeftovers()
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -34,7 +43,8 @@ struct BotClawApp: App {
                 // Leaving while a Bot you just wrote to is still working: the Lock Screen keeps showing how it goes.
                 // It has to start on the way out (iOS refuses once the app is fully in the background); coming
                 // straight back, as after a look at Control Center, ends it again above.
-                if scenePhase != .active { LiveStatus.leftApp(model: model) }
+                // (Not while on a voice chat: the call has its own Live Activity.)
+                if scenePhase != .active, CallCenter.shared.botId == nil { LiveStatus.leftApp(model: model) }
             }
             .alert("KodeBots", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("OK", role: .cancel) {}

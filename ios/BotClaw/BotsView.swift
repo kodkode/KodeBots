@@ -51,6 +51,7 @@ struct BotsView: View {
         NavigationStack(path: $nav.path) {
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    CallBanner().padding(.top, 4)   // on the line with a Bot: who, how long, mute and hang up
                     if !wanted.isEmpty {
                         if shows(.bots) { ForEach(matches) { row($0) } }
                         if shows(.groups) {

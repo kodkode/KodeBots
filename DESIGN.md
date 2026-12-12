@@ -271,3 +271,32 @@ Built from what was seen, later the same day, on the Mac and the iPhone:
   and the site's name with a small sign. Ours exist only for pages the Bot's own browser opened, and the picture is
   the browser's own view of the page (the app still never loads anything a message links to; see the fifth pass).
 
+## Ninth pass (2026-12-12): the voice chat's Live Activity, the Plugins screen, and Save Draft
+
+Seen this time, in the built-in browser:
+- A picture of Grok Bot's voice-chat Live Activity in the expanded Dynamic Island (in a news article about its
+  Action Button): the Bot's avatar at the left; the call's clock in muted grey over the Bot's name in grey; at the
+  right a dark grey circle with a white microphone and a red circle with a white ✕. The article's words: "Calling…"
+  first, then the clock, and a small clock at the top of the screen once you leave.
+- The Play Store's screenshots: the Plugins screen (a search field; rows with the app's real icon in a white
+  rounded square with a hairline border, its name, two lines of description, and a green "Added" or grey "Add"
+  pill), and a chat with a compact link card (small icon, bold title, the site's name).
+- xAI's docs again for the words: the voice chat control "stays under the header", "End the current voice chat?" /
+  "End and Chat", a Live Activity for dictation "with buttons to cancel or send", pressing the Action Button again
+  hangs up. The docs do not describe "Save Draft"; it was seen only as a label on the draft card.
+
+What follows it now:
+- The voice chat's Live Activity (iPhone): the same row as theirs: the Bot's dot with a waveform, the clock over the
+  Bot's name, a grey microphone circle (lighter with a struck-out microphone when muted) and a red ✕ circle;
+  "Calling…" before the Bot answers; in the compact island the Bot's dot and the clock (orange when muted).
+- The "Voice chat" bar under the header on other screens: the Bot's face, "Voice chat", the Bot's name and the
+  clock, and the same two round buttons.
+- Save Draft (Mac and iPhone): plain text between Discard and the black Send pill, where their screenshot has it.
+  What it does is ours (their docs are silent): the draft becomes a Page and nothing is sent.
+- The app tile (Mac and iPhone): a rounded square with the app's first letter, in one colour per app. Theirs is the
+  app's real icon on white; ours is a letter because a connector brings no icon and the app fetches none.
+
+Still not seen in the real app, so still ours: the dictation Live Activity (ours: a title, "To <Bot>", the words
+heard, a grey ✕ circle and a blue ↑ circle), the share sheet, the This iPhone and Apple Home screens, the alarm's
+countdown, the Live Activity while a Bot works, and the Lock Screen form of the voice chat's activity (ours repeats
+the Dynamic Island's row).

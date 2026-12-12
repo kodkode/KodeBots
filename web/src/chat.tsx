@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
-import { FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
+import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
 import { MicListener, ReplyReader, Speaker, VOICES, languageOf, saveVoicePrefs, transcribe, voiceAudio, voicePrefs } from "./voice.ts";
 import { useStream } from "./stream.ts";
@@ -20,7 +20,7 @@ const TOOL_LABEL: Record<string, string> = {
 /** How an answered approval reads; a draft of an outgoing message was sent or discarded rather than allowed or denied. */
 const decidedLabel = (d: any): string =>
   Array.isArray(d.draft) && (d.status === "once" || d.status === "always") ? (d.edited ? "Sent with your edits" : "Sent")
-    : Array.isArray(d.draft) && d.status === "deny" ? "Discarded" : DECIDED[d.status] ?? d.status;
+    : Array.isArray(d.draft) && d.status === "deny" ? "Discarded" : d.status === "saved" ? "Saved to Pages, not sent" : DECIDED[d.status] ?? d.status;
 const DECIDED: Record<string, string> = { once: "Allowed", always: "Always allowed", deny: "Denied", expired: "Expired", stopped: "Stopped", auto: "Auto-approved" };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -397,7 +397,7 @@ function ConnectorCard({ item, bot }: { item: Item; bot: Bot }) {
     : state === "connected" ? ["Connected", may ? "ok" : ""] : ["Added · connects when it is used", ""];
   return (
     <div className="card appcard" data-item={item.id}>
-      <span className="appcard-icon"><Icon name="plug" size={17} /></span>
+      <AppTile name={c?.name ?? String(d.name ?? "App")} size={38} />
       <span className="appcard-text">
         <span className="appcard-name">{c?.name ?? String(d.name ?? "App")}{tone === "ok" && <span className="appcard-tick" aria-label="Connected"><Icon name="check" size={9} /></span>}</span>
         <span className={"appcard-state " + tone}>{words}</span>
@@ -505,7 +505,8 @@ function CallCard({ item, bot }: { item: Item; bot: Bot }) {
 }
 
 // Asks for a login without the Bot seeing it: what is typed here goes to the app and straight into the page.
-/** An outgoing email or chat message a Bot prepared: read it, change it if needed, then Send or Discard. */
+/** An outgoing email or chat message a Bot prepared: read it, change it if needed, then Send, Discard, or Save Draft
+ *  (kept as a Page with your changes, and not sent). */
 type DraftField = { key: string; label: string; value: string; long: boolean; editable: boolean };
 function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void }) {
   const d = item.data, fields = d.draft as DraftField[];
@@ -525,7 +526,7 @@ function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void
   return (
     <div className="card approval draft">
       <div className="draft-head">
-        <span className="draft-app" aria-hidden="true"><Icon name={heading ? "mail" : "chat"} size={11} /></span>
+        <AppTile name={app} size={18} />
         <span className="draft-app-name">{app}</span>
         <span className="draft-state">Needs approval{d.origin !== "chat" ? " · started without you, expires in 30 minutes" : ""}</span>
       </div>
@@ -552,6 +553,7 @@ function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void
           onClick={() => { if (confirm("Send this, and from now on let this Bot use this tool without showing you a draft first?")) decide("always"); }}>Stop drafting</button>}
         <span className="grow" />
         <button className="link" disabled={busy} onClick={() => decide("deny")}>Discard</button>
+        <button className="link" disabled={busy} title="Keep it as a Page, with your changes. Nothing is sent." onClick={() => decide("save")}>Save Draft</button>
         <button className="primary" disabled={busy} onClick={() => decide("once")}>{edited ? "Send with my edits" : "Send"}</button>
       </div>
     </div>

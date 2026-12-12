@@ -8,6 +8,8 @@ import WidgetKit
 struct KodeBotsWidgets: WidgetBundle {
     var body: some Widget {
         BotActivityWidget()
+        CallActivityWidget()
+        DictationActivityWidget()
         if #available(iOS 26.0, *) { BotAlarmWidget() }
     }
 }
@@ -168,6 +170,134 @@ private struct AlarmWords: View {
         case .paused: Text("Paused")
         case .alert: Text("Ringing")
         @unknown default: Text("")
+        }
+    }
+}
+
+
+// MARK: Voice chat
+
+/// A round button on a Live Activity.
+private struct RoundSign: View {
+    let symbol: String
+    let fill: Color
+    var size: CGFloat = 44
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: size * 0.4, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: size, height: size).background(fill, in: Circle())
+    }
+}
+
+/// A voice chat while you are on the line, after Grok Bot's (seen in its Action Button demo): the Bot at the left,
+/// the call's clock over the Bot's name in grey, then a grey microphone button and a red button that ends the call.
+struct CallActivityWidget: Widget {
+    private func row(_ context: ActivityViewContext<CallActivityAttributes>, island: Bool) -> some View {
+        HStack(spacing: 12) {
+            Dot(color: context.attributes.color, symbol: "waveform", size: 40)
+            VStack(alignment: .leading, spacing: 1) {
+                Group {
+                    if context.state.phase == "calling" { Text("Calling…") }
+                    else { Text(Date(timeIntervalSince1970: context.state.since), style: .timer) }
+                }
+                .font(.system(.title3, design: .rounded).monospacedDigit()).foregroundStyle(island ? Color.white.opacity(0.75) : Color.primary)
+                Text(context.attributes.botName).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button(intent: MuteCallIntent()) { RoundSign(symbol: context.state.muted ? "mic.slash.fill" : "mic.fill", fill: Color.white.opacity(context.state.muted ? 0.38 : 0.2)) }
+                .buttonStyle(.plain).accessibilityLabel(context.state.muted ? "Unmute" : "Mute")
+            Button(intent: HangUpCallIntent()) { RoundSign(symbol: "xmark", fill: Color(red: 0.92, green: 0.25, blue: 0.27)) }
+                .buttonStyle(.plain).accessibilityLabel("Hang up")
+        }
+    }
+
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: CallActivityAttributes.self) { context in
+            row(context, island: true)
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .activityBackgroundTint(Color.black.opacity(0.82)).activitySystemActionForegroundColor(.white)
+                .widgetURL(URL(string: "kodebots://app/v1/chat?id=\(context.attributes.botId)"))
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.bottom) { row(context, island: true).padding(.horizontal, 6).padding(.bottom, 4) }
+            } compactLeading: {
+                Dot(color: context.attributes.color, symbol: nil, size: 18)
+            } compactTrailing: {
+                Group {
+                    if context.state.phase == "calling" { Image(systemName: "phone.fill").font(.system(size: 12, weight: .semibold)) }
+                    else { Text(Date(timeIntervalSince1970: context.state.since), style: .timer).monospacedDigit().frame(maxWidth: 44) }
+                }
+                .font(.system(.caption, design: .rounded)).foregroundStyle(context.state.muted ? .orange : .white)
+            } minimal: {
+                Image(systemName: context.state.muted ? "mic.slash.fill" : "waveform").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(colours(context.attributes.color).fill)
+            }
+            .widgetURL(URL(string: "kodebots://app/v1/chat?id=\(context.attributes.botId)"))
+        }
+    }
+}
+
+// MARK: Dictation from Siri
+
+private struct DictationWords {
+    let title: String
+    let symbol: String
+    let live: Bool
+    init(_ state: DictationActivityAttributes.ContentState, stale: Bool) {
+        switch state.phase {
+        case "ready": title = "Ready to send"; symbol = "text.bubble.fill"; live = true
+        case "sending": title = "Sending"; symbol = "arrow.up.circle.fill"; live = false
+        case "sent": title = "Sent"; symbol = "checkmark.circle.fill"; live = false
+        case "cancelled": title = "Cancelled"; symbol = "xmark.circle.fill"; live = false
+        case "problem": title = "Not sent"; symbol = "exclamationmark.triangle.fill"; live = false
+        default: title = stale ? "Stopped listening" : "Listening"; symbol = "mic.fill"; live = !stale
+        }
+    }
+}
+
+/// Dictation that Siri or a shortcut started: who it is for, what was heard so far, and buttons to cancel or send.
+struct DictationActivityWidget: Widget {
+    private func card(_ context: ActivityViewContext<DictationActivityAttributes>) -> some View {
+        let words = DictationWords(context.state, stale: context.isStale)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Dot(color: context.attributes.color, symbol: words.symbol, size: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(words.title).font(.headline).foregroundStyle(.white)
+                    Text("To \(context.attributes.botName)").font(.subheadline).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if words.live {
+                    Button(intent: CancelDictationIntent()) { RoundSign(symbol: "xmark", fill: Color.white.opacity(0.2), size: 40) }
+                        .buttonStyle(.plain).accessibilityLabel("Cancel")
+                    Button(intent: SendDictationIntent()) { RoundSign(symbol: "arrow.up", fill: Color(red: 0.19, green: 0.49, blue: 0.96), size: 40) }
+                        .buttonStyle(.plain).accessibilityLabel("Send")
+                }
+            }
+            if !context.state.heard.isEmpty {
+                Text(context.state.heard).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if words.live {
+                Text("Say what you want to tell \(context.attributes.botName).").font(.subheadline).foregroundStyle(.white.opacity(0.5))
+            }
+        }
+    }
+
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: DictationActivityAttributes.self) { context in
+            card(context)
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .activityBackgroundTint(Color.black.opacity(0.82)).activitySystemActionForegroundColor(.white)
+        } dynamicIsland: { context in
+            let words = DictationWords(context.state, stale: context.isStale)
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.bottom) { card(context).padding(.horizontal, 6).padding(.bottom, 4) }
+            } compactLeading: {
+                Dot(color: context.attributes.color, symbol: nil, size: 18)
+            } compactTrailing: {
+                Image(systemName: words.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(words.live ? .red : .white)
+            } minimal: {
+                Image(systemName: words.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(words.live ? .red : .white)
+            }
         }
     }
 }

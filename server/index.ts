@@ -78,6 +78,7 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === "/api/events") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    res.write(": connected\n\n");   // so the stream opens at once, not at the first event
     const send = (e: unknown) => res.write(`data: ${JSON.stringify(e)}\n\n`);
     const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
     bus.on("event", send);

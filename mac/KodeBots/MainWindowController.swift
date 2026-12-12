@@ -612,6 +612,19 @@ final class OfflineView: NSView {
 enum Diagnostics {
     private static var done = false
 
+    /// With `-Measure <file>` as well, the script in that file (one expression, which may be a promise) is run in
+    /// the page afterwards and its answer printed: how speed is measured in this app's own web view, not a browser's.
+    private static func measureIfAsked(_ web: WKWebView) {
+        guard let path = UserDefaults.standard.string(forKey: "Measure"), let script = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        web.callAsyncJavaScript("return JSON.stringify(await (\(script)\n));", arguments: [:], in: nil, in: .page) { result in
+            switch result {
+            case .success(let value): print("DIAGNOSE measure " + ((value as? String) ?? "no answer"))
+            case .failure(let error): print("DIAGNOSE measure failed: \(error.localizedDescription)")
+            }
+            fflush(stdout)
+        }
+    }
+
     static func reportIfAsked(_ web: WKWebView) {
         guard !done, UserDefaults.standard.bool(forKey: "Diagnose") else { return }
         done = true
@@ -648,6 +661,7 @@ enum Diagnostics {
             case .failure(let error): print("DIAGNOSE failed: \(error.localizedDescription)")
             }
             fflush(stdout)
+            measureIfAsked(web)
         }
     }
 }

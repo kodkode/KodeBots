@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { api, type Connector, type State } from "./api.ts";
-import { Modal } from "./ui.tsx";
+import { AppTile, Modal } from "./ui.tsx";
 
 type Pair = { name: string; value: string };
 const STATUS: Record<string, [string, string]> = {
@@ -97,7 +97,7 @@ export function Connectors({ state, refresh, close }: { state: State; refresh: (
         <div className="catalog">
           {FEATURED.map((a) => (
             <div className="catalog-row" key={a.name}>
-              <span className="app-icon" style={{ background: a.color }}>{a.title.charAt(0)}</span>
+              <AppTile name={a.title} />
               <span className="catalog-text"><strong>{a.title}</strong><span className="muted small clamp1">{a.description}</span></span>
               <button className="pill" disabled={installed.has(a.url)} onClick={() => prefill(a)}>{installed.has(a.url) ? "Added" : "Add"}</button>
             </div>

@@ -545,7 +545,7 @@ struct VoiceBar: View {
 
     private var label: String {
         switch voice.phase {
-        case .preparing: return "Getting ready"
+        case .preparing: return "Calling…"
         case .listening: return voice.muted ? "Muted" : voice.transcribing ? "Writing down what you said" : "Listening"
         case .thinking: return "\(bot.name) is working"
         case .speaking: return "Speaking"
@@ -685,6 +685,8 @@ final class Dictation: ObservableObject {
     @Published var problem: String?
     /// Called with everything heard so far, each time it grows.
     var heard: (String) -> Void = { _ in }
+    /// Called when listening stops, by itself or because it was stopped.
+    var ended: () -> Void = {}
 
     private let recognizer = SFSpeechRecognizer()
     private let engine = AVAudioEngine()
@@ -748,6 +750,7 @@ final class Dictation: ObservableObject {
         request?.endAudio(); request = nil
         task?.cancel(); task = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        ended()
     }
 
     /// Eight seconds without a new word ends dictation, so the microphone is never left on by accident.

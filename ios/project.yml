@@ -26,6 +26,8 @@ targets:
         NSContactsUsageDescription: Lets a Bot look someone up in your contacts when you ask it to in its chat. It never changes them.
         NSHomeKitUsageDescription: Lets a Bot read your Apple Home accessories and change them when you ask it to in its chat.
         NSAlarmKitUsageDescription: "A Bot can set a timer or an alarm for you, after you allow it in the chat."
+        # A voice chat goes on, and Siri dictation listens, without the app on screen.
+        UIBackgroundModes: [audio]
         NSLocationWhenInUseUsageDescription: Lets a Bot read where this iPhone is when you ask it to in its chat.
         NSSpeechRecognitionUsageDescription: Used in voice chat, to turn what you say into the message sent to a Bot.
         # The Mac is reached by its local address with a certificate it made itself. The app checks that

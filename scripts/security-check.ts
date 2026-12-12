@@ -525,6 +525,10 @@ console.log("-- Bot behaviour (mock model)");
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();
         check("a message from a phone is marked as such", sent?.data.via === "iPhone");
         const card = (await items(c)).find((i) => i.kind === "approval" && i.data.status === "pending");
+        check("\"Save Draft\" answers only a draft of a message: any other card refuses it and keeps waiting",
+          !!card && (await phone("POST", `/m/api/approvals/${card.id}`, token, { decision: "save" })).status === 400
+          && (await call("POST", `/api/approvals/${card.id}`, { decision: "save" })).status === 400
+          && (await items(c)).some((i) => i.id === card.id && i.data.status === "pending"));
         check("a phone cannot give a standing permission", !!card && (await phone("POST", `/m/api/approvals/${card.id}`, token, { decision: "always" })).status === 403
           && (await items(c)).some((i) => i.id === card.id && i.data.status === "pending"));
         check("a phone can allow once", !!card && (await phone("POST", `/m/api/approvals/${card.id}`, token, { decision: "once" })).status === 200);

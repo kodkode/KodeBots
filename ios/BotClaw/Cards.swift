@@ -179,8 +179,7 @@ struct ConnectorCard: View {
             return app.state == "connected" ? "Connected" : "Added · connects when it is used"
         }()
         HStack(spacing: 12) {
-            Image(systemName: "powerplug").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.text)
-                .frame(width: 44, height: 44).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            AppTile(name: app?.name ?? item.name ?? "App", size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(app?.name ?? item.name ?? "App").font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
@@ -291,7 +290,8 @@ struct CallCard: View {
     }
 }
 
-/// An email or chat message a Bot prepared: read it, change the subject or the text if needed, then Send or Discard.
+/// An email or chat message a Bot prepared: read it, change the subject or the text if needed, then Send, Discard,
+/// or Save Draft (kept as a Page with your changes, and not sent).
 /// Nothing goes out until Send; what you changed is what is sent, and the Bot is told.
 ///
 /// Laid out as Grok Bot's draft card (its App Store listing, seen 2026-12-12): the app it goes out through on top,
@@ -312,8 +312,7 @@ struct DraftCard: View {
         let app = (item.app ?? "").trimmingCharacters(in: .whitespaces)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
-                Image(systemName: heading != nil ? "envelope.fill" : "bubble.left.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 18, height: 18).background(Color(red: 0.18, green: 0.49, blue: 0.96), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                AppTile(name: app.isEmpty ? title : app, size: 18)
                 Text(app.isEmpty ? title.prefix(1).uppercased() + title.dropFirst() : app).font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(item.origin == "chat" ? "Needs approval" : "Needs approval · started without you").font(.tiny).foregroundStyle(Theme.muted).lineLimit(1)
@@ -358,6 +357,13 @@ struct DraftCard: View {
                 Spacer(minLength: 0)
                 Button("Discard") { busy = true; Task { await model.decide(item.id, allow: false); busy = false } }
                     .font(.small).foregroundStyle(Theme.muted).buttonStyle(.plain)
+                Button("Save Draft") {
+                    busy = true
+                    let edits = Dictionary(uniqueKeysWithValues: item.draft.filter { $0.editable }.map { ($0.key, value($0)) })
+                    Task { await model.saveDraft(item.id, edits: edits); busy = false }
+                }
+                .font(.small).foregroundStyle(Theme.muted).buttonStyle(.plain)
+                .accessibilityHint("Keeps it as a Page with your changes. Nothing is sent.")
                 Button(edited ? "Send with my edits" : "Send") {
                     busy = true; Haptics.tap()
                     let edits = Dictionary(uniqueKeysWithValues: item.draft.filter { $0.editable }.map { ($0.key, value($0)) })
@@ -369,5 +375,29 @@ struct DraftCard: View {
         }
         .disabled(busy)
         .chatCard(padding: 14)
+    }
+}
+
+
+/// A connected app's tile: its first letter on a colour of its own, the same on the iPhone and the Mac (ui.tsx).
+/// Not the app's real icon: connectors do not come with one.
+struct AppTile: View {
+    let name: String
+    var size: CGFloat = 36
+
+    static func tint(_ name: String) -> Color {
+        let n = name.trimmingCharacters(in: .whitespaces).lowercased()
+        let known: [(String, UInt32)] = [("gmail", 0xd5534a), ("google mail", 0xd5534a), ("calendar", 0x5f8df0), ("slack", 0x8b5cf6)]
+        let palette: [UInt32] = [0xd5534a, 0x5f8df0, 0x8b5cf6, 0x1f9d6b, 0xd9822b, 0x0e9aa7, 0xb8478b, 0x6b7280]
+        let hex = known.first { n.contains($0.0) }?.1 ?? palette[Int(n.unicodeScalars.reduce(UInt32(0)) { $0 &+ $1.value } % UInt32(palette.count))]
+        return Color(red: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255, blue: Double(hex & 0xff) / 255)
+    }
+
+    var body: some View {
+        Text(String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
+            .font(.system(size: size * 0.46, weight: .bold)).foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Self.tint(name), in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .accessibilityHidden(true)
     }
 }

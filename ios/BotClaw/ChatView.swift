@@ -21,6 +21,7 @@ private func decidedLabel(_ item: ChatItem) -> String {
     if !item.draft.isEmpty {
         if status == "once" || status == "always" { return item.edited ? "Sent with your edits" : "Sent" }
         if status == "deny" { return "Discarded" }
+        if status == "saved" { return "Saved to Pages, not sent" }
     }
     return decided[status] ?? status
 }
@@ -72,11 +73,13 @@ struct ChatView: View {
     /// The message the next one answers, chosen with Reply in a message's menu.
     @State private var replyTo: ChatItem?
     @State private var uploading = 0
-    @StateObject private var voice = VoiceSession()
+    /// The voice chat belongs to the app, so it goes on when this screen is left (CallCenter.swift).
+    @ObservedObject private var call = CallCenter.shared
+    private var voice: VoiceSession { call.voice }
+    private var voiceOn: Bool { call.isOn(botId) }
+    @State private var askEndCall = false
     @StateObject private var dictation = Dictation()
     @State private var dictationBase = ""
-    @State private var voiceOn = false
-    @State private var callStarted = Date()
     /// A message opened to select part of its text.
     @State private var selecting: ChatItem?
     @Environment(\.scenePhase) private var scenePhase
@@ -104,6 +107,7 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            CallBanner(inChat: botId)   // on the line with another Bot
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -254,28 +258,20 @@ struct ChatView: View {
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .botDialogs(dialogs, onDeleted: { nav.home() })
         // Voice chat follows the conversation: when the Bot has answered, the answer is read aloud.
-        .onChange(of: voicePulse) { if voiceOn { voice.advance(running: bot?.running == true, items: items, writing: model.streaming[botId] ?? "", waitingOnCard: waitingOnCard) } }
         .onChange(of: dictation.problem) { if let problem = dictation.problem { model.error = problem; dictation.problem = nil } }
-        .onChange(of: voice.problem) { if let problem = voice.problem { model.error = problem; voice.problem = nil; hangUp() } }
-        // Leaving the app ends voice chat. A Face ID prompt or a glance at Control Centre does not.
-        .onChange(of: scenePhase) { if scenePhase == .background { hangUp() } }
-        .onDisappear { hangUp(); dictation.stop() }
+        // One voice chat at a time: starting one here while on the line with another Bot asks first.
+        .confirmationDialog("End the current voice chat?", isPresented: $askEndCall, titleVisibility: .visible) {
+            Button("End and Chat") { call.hangUp(); dictation.stop(); startVoice() }
+            Button("Cancel", role: .cancel) {}
+        }
+        .onDisappear { dictation.stop() }
     }
 }
 
 extension ChatView {
-    /// Everything voice chat reacts to, as one value.
-    fileprivate var voicePulse: String { "\(voice.phase)-\(bot?.running == true)-\(items.count)-\(items.last?.id ?? "")-\(waitingOnCard)-\(model.streaming[botId]?.utf16.count ?? 0)" }
-
     fileprivate func startVoice() {
-        voice.send = { text in await model.send(text, to: botId, spoken: true) }
-        voice.currentItems = { model.items[botId] ?? [] }
-        voice.speech = { text in await model.speech(text) }
-        voice.warm = { await model.warmSpeech(listen: true) }
-        voice.transcribe = { wav, hint in await model.transcribe(wav, hint: hint) }
-        voiceOn = true
-        callStarted = Date()
-        Task { await voice.start() }
+        if call.botId != nil, !voiceOn { askEndCall = true; return }
+        call.start(botId, model: model)
     }
 
     /// The microphone in the message field: what you say is written into the field, for you to read and send.
@@ -286,14 +282,7 @@ extension ChatView {
         Task { await dictation.start() }
     }
 
-    fileprivate func hangUp() {
-        guard voiceOn else { return }
-        voice.stop()
-        voiceOn = false
-        // The call becomes a card in the chat: how long it was and what was said. Nothing is added if nothing was.
-        let started = callStarted
-        Task { await model.endCall(botId, started: started) }
-    }
+    fileprivate func hangUp() { if voiceOn { call.hangUp() } }
 
     private func attachHandedOver() async {
         for file in Handoffs.files(for: botId) {

@@ -5,7 +5,7 @@ import SwiftUI
 /// Only the name and which one is primary: nothing a Bot said or knows.
 enum BotShelf {
     private static let key = "botShelf"
-    struct Entry: Codable { let id: String; let name: String; let primary: Bool }
+    struct Entry: Codable { let id: String; let name: String; let primary: Bool; var color: String? = nil }
     static var all: [Entry] {
         guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
         return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
@@ -13,7 +13,7 @@ enum BotShelf {
     static var primary: Entry? { all.first(where: \.primary) ?? all.first }
     /// Returns true when the list changed, so Siri can be told the new names.
     @discardableResult static func save(_ bots: [Bot]) -> Bool {
-        let now = bots.filter { !$0.hidden }.map { Entry(id: $0.id, name: $0.name, primary: $0.primary) }
+        let now = bots.filter { !$0.hidden }.map { Entry(id: $0.id, name: $0.name, primary: $0.primary, color: $0.color) }
         guard let data = try? JSONEncoder().encode(now), data != UserDefaults.standard.data(forKey: key) else { return false }
         UserDefaults.standard.set(data, forKey: key)
         refreshShareKit()
@@ -92,7 +92,7 @@ enum IntentProblem: Error, CustomLocalizedStringResourceConvertible {
 }
 
 /// The paired Mac, reached from an intent that runs without the app on screen.
-private func pairedClient() throws -> Client {
+func pairedClient() throws -> Client {
     guard let data = UserDefaults.standard.data(forKey: "connection"), let saved = try? JSONDecoder().decode(Connection.self, from: data),
           let token = TokenStore.load() else { throw IntentProblem.notPaired }
     return Client(connection: saved, token: token)
@@ -137,7 +137,13 @@ struct StartVoiceChatIntent: AppIntent {
     @Parameter(title: "Bot") var bot: BotEntity?
 
     @MainActor func perform() async throws -> some IntentResult {
-        guard let id = bot?.id ?? BotShelf.primary?.id else { throw IntentProblem.noBot }
+        // Run again while on the line (the Action Button pressed a second time): it hangs up.
+        if CallCenter.shared.botId != nil { CallCenter.shared.hangUp(); return .result() }
+        guard !BotShelf.all.isEmpty else { throw IntentProblem.noBot }
+        // No Bot picked for the shortcut: the primary Bot, and without one, ask which (as Grok Bot does).
+        var id = bot?.id ?? BotShelf.all.first(where: \.primary)?.id
+        if id == nil { id = try await $bot.requestValue("Which Bot?").id }
+        guard let id else { throw IntentProblem.noBot }
         Launch.shared.action = .voice(id)
         return .result()
     }
@@ -146,7 +152,10 @@ struct StartVoiceChatIntent: AppIntent {
 /// Dictate a message to a Bot without opening the app: Siri asks what to say and writes it down, shows it for you
 /// to send or cancel, and sends it. Run from the Shortcuts app or Spotlight, the same question takes typed or
 /// dictated words.
-struct StartDictationIntent: AppIntent {
+///
+/// With no message given, the phone itself listens (as in Grok Bot): a Live Activity on the Lock Screen and in the
+/// Dynamic Island shows what it hears, with buttons to cancel or send. Where that cannot start, Siri asks instead.
+struct StartDictationIntent: AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Start Dictation"
     static let description = IntentDescription("Dictate a message to a Bot without opening KodeBots: say it, check it, and send. With no Bot chosen, it is your primary Bot.")
     static let openAppWhenRun = false
@@ -158,7 +167,15 @@ struct StartDictationIntent: AppIntent {
         guard let to = bot.map({ (id: $0.id, name: $0.name) }) ?? BotShelf.primary.map({ (id: $0.id, name: $0.name) }) else { throw IntentProblem.noBot }
         let name = to.name.trimmingCharacters(in: .whitespaces)
         var said = message ?? ""
-        if said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { said = try await $message.requestValue("What do you want to tell \(name)?") ?? "" }
+        if said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // Run again while it is listening: nothing new starts, and Siri does not ask over it.
+            if await SiriDictation.shared.busy { return .result(dialog: "Already listening.") }
+            let color = BotShelf.all.first { $0.id == to.id }?.color ?? ""
+            if await SiriDictation.shared.start(botId: to.id, name: name, color: color) {
+                return .result(dialog: "Listening.")
+            }
+            said = try await $message.requestValue("What do you want to tell \(name)?") ?? ""
+        }
         let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .result(dialog: "There was nothing to send.") }
         // Speech recognition can mishear: you see the words and choose to send or cancel.

@@ -686,10 +686,13 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   }],
 
   ["approvals.decide", "POST", /^\/api\/approvals\/([\w-]+)$/, async (m, req, _url, who) => {
-    const { decision, edits } = parse(z.object({ decision: z.enum(["once", "always", "deny"]), edits: z.record(z.string().max(60), z.string().max(100_000)).optional() }), await body(req));
-    // A phone can allow once or deny. Saving an "always allow" rule stays on the Mac.
+    // "save" is for a draft of an outgoing message: it is kept as a Page and not sent.
+    const { decision, edits } = parse(z.object({ decision: z.enum(["once", "always", "deny", "save"]), edits: z.record(z.string().max(60), z.string().max(100_000)).optional() }), await body(req));
+    // A phone can allow once, deny, or keep a draft unsent. Saving an "always allow" rule stays on the Mac.
     if (who.via === "phone" && decision === "always") throw new HttpError(403, "To always allow this, answer in KodeBots on the Mac.");
-    if (!resolveApproval(m[1], decision, edits)) throw new HttpError(410, "This approval is no longer waiting.");
+    const done = resolveApproval(m[1], decision, edits);
+    if (done === "gone") throw new HttpError(410, "This approval is no longer waiting.");
+    if (done === "refused") throw new HttpError(400, "Only a draft of a message can be saved.");
     return {};
   }],
   // A Bot's request to use an app on the user's iPhone (see phone-tools.ts). Only a paired phone takes and answers

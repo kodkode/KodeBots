@@ -458,6 +458,12 @@ final class AppModel: ObservableObject {
         do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: body) } catch { report(error) }
     }
 
+    /// Keep a draft of an outgoing message instead of sending it: it becomes a Page, with what was changed here.
+    func saveDraft(_ itemId: String, edits: [String: String]) async {
+        guard let client else { return }
+        do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: ["decision": "save", "edits": edits]) } catch { report(error) }
+    }
+
     private func report(_ error: Error) {
         if error is CancellationError { return }   // a request the app dropped itself, for example when a screen closed
         if case ClientError.unreachable = error { online = false }   // the Mac saying no is not the Mac being away

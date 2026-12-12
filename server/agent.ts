@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { all, db, get, getKey, getSetting, hasRule, run, uid } from "./db.ts";
 import { charge, endRunCost, overCap as capReached, startRunCost } from "./costs.ts";
-import { DENIED, EXPIRED, type ApprovalRequest, type Ctx, type Decision } from "./tool-types.ts";
+import { DENIED, EXPIRED, SAVED, type ApprovalRequest, type Ctx, type Decision } from "./tool-types.ts";
 import { TOOLS, TOOL_SPECS, type BotRow } from "./tools.ts";
 import { NOT_HERE } from "./phone-tools.ts";
 import { workspaceRoot } from "./sandbox.ts";
@@ -156,13 +156,27 @@ export function newConversation(bot: BotRow, note?: string, group = groupOf(bot.
 
 // --- Approvals -----------------------------------------------------------------------------
 
-const pending = new Map<string, (d: Decision, edits?: Record<string, string>) => void>();
+const pending = new Map<string, (d: "once" | "always" | "deny" | "save", edits?: Record<string, string>) => boolean>();
 /** `edits` are the user's changes to a draft card's editable fields; anything else in them is ignored. */
-export function resolveApproval(id: string, decision: Decision, edits?: Record<string, string>): boolean {
+/** "gone" when the card is no longer waiting; "refused" when it cannot be answered that way (only a draft can be saved). */
+export function resolveApproval(id: string, decision: "once" | "always" | "deny" | "save", edits?: Record<string, string>): "ok" | "gone" | "refused" {
   const fn = pending.get(id);
-  if (!fn) return false;
-  fn(decision, edits);
-  return true;
+  if (!fn) return "gone";
+  return fn(decision, edits) ? "ok" : "refused";
+}
+
+/** A draft kept instead of sent: a Page of the Bot's, named after the subject, holding what the card showed. */
+function saveDraftPage(bot: BotRow, req: ApprovalRequest, fields: NonNullable<ApprovalRequest["draft"]>): string {
+  const heading = fields.find((f) => !f.long && (f.key === "subject" || f.key === "title"))?.value.trim();
+  const title = `Draft: ${heading || req.app || "message"}`.slice(0, 120);
+  const lines = [`*A draft ${req.app ? `for ${req.app}` : "message"}, saved on ${new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}. It was not sent.*`, ""];
+  for (const f of fields.filter((f) => !f.long)) lines.push(`**${f.label}:** ${f.value}`, "");
+  for (const f of fields.filter((f) => f.long)) lines.push(f.value, "");
+  const content = lines.join("\n").slice(0, 200_000);
+  const existing = get("SELECT id FROM pages WHERE bot_id = ? AND title = ? COLLATE NOCASE", bot.id, title);
+  if (existing) run("UPDATE pages SET content = ?, updated = ? WHERE id = ?", content, Date.now(), existing.id);
+  else run("INSERT INTO pages (id, bot_id, title, content, updated) VALUES (?, ?, ?, ?, ?)", uid(), bot.id, title, content, Date.now());
+  return title;
 }
 
 // Auto Review: a model looks at one proposed action and either lets it through or sends it to the user.
@@ -235,8 +249,9 @@ function approver(bot: BotRow, convId: string, tool: string, origin: string, sig
     let timer: NodeJS.Timeout | undefined;
     const decision = await new Promise<Decision>((resolve) => {
       pending.set(item.id, (d, edits) => {
-        // Only fields the card offered for editing can change, and only while the answer is to send.
-        if (req.draft && edits && (d === "once" || d === "always")) {
+        if (d === "save" && !req.draft) return false;
+        // Only fields the card offered for editing can change, and only while the answer is to send or to keep it.
+        if (req.draft && edits && d !== "deny") {
           const kept: Record<string, string> = {};
           for (const f of req.draft) if (f.editable && typeof edits[f.key] === "string" && edits[f.key] !== f.value) kept[f.key] = edits[f.key].slice(0, 100_000);
           if (Object.keys(kept).length) {
@@ -245,7 +260,14 @@ function approver(bot: BotRow, convId: string, tool: string, origin: string, sig
             item.data.edited = true;
           }
         }
+        // Saved, not sent: it becomes a Page, the Bot is told so, and nothing goes out.
+        if (d === "save") {
+          item.data.page = req.saved = saveDraftPage(bot, req, item.data.draft);
+          resolve("saved");
+          return true;
+        }
         resolve(d);
+        return true;
       });
       // Unattended runs must not wait forever, and must never be allowed by default.
       if (origin !== "chat") timer = setTimeout(() => resolve("expired"), 30 * 60_000);
@@ -590,6 +612,7 @@ async function runTool(bot: BotRow, convId: string, call: ToolCall, origin: Orig
     const decision = await approve(gate);
     if (decision === "deny") return fail(DENIED);
     if (decision === "expired") return fail(EXPIRED);
+    if (decision === "saved") return fail(SAVED(gate.saved ?? "Draft"));
   }
 
   emit(bot.id, { type: "activity", text: ACTIVITY[call.name.split("_")[0]] ?? "Working" });

@@ -16,8 +16,11 @@ export type DraftField = { key: string; label: string; value: string; long: bool
 export type ApprovalRequest = {
   title: string; summary: string; rule?: { kind: string; pattern: string }; review?: boolean;
   draft?: DraftField[]; edits?: Record<string, string>; app?: string;
+  /** The Page a draft was saved as, when the user kept it instead of sending it. */
+  saved?: string;
 };
-export type Decision = "once" | "always" | "deny" | "expired";
+/** "saved": a draft the user kept as a Page instead of sending it (only a card with a draft can end this way). */
+export type Decision = "once" | "always" | "deny" | "expired" | "saved";
 
 export type Ctx = {
   bot: BotRow;
@@ -49,4 +52,7 @@ export type Tool<S extends z.ZodType> = {
 export const tool = <S extends z.ZodType>(t: Tool<S>) => t;
 
 export const DENIED = "The user denied this action. Do not retry it or work around it.";
+export const SAVED = (page: string) =>
+  `The user saved this as a draft instead of sending it: it was NOT sent. It is kept as the Page "${page}", with any changes they made. ` +
+  "Do not send it again or work around it; wait until the user asks.";
 export const EXPIRED = "Approval expired: the user did not respond within 30 minutes. This step was not run.";

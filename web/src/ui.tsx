@@ -338,3 +338,20 @@ export function FilePreview({ path, onClose }: { path: string; onClose: () => vo
     </Modal>
   );
 }
+
+// A connected app's tile: its first letter on a colour of its own, the same on the Mac and the iPhone (Cards.swift).
+// Not the app's real icon: connectors do not come with one.
+const APP_TINTS: [RegExp, string][] = [[/gmail|google mail/, "#d5534a"], [/calendar/, "#5f8df0"], [/slack/, "#8b5cf6"]];
+const APP_PALETTE = ["#d5534a", "#5f8df0", "#8b5cf6", "#1f9d6b", "#d9822b", "#0e9aa7", "#b8478b", "#6b7280"];
+export function appTint(name: string): string {
+  const n = name.trim().toLowerCase();
+  const known = APP_TINTS.find(([re]) => re.test(n));
+  if (known) return known[1];
+  let sum = 0;
+  for (const ch of n) sum += ch.codePointAt(0) ?? 0;
+  return APP_PALETTE[sum % APP_PALETTE.length];
+}
+export function AppTile({ name, size = 36 }: { name: string; size?: number }) {
+  const letter = [...name.trim()][0]?.toUpperCase() ?? "?";
+  return <span className="app-icon" aria-hidden="true" style={{ background: appTint(name), width: size, height: size, borderRadius: Math.round(size * 0.26), fontSize: Math.round(size * 0.46) }}>{letter}</span>;
+}
