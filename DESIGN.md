@@ -232,5 +232,5 @@ None of these four was seen in the real app: xAI's docs describe them in words o
 - Share sheet: Cancel, "KodeBots", Send across the top as in Apple's own sheets; "To:" with the Bot's name as a menu
   (primary Bot first); what is shared as rows with a thumbnail or a symbol, the name and size; "Add a note" below.
 - Live Activity: the Bot's dot in its colour with the phase's sign on it (a Bot that is black is drawn white so it
-  shows on the island), the Bot's name, the phase in muted text, and a running clock while it works. Compact: the dot
-  left, the sign right, orange when it needs you.
+  shows on the island), the Bot's name, the phase in muted text, and a running clock while it works; the same row on
+  the Lock Screen and in the opened island. Compact: the dot left, the sign right, orange when it needs you.

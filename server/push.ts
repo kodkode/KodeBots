@@ -96,6 +96,8 @@ function post(s: NonNullable<ReturnType<typeof setup>>, address: string, payload
 
 /** A push address as Apple's phones make them: hex, and nothing that could be read as part of a path. */
 export const validPushAddress = (a: unknown): a is string => typeof a === "string" && /^[0-9a-f]{64,200}$/.test(a);
+/** A Live Activity's address is the same kind of thing, only longer (128 bytes where a phone's own is 32). */
+export const validActivityAddress = (a: unknown): a is string => typeof a === "string" && /^[0-9a-f]{64,512}$/.test(a);
 export function setPushAddress(deviceId: string, address: string) { run("UPDATE phone_devices SET push_token = ? WHERE id = ?", address, deviceId); }
 
 let lastProblem = "";

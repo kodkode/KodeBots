@@ -72,21 +72,22 @@ struct BotActivityWidget: Widget {
         } dynamicIsland: { context in
             let phase = Phase(context.state, stale: context.isStale)
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Dot(color: context.attributes.color, symbol: phase.symbol, size: 30).padding(.leading, 4)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    VStack(spacing: 2) {
-                        Text(context.attributes.botName).font(.headline).lineLimit(1)
-                        Text(phase.words).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                // One row, as on the Lock Screen: the Bot's dot, its name and the phase, and the clock while it works.
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack(spacing: 12) {
+                        Dot(color: context.attributes.color, symbol: phase.symbol, size: 34)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(context.attributes.botName).font(.headline).lineLimit(1)
+                            Text(phase.words).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        if phase.running {
+                            Text(Date(timeIntervalSince1970: context.state.since), style: .timer)
+                                .font(.system(.title3, design: .rounded).monospacedDigit()).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing).frame(maxWidth: 80, alignment: .trailing)
+                        }
                     }
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    if phase.running {
-                        Text(Date(timeIntervalSince1970: context.state.since), style: .timer)
-                            .font(.system(.body, design: .rounded).monospacedDigit()).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing).frame(maxWidth: 56, alignment: .trailing).padding(.trailing, 4)
-                    }
+                    .padding(.horizontal, 6).padding(.bottom, 4)
                 }
             } compactLeading: {
                 Dot(color: context.attributes.color, symbol: nil, size: 18)

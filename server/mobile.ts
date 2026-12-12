@@ -9,7 +9,7 @@ import QRCode from "qrcode";
 import { DATA_DIR, all, getSetting, run, setSetting, uid } from "./db.ts";
 import { bus } from "./agent.ts";
 import { PHONE_EVENTS, trimForPhone } from "./phone-policy.ts";
-import { dropActivities, pushReady, setActivityAddress, setPushAddress, validPushAddress } from "./push.ts";
+import { dropActivities, pushReady, setActivityAddress, setPushAddress, validActivityAddress, validPushAddress } from "./push.ts";
 
 // Phone access. This is a second, separate door into the app, for a paired phone on the same network:
 //  - off until the user switches it on in Settings;
@@ -231,7 +231,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, away 
     if (url.pathname === "/m/push/activity" && (req.method === "PUT" || req.method === "DELETE")) {
       if (req.method === "DELETE") { dropActivities(device.id); return send(200, { ok: true, push: pushReady() }); }
       const { address, bot } = await readJson(req);
-      if (!validPushAddress(address) || typeof bot !== "string" || !/^[\w-]{1,64}$/.test(bot)) return send(400, { error: "That is not a Live Activity address." });
+      if (!validActivityAddress(address) || typeof bot !== "string" || !/^[\w-]{1,64}$/.test(bot)) return send(400, { error: "That is not a Live Activity address." });
       setActivityAddress(device.id, bot, address);
       return send(200, { ok: true, push: pushReady() });
     }

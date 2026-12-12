@@ -218,12 +218,15 @@ Built (December 12, Grok Bot features, round 4):
 - A Live Activity on the iPhone (`ios/Activity`, `ios/BotClaw/LiveStatus.swift`): leave the app while a Bot you just
   wrote to is still working, and the Lock Screen and Dynamic Island show the Bot with Working, Needs your OK, Finished,
   Ran into a problem or Stopped. A tap opens that chat; coming back to the app ends it. While the app still hears the
-  Mac it updates itself. After that the Mac updates it through Apple (`server/push.ts`), sending one word and a time,
-  never the Bot's name or anything said, and only if the Mac has a push key. With nothing heard for 20 minutes it
-  reads "Open KodeBots to see where it is" instead of Working.
+  Mac (about half a minute after you leave) it updates itself. After that the Mac updates it through Apple
+  (`server/push.ts`), sending one word and a time, never the Bot's name or anything said, and only if the Mac has a
+  push key. With nothing heard for 20 minutes (45 seconds on a Mac without a push key) it reads "Open KodeBots to see
+  where it is" instead of Working.
 - Siri: "Start Dictation" no longer opens the app. Siri asks what to say, shows the words for you to send or cancel,
   and sends them to the Bot.
 The phone-app tools are new tools, so every Bot starts a new conversation once more ("The app's tools were updated").
+The share sheet, the Live Activity, Siri dictation and the phone-app tools exist on the iPhone only: they are parts
+of iOS with nothing to match on a Mac. Draft cards are on both.
 Tested on the test copy: typechecks and the security check (with new checks for the phone-request routes and for what
 the Mac sends to Apple for a Live Activity, against a stand-in for Apple). Draft cards on the Mac in the browser pane
 and on the iPhone simulator, against a stand-in mail connector: an edited subject and an edited text arrived as edited,
@@ -232,11 +235,16 @@ Calendar and Reminders action, Contacts search and list, position, a timer that 
 clear error when a permission is off, a refusal from a routine, the 25-second answer with the app in the background,
 and a request picked up when the app was opened. Sharing a link from Safari and a photo with a note from Photos (both
 arrived in the Bot's chat; the photo as an attachment). The Live Activity on the simulator: it appeared in the Dynamic
-Island with "Needs your OK" on leaving the app, opened the chat on a tap, ended on coming back, and after an approval
-given on the Mac it ended as "Finished" on the Lock Screen. A signed build for a real iPhone with both new parts.
+Island with "Needs your OK" on leaving the app, turned to "Working" with a running clock after an approval given on
+the Mac, opened the chat on a tap, ended on coming back, and ended as "Finished" on the Lock Screen. With a throwaway
+push key on the test copy and a stand-in for Apple, the simulator handed its activity's address to the Mac and the Mac
+sent "working" and then "end" for it on the Live Activity topic (this found and fixed a refusal: an activity's address
+is four times as long as a phone's own). "Start Dictation" run from the Shortcuts app on the simulator: it asked for
+the words, asked "Send … to Chief of Staff?", sent, and the app never opened. A signed build for a real iPhone with
+both new parts.
 Not tested: any of it with a real model, on a real iPhone or in the real Mac app; a draft card from a real mail or
-Slack connector; the Live Activity updated through Apple on a real phone (only the Mac's side was checked, against
-the stand-in) and its out-of-date wording; the new Siri dictation (the simulator has no Siri); the share sheet with
+Slack connector; Apple delivering a Live Activity update to a real phone (everything up to Apple was checked against the stand-in),
+and its out-of-date wording; "Start Dictation" spoken to Siri (it was run from Shortcuts, typed); the share sheet with
 a file, with several items, or on a phone that is away from home; phone-app tools refused in a group chat, a
 repeating event, the alarm action, cancelling a timer, a named calendar or list; the new cards in the other theme.
 Different from Grok Bot, on purpose or by limit:

@@ -399,7 +399,7 @@ console.log("-- Bot behaviour (mock model)");
               check("nothing is sent for what you saw before switching to another window", alerts().length === 2, String(alerts().length));
               // A Live Activity on the phone: the Mac says how the run went to that one activity, in one word.
               {
-                const live = "cd34".repeat(16);
+                const live = "cd34".repeat(64); // as long as the ones iOS makes: 128 bytes
                 const acts = () => got.filter((g) => g.headers["apns-push-type"] === "liveactivity");
                 check("a Live Activity address is taken only from a paired phone, for a Bot, and only if it looks like one",
                   (await phone("PUT", "/m/push/activity", undefined, { address: live, bot: c })).status === 401 && (await phone("PUT", "/m/push/activity", token, { address: "../x", bot: c })).status === 400
