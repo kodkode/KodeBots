@@ -15,6 +15,7 @@ import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemot
 import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
 import { channelStatus, configure, removeChannel, startPairing } from "./channels.ts";
 import { listLogins, rememberTransient, removeLogin, saveLogin, siteOf, updateLogin } from "./vault.ts";
+import { imageSettings, setImageModel } from "./images.ts";
 import type { ImageInput } from "./providers/types.ts";
 import { browserStatus, closePage, recordingStatus, screenshot, setHeaded, shutdownBrowser, startRecording, stopRecording } from "./browser.ts";
 import { connectorStatus, connectorsFor, listTools, removeConnector, scrub, storeSecrets, type ConnectorRow } from "./connectors.ts";
@@ -811,6 +812,14 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const { key } = parse(z.object({ key: z.string().max(500) }), await body(req));
     if (!get("SELECT 1 FROM providers WHERE id = ?", m[1])) throw new HttpError(404, "no such provider");
     setKey(m[1], key.trim());
+    return {};
+  }],
+
+  // Which image model makes pictures for the Bots (images.ts). Chosen here, on the Mac, like the model keys.
+  ["images.get", "GET", /^\/api\/images$/, async () => imageSettings()],
+  ["images.put", "PUT", /^\/api\/images$/, async (_m, req) => {
+    const { model } = parse(z.object({ model: z.string().max(120) }), await body(req));
+    try { setImageModel(model.trim()); } catch (err) { throw new HttpError(400, (err as Error).message); }
     return {};
   }],
 

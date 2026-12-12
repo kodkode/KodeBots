@@ -11,7 +11,7 @@
       "runtimeExecutable": "sh",
       "runtimeArgs": [
         "-c",
-        "BOTCLAW_DEV=1 BOTCLAW_TEST_PAGES=1 BOTCLAW_TELEGRAM_API=http://127.0.0.1:8796 BOTCLAW_APNS=http://127.0.0.1:8950 BOTCLAW_DATA=/private/tmp/claude-501/s/224621594092/scratchpad/devdata PORT=8790 node server/index.ts"
+        "BOTCLAW_DEV=1 BOTCLAW_TEST_PAGES=1 BOTCLAW_TELEGRAM_API=http://127.0.0.1:8796 BOTCLAW_APNS=http://127.0.0.1:8950 BOTCLAW_IMAGES=http://127.0.0.1:8961 BOTCLAW_DATA=/private/tmp/claude-501/s/224621594092/scratchpad/devdata PORT=8790 node server/index.ts"
       ],
       "port": 8790
     },
@@ -20,7 +20,7 @@
       "runtimeExecutable": "sh",
       "runtimeArgs": [
         "-c",
-        "BOTCLAW_TEST_PAGES=1 BOTCLAW_TELEGRAM_API=http://127.0.0.1:8796 BOTCLAW_APNS=http://127.0.0.1:8950 BOTCLAW_DATA=/private/tmp/claude-501/s/224621594092/scratchpad/devdata PORT=8790 node server/index.ts"
+        "BOTCLAW_TEST_PAGES=1 BOTCLAW_TELEGRAM_API=http://127.0.0.1:8796 BOTCLAW_APNS=http://127.0.0.1:8950 BOTCLAW_IMAGES=http://127.0.0.1:8961 BOTCLAW_DATA=/private/tmp/claude-501/s/224621594092/scratchpad/devdata PORT=8790 node server/index.ts"
       ],
       "port": 8790
     }

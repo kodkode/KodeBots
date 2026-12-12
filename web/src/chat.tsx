@@ -13,7 +13,7 @@ const TOOL_LABEL: Record<string, string> = {
   create_routine: "Created a routine", browser_open: "Opened a page", browser_read: "Read the page", browser_click: "Clicked",
   browser_type: "Typed", browser_sign_in: "Signed in", browser_key: "Pressed a key", browser_back: "Went back", connector_list_tools: "Checked a connector", connector_card: "Showed an app's card",
   connector_call: "Used a connector", message_bot: "Messaged a Bot", page_save: "Wrote a Page", page_read: "Read a Page",
-  ask_user: "Asked you", suggest_routine: "Suggested a routine", send_file: "Sent a file", list_routines: "Looked at its routines",
+  ask_user: "Asked you", suggest_routine: "Suggested a routine", send_file: "Sent a file", create_image: "Created a picture", list_routines: "Looked at its routines",
   update_routine: "Changed a routine", set_notifications: "Changed its notifications",
 };
 /** How an answered approval reads; a draft of an outgoing message was sent or discarded rather than allowed or denied. */
@@ -322,7 +322,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
           {d.warning && <div className="card-warning">{d.warning}</div>}
           <div className="row">
             <button className="primary" onClick={() => decide("once")}>Allow once</button>
-            {d.rule && !door.limited && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : d.rule.kind === "phone" ? "this on your iPhone" : "on this site"}</button>}
+            {d.rule && !door.limited && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : d.rule.kind === "phone" ? "this on your iPhone" : d.rule.kind === "image" ? "creating pictures" : "on this site"}</button>}
             <button onClick={() => decide("deny")}>Deny</button>
           </div>
         </div>

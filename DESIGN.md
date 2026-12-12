@@ -329,3 +329,16 @@ is empty, and shows greyed-out Send on the Mac and nothing on the iPhone, as bef
 known difference from Grok Bot, whose field has a voice button, and it is on purpose. The voice bar, the "Voice
 chat" bar under the header and the call's Live Activity described in the passes above are gone with it; the "Voice
 chat" card stays for calls already in a chat. Nothing new was drawn, so no reference was looked at for this pass.
+
+## Twelfth pass (2026-12-12): pictures a Bot creates
+
+Seen for this pass: only the text of xAI's "Files and results" page (docs.grok.com/grok-bot/files-and-results.md,
+"Create images and videos"), no screenshot of a created picture in Grok Bot's chat. From it: a picture is sent to
+the conversation and found again in the Library; five shapes (1:1, 4:3, 3:4, 16:9, 9:16); on the desktop a click
+opens it full screen with download and copy, on the phone a tap opens it with Share and Save.
+So nothing new was drawn. A created picture is shown the way any picture a Bot saves is already shown (the rounded
+picture under the step line, the viewer from the sixth pass), the step reads "Created a picture", and the approval
+card is the ordinary one. Ours differs from theirs in one visible way: a card asks before each picture, because
+here the picture is paid for from your own OpenRouter account. The Settings row ("Pictures", under Models & keys)
+follows the provider rows above it.
+

@@ -52,6 +52,8 @@ export const PHONE_ALLOW = new Set([
 const MAC_ONLY: Record<string, string> = {
   "providers.create": "a new provider address would send conversations and a key to whatever host it names",
   "providers.key.put": "model keys",
+  "images.get": "which image model makes pictures is chosen on the Mac, with the model keys",
+  "images.put": "which image model makes pictures is chosen on the Mac, with the model keys",
   "vault.list": "saved logins", "vault.create": "saved logins", "vault.patch": "saved logins", "vault.delete": "saved logins",
   "connectors.create": "a command connector runs a program on the Mac, outside the sandbox",
   "connectors.delete": "connector setup", "connectors.test": "starts a sign-in that finishes in the Mac's browser",

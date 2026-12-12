@@ -84,7 +84,7 @@ export function mockAdapter(): ProviderAdapter {
           : /^suggest$/i.test(ask) ? { name: "suggest_routine", input: { name: "Weekly pipeline digest", prompt: "Summarise the week's pipeline and save it as a Page.", schedule: { type: "daily", time: "08:00" }, why: "You ask for this every Monday." } }
           : /^send (\S+)/i.test(ask) ? { name: "send_file", input: { path: /^send (\S+)/i.exec(ask)![1], note: "The file you asked for." } }
           : /^write (\S+) (.+)/i.test(ask) ? { name: "write_file", input: { path: /^write (\S+) (.+)/i.exec(ask)![1], content: /^write (\S+) (.+)/i.exec(ask)![2] } }
-          : /^use ((?:phone_\w+|send_voice_memo)) ?(.*)/i.test(ask) ? { name: /^use ((?:phone_\w+|send_voice_memo))/i.exec(ask)![1], input: JSON.parse(/^use (?:phone_\w+|send_voice_memo) ?(.*)/i.exec(ask)![1] || "{}") }
+          : /^use ((?:phone_\w+|send_voice_memo|create_image)) ?(.*)/i.test(ask) ? { name: /^use ((?:phone_\w+|send_voice_memo|create_image))/i.exec(ask)![1], input: JSON.parse(/^use (?:phone_\w+|send_voice_memo|create_image) ?(.*)/i.exec(ask)![1] || "{}") }
           : /^card (.+)/i.test(ask) ? { name: "connector_card", input: { app: /^card (.+)/i.exec(ask)![1] } }
           : /^connectors$/i.test(ask) ? { name: "connector_list_tools", input: {} }
           : /^tools (.+)/i.test(ask) ? { name: "connector_list_tools", input: { connector: /^tools (.+)/i.exec(ask)![1] } }

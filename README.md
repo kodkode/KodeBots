@@ -199,6 +199,57 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (December 12, Grok Bot features, round 8):
+- A Bot can create a picture (`server/images.ts`, the `create_image` tool), as Grok Bot does: ask for a picture, an
+  illustration or an image and the Bot writes the description, you OK it, and the picture appears in the chat and
+  in the Bot's Library. Shapes are square, wide (16:9), tall (9:16), landscape (4:3) and portrait (3:4), the same
+  five as Grok Bot's. A Bot can build on up to four pictures from the workspace (ones you sent are under
+  `uploads/`), to edit one or use it as a reference.
+  - The picture is made by an image model at OpenRouter, with the OpenRouter key saved under Models & keys, and is
+    charged to that OpenRouter account. Which model is chosen on the Mac: Settings › Models & keys › Pictures, a
+    list of OpenRouter's image models, or Off. Until you choose, it is `google/gemini-3.1-flash-image`. Like the
+    keys, this is set on the Mac only; the phone cannot read or change it.
+  - It asks every time, with a card that shows the description, the shape, any pictures it builds on, and which
+    model at OpenRouter gets them. On the Mac the card also offers "Always allow creating pictures" for that Bot
+    (listed under the Bot's saved permissions as "Create pictures, without asking", where it can be removed); the
+    phone offers only Allow once and Deny. Auto Review never answers this card: it spends money.
+  - What OpenRouter says a picture cost is recorded for the Bot and counts toward today's spending and the daily
+    cap; over the cap, no picture is made. One run makes at most four.
+  - Nothing is loaded from an address the service sends back: the picture is asked for as bytes. Only a PNG, JPEG
+    or WebP of at most 15 MB is kept, judged by its first bytes, under `images/` in the workspace.
+  - When it cannot be done the Bot is told why in words it can pass on: no key, switched off, the cap, a refusal by
+    the service's content rules, no credit, a model that is not there, a busy or failed service.
+  - Both apps show the card, the step ("Created a picture") and the picture, which opens in the viewer that was
+    already there (save, share, copy). Nothing new was drawn.
+  - This adds a tool, so at the release every Bot starts a new conversation ("The app's tools were updated…");
+    memory carries over.
+Tested in round 8, on the test copy with the test model, the Mac interface and the iPhone 18 Pro simulator, against
+a stand-in for OpenRouter's image service on this Mac (`BOTCLAW_IMAGES` points the server at it):
+- A request raised the card on the Mac ("Allow once", "Always allow creating pictures", "Deny") and on the phone
+  ("Allow once", "Deny", "To always allow this, answer on the Mac."). Allowed from each, the picture appeared once
+  in the chat in both apps, opened in the phone's viewer, and was listed in the Library; its file was under
+  `images/` and $0.04 was added to the Bot's spending for the day.
+- What was sent to the service: the model, the description, one picture, the shape, a request for bytes, and the
+  key. No name, address or anything else about you.
+- A request that builds on a picture listed it on the card and sent it; a text file as a reference, and a path
+  outside the workspace, were refused before any card.
+- A content refusal, no credit, a failed generation and an answer that was not a picture each came back to the Bot
+  as a failed step with the reason, and no picture was shown.
+- "Always allow creating pictures" on the Mac: the next picture was made without a card and the Bot's details
+  listed the permission; removing it brought the card back.
+- Settings › Models & keys › Pictures listed the models, changing it changed the model on the next card, Off made
+  the Bot say pictures are switched off, and a made-up model name was refused.
+- The security check passed in full with a new case (a picture asks first and a phone cannot make that standing;
+  the two settings routes are refused to a phone with the other Mac-only routes).
+Not tested in round 8: **a real picture from OpenRouter** (it would have spent your money; the request follows
+their documentation of December 12 and the stand-in answers in the documented shape), a real model choosing the
+tool and writing the description, the daily cap stopping a picture, the four-a-run limit, and a routine making one.
+Not built: video creation (Grok Bot makes short clips; it is slow, costlier, and works as a job that is checked
+on later, so it is its own piece of work), image models from providers other than OpenRouter, and a price on the
+card before you answer (OpenRouter prices some models per picture and others per token).
+Left out on purpose, on the owner's word (December 12): CarPlay and an iPad layout ("maybe in the future"), and
+voice chat (below).
+
 Removed for now (December 12): voice chat, with all its local models, from the Mac interface and the iPhone app.
 The owner asked for it: it was very slow and the models took about 7 GB of storage; it will be looked at again later.
 Until then, every line below that describes voice chat, the Mac's natural voice (Kokoro), the Mac's speech models

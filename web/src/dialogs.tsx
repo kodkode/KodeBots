@@ -668,6 +668,33 @@ function Vault({ onError }: { onError: (m: string) => void }) {
   );
 }
 
+/** Which image model makes pictures when a Bot is asked for one. They are made at OpenRouter, with its key. */
+function PictureModel({ hasKey }: { hasKey: boolean }) {
+  const [info, setInfo] = useState<{ model: string; fallback: string; models: { id: string; name: string }[] } | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => api("GET", "/api/images").then(setInfo).catch((e) => setErr(e.message));
+  useEffect(() => { void load(); }, [hasKey]);
+  const choose = (model: string) => api("PUT", "/api/images", { model }).then(load).catch((e) => setErr(e.message));
+  const listed = info?.models.some((m) => m.id === info.model);
+  return (
+    <>
+      <h3>Pictures</h3>
+      <p className="muted small">A Bot can create a picture when you ask for one. It is made by an image model at OpenRouter, with the OpenRouter key above, and each picture is charged to your OpenRouter account. The Bot asks for your OK before each one.</p>
+      <div className="provider">
+        <div><strong>Image model</strong><div className="muted small clamp1">{!hasKey ? "Needs an OpenRouter key" : info?.model === "off" ? "Bots cannot create pictures" : "OpenRouter"}</div></div>
+        <span className={"pill" + (hasKey && info && info.model !== "off" ? " ok" : "")}>{!hasKey ? "No key" : info?.model === "off" ? "Off" : "On"}</span>
+        <select value={info?.model ?? ""} disabled={!info} onChange={(e) => void choose(e.target.value)} aria-label="Image model">
+          <option value="off">Off</option>
+          {info && !listed && info.model !== "off" && <option value={info.model}>{info.model}</option>}
+          {info?.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+        <span /><span />
+      </div>
+      {err && <p className="error">{err}</p>}
+    </>
+  );
+}
+
 function Keys({ state, refresh }: { state: State; refresh: () => Promise<void> }) {
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [custom, setCustom] = useState({ name: "", base_url: "" });
@@ -686,6 +713,7 @@ function Keys({ state, refresh }: { state: State; refresh: () => Promise<void> }
           {p.hasKey ? <button onClick={() => guard(api("PUT", `/api/providers/${p.id}/key`, { key: "" }))}>Remove</button> : <span />}
         </div>
       ))}
+      <PictureModel hasKey={!!state.providers.find((p) => p.id === "openrouter")?.hasKey} />
       <h3>Add another provider</h3>
       <p className="muted small">Any service with an OpenAI-compatible chat API works: paste its base URL.</p>
       <form className="row" onSubmit={(e) => { e.preventDefault(); void guard(api("POST", "/api/providers", custom)).then(() => setCustom({ name: "", base_url: "" })); }}>

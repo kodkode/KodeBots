@@ -11,6 +11,7 @@ import { CONNECTOR_TOOLS } from "./connector-tools.ts";
 import { TEAM_TOOLS } from "./team-tools.ts";
 import { CARD_TOOLS } from "./card-tools.ts";
 import { PHONE_TOOLS } from "./phone-tools.ts";
+import { IMAGE_TOOLS } from "./images.ts";
 
 export type { BotRow } from "./tool-types.ts";
 
@@ -160,6 +161,7 @@ export const TOOLS = [
   ...TEAM_TOOLS,
   ...CARD_TOOLS,
   ...PHONE_TOOLS,
+  ...IMAGE_TOOLS,
 ];
 
 // Keep schemas to the plain subset every provider accepts: drop keywords some of them reject.

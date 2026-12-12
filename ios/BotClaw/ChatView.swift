@@ -11,7 +11,7 @@ private let toolLabels: [String: String] = [
     "browser_type": "Typed", "browser_sign_in": "Signed in", "browser_key": "Pressed a key", "browser_back": "Went back",
     "connector_list_tools": "Checked a connector", "connector_call": "Used a connector", "message_bot": "Messaged a Bot",
     "page_save": "Wrote a Page", "page_read": "Read a Page",
-    "ask_user": "Asked you", "suggest_routine": "Suggested a routine", "send_file": "Sent a file",
+    "ask_user": "Asked you", "suggest_routine": "Suggested a routine", "send_file": "Sent a file", "create_image": "Created a picture",
     "list_routines": "Looked at routines", "update_routine": "Changed a routine", "set_notifications": "Changed notifications",
 ]
 private let decided: [String: String] = ["once": "Allowed", "always": "Always allowed", "deny": "Denied", "expired": "Expired", "stopped": "Stopped", "auto": "Auto-approved"]

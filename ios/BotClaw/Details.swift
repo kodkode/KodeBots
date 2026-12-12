@@ -176,7 +176,7 @@ struct BotDetailsView: View {
 
     private var bot: Bot? { model.bots.first { $0.id == botId } }
     private var extras: BotExtras { model.extras[botId] ?? BotExtras() }
-    private static let ruleKinds = ["connector": "Use", "command": "Run", "site-read": "Read", "site-act": "Click and type on", "phone": "On your iPhone:"]
+    private static let ruleKinds = ["connector": "Use", "command": "Run", "site-read": "Read", "site-act": "Click and type on", "phone": "On your iPhone:", "image": "Create"]
 
     var body: some View {
         ScrollView {
@@ -432,6 +432,7 @@ struct BotDetailsView: View {
             let parts = rule.pattern.split(separator: ":").map(String.init), app = parts.first ?? ""
             return "\(parts.last == "change" ? "change" : "read") \(app == "location" ? "where it is" : app == "timer" ? "timers and alarms" : app == "home" ? "Apple Home accessories" : app)"
         }
+        if rule.kind == "image" { return "pictures, without asking" }
         guard rule.kind == "connector", let colon = rule.pattern.firstIndex(of: ":") else { return rule.pattern }
         let name = model.connectors.first { rule.pattern.hasPrefix($0.id + ":") }?.name ?? "?"
         return "\(name) · \(rule.pattern[rule.pattern.index(after: colon)...])"

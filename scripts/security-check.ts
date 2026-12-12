@@ -536,6 +536,20 @@ console.log("-- Bot behaviour (mock model)");
             !!first && !!second && first.id !== second.id && [first, second].every((c) => c.data.tool === "phone_health" && !c.data.rule) && !tooLong,
             JSON.stringify([first, second, tooLong].map((c) => c ? { tool: c.data.tool, rule: c.data.rule ?? null } : null)));
         }
+        // Pictures: each one costs money and its description leaves for an image service, so a card comes first and a
+        // phone cannot make that standing. (The copy under test needs BOTCLAW_IMAGES set, or an OpenRouter key, or the
+        // Bot is told pictures are not set up before any card.) Choosing the image model is refused with the other
+        // Mac-only routes above.
+        {
+          await say(a, `use create_image {"prompt":"A red fox in the snow"}`); await wait(2500);
+          const card = (await items(a)).find((i) => i.kind === "approval" && i.data.status === "pending");
+          const standing = card ? (await phone("POST", `/m/api/approvals/${card.id}`, token, { decision: "always" })).status : 0;
+          await answer(a, "deny"); await wait(1500);
+          const step = (await items(a)).filter((i) => i.kind === "tool" && i.data.tool === "create_image").pop();
+          check("creating a picture asks first, and a phone cannot make that a standing permission",
+            !!card && card.data.tool === "create_image" && card.data.rule?.kind === "image" && standing === 403 && !!step && step.data.status !== "done",
+            JSON.stringify({ card: card?.data.tool ?? null, rule: card?.data.rule ?? null, standing, step: step?.data.status ?? null }));
+        }
         await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();
         check("a message from a phone is marked as such", sent?.data.via === "iPhone");

@@ -63,15 +63,28 @@ export function charge(botId: string, providerId: string, model: string, u: Usag
     "ON CONFLICT(bot_id, day) DO UPDATE SET input = input + excluded.input, output = output + excluded.output, cached = cached + excluded.cached, " +
     "calls = calls + 1, cost = cost + excluded.cost, cache_write = cache_write + excluded.cache_write, unpriced = unpriced + excluded.unpriced",
     botId, today(), u.input, u.output, u.cached, cost ?? 0, u.cacheWrite ?? 0, cost === null ? u.input + u.output + u.cached : 0);
-  if (running.has(botId)) running.set(botId, running.get(botId)! + (cost ?? 0));
-  const cap = capDollars(), after = before + (cost ?? 0);
+  noteSpending(botId, before, cost ?? 0);
+  return cost ?? 0;
+}
+
+/** Record something a Bot did that is priced in dollars, not tokens (a picture): what the service said it cost. */
+export function chargeDollars(botId: string, dollars: number) {
+  const before = spentToday();
+  const cost = Number.isFinite(dollars) && dollars > 0 ? dollars : 0;
+  run("INSERT INTO usage (bot_id, day, input, output, cached, calls, cost, cache_write, unpriced) VALUES (?, ?, 0, 0, 0, 1, ?, 0, 0) " +
+    "ON CONFLICT(bot_id, day) DO UPDATE SET calls = calls + 1, cost = cost + excluded.cost", botId, today(), cost);
+  noteSpending(botId, before, cost);
+}
+
+function noteSpending(botId: string, before: number, cost: number) {
+  if (running.has(botId)) running.set(botId, running.get(botId)! + cost);
+  const cap = capDollars(), after = before + cost;
   if (cap > 0) {
     const day = today();
     // Each warning once a day, whatever happens to the cap afterwards.
     if (after >= cap * 0.8 && after < cap && getSetting("spend_warned_near") !== day) { setSetting("spend_warned_near", day); warn("near"); }
     if (after >= cap && getSetting("spend_warned_cap") !== day) { setSetting("spend_warned_cap", day); warn("reached"); }
   }
-  return cost ?? 0;
 }
 
 export const spentToday = () => get<{ c: number }>("SELECT COALESCE(SUM(cost), 0) AS c FROM usage WHERE day = ?", today())!.c;
