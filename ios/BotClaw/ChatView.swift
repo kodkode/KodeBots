@@ -761,8 +761,10 @@ final class MemoAudio: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
         let words = AVSpeechUtterance(string: text)
-        // Read in the memo's own language where the phone has a voice for it; otherwise in the phone's usual voice.
-        if let language = NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue, let voice = AVSpeechSynthesisVoice(language: language) { words.voice = voice }
+        words.voice = Self.bestVoice(for: text)
+        #if DEBUG
+        NSLog("memo voice: %@", words.voice?.identifier ?? "none")
+        #endif
         speaker.delegate = self
         speaker.speak(words)
         state = .playing
@@ -771,6 +773,25 @@ final class MemoAudio: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     func stop() {
         if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
         state = .idle
+    }
+
+    /// The most natural voice installed on this phone for the language the text is written in. Asking for a voice by
+    /// language alone gets the basic compact one even when an Enhanced or Premium voice is installed.
+    static func bestVoice(for text: String) -> AVSpeechSynthesisVoice? {
+        let preferred = Locale.preferredLanguages.first ?? "en-US"
+        let detector = NLLanguageRecognizer()
+        detector.processString(text)
+        var language = String(preferred.prefix(while: { $0 != "-" }))
+        // Short English text is easily taken for another language, so anything else has to be a confident guess.
+        if let (found, sure) = detector.languageHypotheses(withMaximum: 1).first, found == .english || sure >= 0.6 { language = found.rawValue }
+        let rank: (AVSpeechSynthesisVoiceQuality) -> Int = { $0 == .premium ? 3 : $0 == .enhanced ? 2 : 1 }
+        let candidates = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.hasPrefix(language) && !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice)
+        }
+        // Best quality first; between equals, the one for this phone's own region (en-US over en-IN, say).
+        return candidates.max { a, b in
+            (rank(a.quality), a.language == preferred ? 1 : 0) < (rank(b.quality), b.language == preferred ? 1 : 0)
+        } ?? AVSpeechSynthesisVoice(language: preferred)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

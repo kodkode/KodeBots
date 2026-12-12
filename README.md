@@ -218,11 +218,13 @@ it can be brought back from there. Do not rebuild it as a missing Grok Bot featu
   routes answer 404; no chat got a "tools were updated" divider (no tool changed); the message field shows the
   microphone and Send and no wave button in both; a voice memo plays and stops in both; old "Voice chat" cards
   still show; in-chat dictation on the simulator asks for speech recognition with the new wording and starts the
-  microphone; the Shortcuts app lists "Start Dictation" and "Send Message" and no "Start Voice Chat"; "Start
+  microphone, then stops at once without ever showing as listening, because the simulator has no speech model (the
+  dictation code itself is unchanged, line for line); the Shortcuts app lists "Start Dictation" and "Send Message" and no "Start Voice Chat"; "Start
   Dictation" with a scripted line shows its Live Activity ("Ready to send") and Send delivers the message; both
   iPhone builds (with and without Apple Home and Health) compile; the full security check passes.
-- Not tested: real speech into dictation on a real iPhone (the simulator has no speech model), and how the
-  iPhone's own voice sounds reading a Hebrew memo.
+- Not tested: real speech into dictation, in the chat or from the shortcut (the shortcut's test used a scripted
+  line), which needs a real iPhone; how the iPhone's own voice sounds reading a Hebrew memo; a memo played in the
+  real Mac app (it was played in the test page in a browser).
 
 Built (December 12, Grok Bot features, round 7):
 - Apple Health (`server/phone-tools.ts` `phone_health`, `ios/BotClaw/HealthApp.swift`). Grok Bot added a Health
