@@ -16,9 +16,16 @@ enum BotShelf {
         let now = bots.filter { !$0.hidden }.map { Entry(id: $0.id, name: $0.name, primary: $0.primary) }
         guard let data = try? JSONEncoder().encode(now), data != UserDefaults.standard.data(forKey: key) else { return false }
         UserDefaults.standard.set(data, forKey: key)
+        refreshShareKit()
         return true
     }
-    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
+    static func clear() { UserDefaults.standard.removeObject(forKey: key); ShareKit.clear() }
+    /// Leaves the share extension what it needs: a copy of the pairing and these names. Without a pairing, nothing.
+    static func refreshShareKit() {
+        guard let data = UserDefaults.standard.data(forKey: "connection"), let saved = try? JSONDecoder().decode(Connection.self, from: data),
+              let token = TokenStore.load() else { return ShareKit.clear() }
+        ShareKit.save(.init(connection: saved, token: token, bots: all.map { .init(id: $0.id, name: $0.name, primary: $0.primary) }))
+    }
 }
 
 /// What a link, Siri or a shortcut asked the app to do once it is open: start talking or dictating to a Bot.
@@ -136,17 +143,31 @@ struct StartVoiceChatIntent: AppIntent {
     }
 }
 
+/// Dictate a message to a Bot without opening the app: Siri asks what to say and writes it down, shows it for you
+/// to send or cancel, and sends it. Run from the Shortcuts app or Spotlight, the same question takes typed or
+/// dictated words.
 struct StartDictationIntent: AppIntent {
     static let title: LocalizedStringResource = "Start Dictation"
-    static let description = IntentDescription("Opens KodeBots and starts dictating a message to a Bot, for you to read and send. With no Bot chosen, it is your primary Bot.")
-    static let openAppWhenRun = true
+    static let description = IntentDescription("Dictate a message to a Bot without opening KodeBots: say it, check it, and send. With no Bot chosen, it is your primary Bot.")
+    static let openAppWhenRun = false
 
     @Parameter(title: "Bot") var bot: BotEntity?
+    @Parameter(title: "Message", inputOptions: String.IntentInputOptions(multiline: true)) var message: String?
 
-    @MainActor func perform() async throws -> some IntentResult {
-        guard let id = bot?.id ?? BotShelf.primary?.id else { throw IntentProblem.noBot }
-        Launch.shared.action = .dictate(id)
-        return .result()
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let to = bot.map({ (id: $0.id, name: $0.name) }) ?? BotShelf.primary.map({ (id: $0.id, name: $0.name) }) else { throw IntentProblem.noBot }
+        let name = to.name.trimmingCharacters(in: .whitespaces)
+        var said = message ?? ""
+        if said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { said = try await $message.requestValue("What do you want to tell \(name)?") ?? "" }
+        let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .result(dialog: "There was nothing to send.") }
+        // Speech recognition can mishear: you see the words and choose to send or cancel.
+        try await requestConfirmation(result: .result(dialog: "Send “\(text)” to \(name)?"), confirmationActionName: .send)
+        let client = try pairedClient()
+        defer { client.invalidate() }
+        do { _ = try await client.send("POST", "/m/api/bots/\(to.id)/messages", body: ["text": text, "files": [String]()]) }
+        catch { throw IntentProblem.unreachable(error.localizedDescription) }
+        return .result(dialog: "Sent to \(name).")
     }
 }
 

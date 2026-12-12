@@ -479,8 +479,10 @@ struct LiveEvent: Decodable {
     let text: String?
     /// For "phone_request": the request a Bot is waiting on (see PhoneApps.swift).
     let id: String?
+    /// For "status" when a run ended: done, error, stopped or skipped.
+    let outcome: String?
 
-    enum CodingKeys: String, CodingKey { case type, botId, groupId, item, running, kind, text, id }
+    enum CodingKeys: String, CodingKey { case type, botId, groupId, item, running, kind, text, id, outcome }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         type = try c.decode(String.self, forKey: .type)
@@ -491,6 +493,7 @@ struct LiveEvent: Decodable {
         kind = try? c.decode(String.self, forKey: .kind)
         text = try? c.decode(String.self, forKey: .text)
         id = try? c.decode(String.self, forKey: .id)
+        outcome = try? c.decode(String.self, forKey: .outcome)
     }
 }
 

@@ -29,7 +29,11 @@ struct BotClawApp: App {
                 }
                 // Back in front, perhaps somewhere else: see whether the Mac is next door or reached from away.
                 // And what the notifications said is on screen now, so they need not stay in the list.
-                if scenePhase == .active { model.wake(); UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
+                if scenePhase == .active { model.wake(); UNUserNotificationCenter.current().removeAllDeliveredNotifications(); LiveStatus.backInApp(model: model) }
+                // Leaving while a Bot you just wrote to is still working: the Lock Screen keeps showing how it goes.
+                // It has to start on the way out (iOS refuses once the app is fully in the background); coming
+                // straight back, as after a look at Control Center, ends it again above.
+                if scenePhase != .active { LiveStatus.leftApp(model: model) }
             }
             .alert("KodeBots", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("OK", role: .cancel) {}

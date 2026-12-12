@@ -16,6 +16,7 @@ targets:
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSSupportsLiveActivities: true
         NSLocalNetworkUsageDescription: KodeBots connects to the KodeBots app on your Mac over your local network.
         NSCameraUsageDescription: Used to scan the pairing code shown on your Mac, and to take a photo to send to a Bot.
         NSFaceIDUsageDescription: Used to check it is you before a Bot is deleted, given more access or sent a login.
@@ -33,16 +34,88 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: app.botclaw.ios
             CFBundleURLSchemes: [kodebots]
+        # The part of the Keychain the app shares with its share extension (see ShareKit.swift).
+        KodeBotsSharedKeychain: $(AppIdentifierPrefix)app.botclaw.shared
     # Push notifications. The app is installed from this Mac with a development signature, so it is Apple's
     # "development" (sandbox) push service that reaches it.
     entitlements:
       path: BotClaw/BotClaw.entitlements
       properties:
         aps-environment: development
+        # The first group is the app's own, as before: its pairing stays where it is. The second is shared with
+        # the share extension, which gets a copy of the pairing there.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)app.botclaw.ios
+          - $(AppIdentifierPrefix)app.botclaw.shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.ios
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: L5774582ZK
+        TARGETED_DEVICE_FAMILY: "1"
+    dependencies:
+      - target: Share
+      - target: Activity
+  # The Live Activity shown on the Lock Screen and in the Dynamic Island while a Bot works.
+  Activity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Activity
+      - path: BotClaw/BotActivity.swift
+    info:
+      path: Activity/Info.plist
+      properties:
+        CFBundleDisplayName: KodeBots
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.ios.activity
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: L5774582ZK
+        TARGETED_DEVICE_FAMILY: "1"
+  # KodeBots in the share sheet of other apps.
+  Share:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Share
+      - path: BotClaw/Client.swift
+      - path: BotClaw/Models.swift
+      - path: BotClaw/ShareKit.swift
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: KodeBots
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        NSLocalNetworkUsageDescription: KodeBots connects to the KodeBots app on your Mac over your local network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        KodeBotsSharedKeychain: $(AppIdentifierPrefix)app.botclaw.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+    entitlements:
+      path: Share/Share.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)app.botclaw.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.ios.share
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: L5774582ZK

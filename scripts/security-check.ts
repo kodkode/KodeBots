@@ -397,6 +397,29 @@ console.log("-- Bot behaviour (mock model)");
               await call("PATCH", `/api/bots/${c}`, { notifications: true });
               await wait(44_000);
               check("nothing is sent for what you saw before switching to another window", alerts().length === 2, String(alerts().length));
+              // A Live Activity on the phone: the Mac says how the run went to that one activity, in one word.
+              {
+                const live = "cd34".repeat(16);
+                const acts = () => got.filter((g) => g.headers["apns-push-type"] === "liveactivity");
+                check("a Live Activity address is taken only from a paired phone, for a Bot, and only if it looks like one",
+                  (await phone("PUT", "/m/push/activity", undefined, { address: live, bot: c })).status === 401 && (await phone("PUT", "/m/push/activity", token, { address: "../x", bot: c })).status === 400
+                  && (await phone("PUT", "/m/push/activity", token, { address: live, bot: "../../x" })).status === 400 && (await phone("PUT", "/m/push/activity", token, { address: live })).status === 400);
+                await call("PATCH", `/api/bots/${c}`, { notifications: false }); // so the counts of ordinary notifications below stay as they are
+                check("a phone can hand over a Live Activity address", (await phone("PUT", "/m/push/activity", token, { address: live, bot: c })).status === 200);
+                const hidden = "live-secret-" + Date.now();
+                await say(c, `remember ${hidden}`); await wait(3000);
+                const end = acts().at(-1), state = JSON.parse(end?.body || "{}").aps ?? {};
+                check("when the run ends the Mac ends the Live Activity, through Apple, on the activity's own topic",
+                  acts().length === 1 && end?.path === `/3/device/${live}` && end?.headers["apns-topic"] === "check.topic.push-type.liveactivity" && state.event === "end" && state["content-state"]?.phase === "done" && Number.isInteger(state["dismissal-date"]), JSON.stringify(acts()).slice(0, 300));
+                check("a Live Activity update carries one word and a time: no Bot name, nothing that was said", !!end && !end.body.includes(hidden) && !end.body.includes("SecC") && !end.body.includes(c), end?.body ?? "");
+                await say(c, "remember again"); await wait(3000);
+                check("an ended Live Activity is forgotten: nothing more is sent to it", acts().length === 1, String(acts().length));
+                await phone("PUT", "/m/push/activity", token, { address: live, bot: c });
+                check("a phone can take its Live Activity addresses back", (await phone("DELETE", "/m/push/activity", token)).status === 200);
+                await say(c, "remember again"); await wait(3000);
+                check("and nothing is sent to an address that was taken back", acts().length === 1, String(acts().length));
+                await call("PATCH", `/api/bots/${c}`, { notifications: true });
+              }
               answer = 410;
               await say(c, "remember again"); await wait(3000);
               check("an address Apple no longer knows is forgotten", alerts().length === 3 && JSON.stringify((await call("GET", "/api/phone")).json).includes('"notified":0'), String(alerts().length));
@@ -476,6 +499,15 @@ console.log("-- Bot behaviour (mock model)");
         const login = { username: "phone-check-user", password: "phone-check-password-1" };
         check("a phone cannot save a login to the vault", (await phone("POST", "/m/api/secure-forms/none", token, { ...login, save: true })).status === 403
           && (await phone("POST", "/m/api/secure-forms/none", token, login)).status === 410);
+        // A Bot's request to use the iPhone's own apps (calendar, contacts...) is handed to a paired iPhone and to nothing else.
+        {
+          const web = [await call("GET", "/api/phone-requests"), await call("POST", "/api/phone-requests/none/claim", {}), await call("POST", "/api/phone-requests/none", { ok: true, text: "made up" })];
+          const open = await phone("GET", "/m/api/phone-requests", token);
+          check("a Bot's request for the iPhone's apps can be taken and answered only by a paired iPhone, and only while it waits",
+            web.every((r) => r.status === 403) && (await phone("GET", "/m/api/phone-requests", undefined)).status === 401 && open.status === 200
+            && (await phone("POST", "/m/api/phone-requests/none/claim", token, {})).status === 410 && (await phone("POST", "/m/api/phone-requests/none", token, { ok: true, text: "made up" })).status === 410,
+            `${web.map((r) => r.status)} ${open.status}`);
+        }
         await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();
         check("a message from a phone is marked as such", sent?.data.via === "iPhone");

@@ -199,6 +199,55 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (December 12, Grok Bot features, round 4):
+- Draft cards, on the Mac and the iPhone: when a Bot is about to send an email or a message through a connected app,
+  the card shows who it goes to, the subject and the text, and you can change the subject, recipients and text before
+  it goes (`draftOf` in `server/connector-tools.ts`; it recognises tools named send, reply, forward or post, and leaves
+  save-a-draft tools as plain cards). The buttons read Send, or "Send with my edits" once you changed something, and
+  Discard. The Bot is told which fields you changed. The chat then says Sent, Sent with your edits or Discarded.
+- A Bot can use the iPhone's own apps (`server/phone-tools.ts`, `ios/BotClaw/PhoneApps.swift`): Calendar (list, add,
+  change, delete), Reminders (list, add, change, complete, delete), Contacts (search, list; read only), where the
+  phone is, and timers and alarms. Every use asks on a card first, reads included, and only works from the Bot's own
+  chat (not from a routine, a channel or a group chat). The Mac passes the request to a paired iPhone that has
+  KodeBots open; with the app closed the Bot is told so after 25 seconds. Settings → This iPhone shows what the app
+  may use and asks iOS for each. On the Mac, "Always allow this on your iPhone" saves a rule per app, for reading or
+  for changing; the phone can never give one.
+- Share to a Bot from any app on the iPhone (`ios/Share`): KodeBots is in the share sheet for links, text, pictures
+  and files (up to 10 files of 20 MB each). You choose the Bot, add a note, and send; the app does not open. The
+  share sheet reads the pairing from the Keychain, in a group only the app and its share sheet can read.
+- A Live Activity on the iPhone (`ios/Activity`, `ios/BotClaw/LiveStatus.swift`): leave the app while a Bot you just
+  wrote to is still working, and the Lock Screen and Dynamic Island show the Bot with Working, Needs your OK, Finished,
+  Ran into a problem or Stopped. A tap opens that chat; coming back to the app ends it. While the app still hears the
+  Mac it updates itself. After that the Mac updates it through Apple (`server/push.ts`), sending one word and a time,
+  never the Bot's name or anything said, and only if the Mac has a push key. With nothing heard for 20 minutes it
+  reads "Open KodeBots to see where it is" instead of Working.
+- Siri: "Start Dictation" no longer opens the app. Siri asks what to say, shows the words for you to send or cancel,
+  and sends them to the Bot.
+The phone-app tools are new tools, so every Bot starts a new conversation once more ("The app's tools were updated").
+Tested on the test copy: typechecks and the security check (with new checks for the phone-request routes and for what
+the Mac sends to Apple for a Live Activity, against a stand-in for Apple). Draft cards on the Mac in the browser pane
+and on the iPhone simulator, against a stand-in mail connector: an edited subject and an edited text arrived as edited,
+two-body drafts showed both, and Discard sent nothing. Phone-app tools on the simulator through a test Bot: every
+Calendar and Reminders action, Contacts search and list, position, a timer that rang, the iOS permission prompts, the
+clear error when a permission is off, a refusal from a routine, the 25-second answer with the app in the background,
+and a request picked up when the app was opened. Sharing a link from Safari and a photo with a note from Photos (both
+arrived in the Bot's chat; the photo as an attachment). The Live Activity on the simulator: it appeared in the Dynamic
+Island with "Needs your OK" on leaving the app, opened the chat on a tap, ended on coming back, and after an approval
+given on the Mac it ended as "Finished" on the Lock Screen. A signed build for a real iPhone with both new parts.
+Not tested: any of it with a real model, on a real iPhone or in the real Mac app; a draft card from a real mail or
+Slack connector; the Live Activity updated through Apple on a real phone (only the Mac's side was checked, against
+the stand-in) and its out-of-date wording; the new Siri dictation (the simulator has no Siri); the share sheet with
+a file, with several items, or on a phone that is away from home; phone-app tools refused in a group chat, a
+repeating event, the alarm action, cancelling a timer, a named calendar or list; the new cards in the other theme.
+Different from Grok Bot, on purpose or by limit:
+- A send still goes without a draft card when you saved "always allow" for that tool or Auto Review allows it. That
+  is how approvals already work here; routines that post by themselves depend on it.
+- Reading the phone's calendar, contacts or position asks first too, like changing them.
+- Timers and alarms are KodeBots notifications, not entries in the Clock app, and a Bot cannot control Apple Home.
+- The Live Activity follows a Bot's work, not dictation or a voice chat: both stop when you leave the app here, so
+  there would be nothing to show.
+- "Open in KodeBots" for a file from another app is not built; sharing the file to a Bot is.
+
 Built (December 12, Grok Bot features, round 3), in the Mac interface and the iPhone app alike unless marked:
 - A Library for each Bot (`server/library.ts`): the Pages, pictures, files and links it made, newest first, with
   filters (Pages, Media, Links, Files, Pinned) and pins. A pin made on one device shows on the other.
@@ -256,12 +305,6 @@ need a phone and speech service plus an account for the bot. Microsoft Teams, Te
 and accounts: KodeBots is one person's app on their own Mac, with no accounts or server of ours. A cloud computer:
 Bots work on this Mac. Image generation: no image model is connected. A Page button that calls a connected app
 directly (only routine buttons exist; a routine can make that call). Video generation, for the same reason as images.
-Still open: an editable draft card for an email or Slack message a Bot wants to send (today a send asks for your OK
-with Allow or Deny, and the text cannot be changed in the card); a Bot using the phone's own apps (calendar,
-contacts, location, timers); dictation from Siri without opening the app (the action opens the app first); a share extension on the iPhone
-(sharing from other apps into a Bot's chat); and a Live Activity during dictation or a voice chat. The last two need
-a second signed target in the iPhone app with access to the pairing, which is better done with the phone in hand.
-
 Built (November 28, Grok Bot features, round 2), in the Mac interface and the iPhone app alike:
 - Routines started from outside (`server/hooks.ts`). Besides a schedule, a routine can now start when its webhook is
   called by a script (its key as a Bearer token, as before), by GitHub (the X-Hub-Signature-256 HMAC, keyed with the

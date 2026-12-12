@@ -219,3 +219,18 @@ filter chips like the search scopes; list rows like the Pages list, with a 36-po
   in the mention colour under the pointer; a strip above the Page names the part picked and takes the comment;
   waiting comments sit above the message box in the same strip as "Replying to".
 If the owner has screenshots of these screens in the real app, they outrank everything in this pass.
+
+## Seventh pass (2026-12-12): draft card, This iPhone, share sheet, Live Activity
+
+None of these four was seen in the real app: xAI's docs describe them in words only. Their layout is ours.
+- Draft card: the approval card's shape with the label "Draft · needs your OK". Fixed lines (To, Channel) as muted
+  label and value; Subject and the text as fields you can type in, the text field growing with its content; with two
+  texts (plain and HTML) each has its label. Send is the filled pill and turns into "Send with my edits"; Discard is
+  the quiet pill.
+- This iPhone (Settings): one row per app (Calendar, Reminders, Contacts, Location, Timers and alarms) with its symbol
+  and, at the right, Allowed, an Allow button, or Open Settings when iOS will not ask again.
+- Share sheet: Cancel, "KodeBots", Send across the top as in Apple's own sheets; "To:" with the Bot's name as a menu
+  (primary Bot first); what is shared as rows with a thumbnail or a symbol, the name and size; "Add a note" below.
+- Live Activity: the Bot's dot in its colour with the phase's sign on it (a Bot that is black is drawn white so it
+  shows on the island), the Bot's name, the phase in muted text, and a running clock while it works. Compact: the dot
+  left, the sign right, orange when it needs you.

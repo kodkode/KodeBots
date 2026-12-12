@@ -69,7 +69,7 @@ function connection(sandbox: boolean): http2.ClientHttp2Session {
 }
 
 type Answer = { status: number; reason: string };
-function post(s: NonNullable<ReturnType<typeof setup>>, address: string, payload: unknown, collapse: string): Promise<Answer> {
+function post(s: NonNullable<ReturnType<typeof setup>>, address: string, payload: unknown, collapse: string, activity = false): Promise<Answer> {
   return new Promise((done) => {
     let settled = false;
     const finish = (a: Answer) => { if (!settled) { settled = true; done(a); } };
@@ -77,9 +77,11 @@ function post(s: NonNullable<ReturnType<typeof setup>>, address: string, payload
       const req = connection(s.config.sandbox).request({
         ":method": "POST", ":path": `/3/device/${address}`,
         authorization: `bearer ${providerToken(s)}`,
-        "apns-topic": s.config.topic, "apns-push-type": "alert", "apns-priority": "10", // also for a number-only correction: sent as "no hurry" (5), it was accepted and never shown
-        "apns-expiration": String(Math.floor(Date.now() / 1000) + 24 * 3600), // a phone that is off still hears within a day
-        "apns-collapse-id": collapse.slice(0, 64),
+        // A Live Activity has its own kind and topic, and is only worth hearing for a short while.
+        "apns-topic": activity ? `${s.config.topic}.push-type.liveactivity` : s.config.topic, "apns-push-type": activity ? "liveactivity" : "alert",
+        "apns-priority": "10", // also for a number-only correction: sent as "no hurry" (5), it was accepted and never shown
+        "apns-expiration": String(Math.floor(Date.now() / 1000) + (activity ? 15 * 60 : 24 * 3600)), // a phone that is off still hears within a day
+        ...(activity ? {} : { "apns-collapse-id": collapse.slice(0, 64) }),
       });
       let status = 0, body = "";
       req.setTimeout(15_000, () => { req.close(); finish({ status: 0, reason: "no answer from Apple" }); });
@@ -113,6 +115,47 @@ async function deliver(payload: unknown, collapse: string) {
     lastProblem = problem;
   }
 }
+
+// --- Live Activities -----------------------------------------------------------------------
+// When you leave the app while a Bot is working, the phone can show that on the Lock Screen and in the Dynamic
+// Island. The phone starts it and hands over an address for that one activity; the Mac uses it to say "needs
+// your OK", "working again" or "finished", so the phone never shows a Bot as working after it stopped. Only that
+// one word goes through Apple: no name, and nothing the Bot said. Addresses are kept in memory only and forgotten
+// when the run ends, the phone comes back to the app, or the Mac restarts.
+type Phase = "working" | "needs" | "done" | "problem" | "stopped";
+const activities = new Map<string, { botId: string; deviceId: string; made: number }>(); // by address
+export function setActivityAddress(deviceId: string, botId: string, address: string) {
+  for (const [a, v] of activities) if (v.deviceId === deviceId && (v.botId === botId || Date.now() - v.made > 8 * 3600_000)) activities.delete(a);
+  if (address) activities.set(address, { botId, deviceId, made: Date.now() });
+}
+export function dropActivities(deviceId: string) { for (const [a, v] of activities) if (v.deviceId === deviceId) activities.delete(a); }
+async function activity(botId: string, phase: Phase) {
+  const s = setup();
+  const now = Math.floor(Date.now() / 1000), end = phase !== "working" && phase !== "needs";
+  for (const [address, v] of activities) {
+    if (v.botId !== botId) continue;
+    if (end) activities.delete(address);
+    if (!s) continue;
+    const payload = { aps: {
+      timestamp: now, event: end ? "end" : "update", "content-state": { phase, since: now },
+      // If nothing more is heard for a while, the phone shows the activity as out of date rather than as still true.
+      ...(end ? { "dismissal-date": now + 10 * 60 } : { "stale-date": now + 20 * 60 }),
+    } };
+    let answer = await post(s, address, payload, "", true);
+    if (answer.status === 403 && answer.reason === "ExpiredProviderToken") { token = null; answer = await post(s, address, payload, "", true); }
+    if (answer.status !== 200) {
+      activities.delete(address);
+      const problem = `activity ${answer.status} ${answer.reason}`;
+      if (problem !== lastProblem) console.error("push: Apple answered", problem);
+      lastProblem = problem;
+    }
+  }
+}
+bus.on("event", (e: any) => {
+  if (!activities.size || e.groupId) return;
+  if (e.type === "status" && e.finished) void activity(e.botId, e.outcome === "error" || e.outcome === "skipped" ? "problem" : e.outcome === "stopped" ? "stopped" : "done");
+  else if (e.type === "item" && !e.item?.group_id && (e.item?.kind === "approval" || e.item?.kind === "secure_form")) void activity(e.item.bot_id, e.item.data?.status === "pending" ? "needs" : "working");
+});
 
 // The red number on the app's icon: how many chats have something new or are waiting for you, the same
 // chats the app marks with a dot. api.ts knows how to count them and says so here at startup.

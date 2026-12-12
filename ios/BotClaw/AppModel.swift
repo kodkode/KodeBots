@@ -72,6 +72,7 @@ final class AppModel: ObservableObject {
     var isPaired: Bool { connection != nil }
 
     private func connect(_ connection: Connection, token: String) {
+        defer { BotShelf.refreshShareKit() }   // the share extension works from a copy of this pairing
         self.connection = connection
         client = Client(connection: connection, token: token)
         listen()
@@ -150,6 +151,7 @@ final class AppModel: ObservableObject {
         connection.remote = remote
         self.connection = connection
         if let data = try? JSONEncoder().encode(connection) { UserDefaults.standard.set(data, forKey: "connection") }
+        BotShelf.refreshShareKit()
         await client.setRemote(remote)
     }
 
@@ -362,6 +364,15 @@ final class AppModel: ObservableObject {
         } catch { report(error) }
     }
 
+    /// The Bot you last wrote to, and when: what a Live Activity is about if you leave while it works.
+    private(set) var lastSentTo: String?
+    private(set) var lastSentAt = Date()
+    /// Hand the Mac the address of a Live Activity, or (with no address) take back every one this phone gave.
+    func activityAddress(_ address: String, bot: String) async {
+        guard let client else { return }
+        _ = try? await client.send(address.isEmpty ? "DELETE" : "PUT", "/m/push/activity", body: address.isEmpty ? nil : ["address": address, "bot": bot], as: PushResponse.self)
+    }
+
     /// Returns false, having shown the error, if the message did not go out, so the composer can keep what was typed.
     @discardableResult
     func send(_ text: String, files: [String] = [], to botId: String, replyTo: String? = nil, spoken: Bool = false) async -> Bool {
@@ -370,7 +381,7 @@ final class AppModel: ObservableObject {
         if let replyTo { body["replyTo"] = replyTo }
         // Said in voice chat: the Bot answers briefly, in words meant to be heard.
         if spoken { body["spoken"] = true }
-        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/messages", body: body); return true }
+        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/messages", body: body); lastSentTo = botId; lastSentAt = Date(); return true }
         catch { report(error); return false }
     }
 
@@ -506,6 +517,7 @@ final class AppModel: ObservableObject {
             if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
             if items[botId] != nil { items[botId] = list }
             if item.kind == "assistant" { streaming[botId] = nil }
+            if item.kind == "approval" || item.kind == "secure_form" { LiveStatus.heard(botId: botId, phase: item.status == "pending" ? "needs" : "working") }
             Notifier.consider(item, bot: bots.first { $0.id == botId }, toldByMac: toldByMac)
             if ["assistant", "user", "approval", "secure_form", "error"].contains(item.kind) { Task { await refresh() } }
         case "delta":
@@ -514,7 +526,9 @@ final class AppModel: ObservableObject {
         case "activity":
             activity[botId] = event.text
         case "status":
-            if event.running == false { streaming[botId] = nil; activity[botId] = nil }
+            // The run you started is over: a later run of the same Bot (a routine, say) is not what you were waiting for.
+            if event.running == false, lastSentTo == botId { lastSentTo = nil }
+            if event.running == false { streaming[botId] = nil; activity[botId] = nil; LiveStatus.heard(botId: botId, phase: event.outcome == "error" || event.outcome == "skipped" ? "problem" : event.outcome == "stopped" ? "stopped" : "done") }
             Task { await refresh() }
         default: break
         }

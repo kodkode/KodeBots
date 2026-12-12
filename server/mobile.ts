@@ -9,7 +9,7 @@ import QRCode from "qrcode";
 import { DATA_DIR, all, getSetting, run, setSetting, uid } from "./db.ts";
 import { bus } from "./agent.ts";
 import { PHONE_EVENTS, trimForPhone } from "./phone-policy.ts";
-import { pushReady, setPushAddress, validPushAddress } from "./push.ts";
+import { dropActivities, pushReady, setActivityAddress, setPushAddress, validPushAddress } from "./push.ts";
 
 // Phone access. This is a second, separate door into the app, for a paired phone on the same network:
 //  - off until the user switches it on in Settings;
@@ -105,7 +105,7 @@ export async function phoneStatus() {
     remote: { host: remoteHost(), enabled: getSetting("phone_remote") === "1", listening: !!remoteServer, connected },
   };
 }
-export function removeDevice(id: string) { run("DELETE FROM phone_devices WHERE id = ?", id); }
+export function removeDevice(id: string) { run("DELETE FROM phone_devices WHERE id = ?", id); dropActivities(id); }
 
 type Device = { id: string; name: string; kind: string };
 const COOKIE = "kb_device";
@@ -224,6 +224,15 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, away 
       if (req.method === "PUT" && !validPushAddress(address)) return send(400, { error: "That is not a push address." });
       setPushAddress(device.id, address);
       bus.emit("event", { botId: "*", type: "phone" });
+      return send(200, { ok: true, push: pushReady() });
+    }
+    // A phone's Live Activity for one Bot's run: on hands over the address Apple reaches that activity at, off takes
+    // back every one this phone handed over (it is back in the app, or the activity ended).
+    if (url.pathname === "/m/push/activity" && (req.method === "PUT" || req.method === "DELETE")) {
+      if (req.method === "DELETE") { dropActivities(device.id); return send(200, { ok: true, push: pushReady() }); }
+      const { address, bot } = await readJson(req);
+      if (!validPushAddress(address) || typeof bot !== "string" || !/^[\w-]{1,64}$/.test(bot)) return send(400, { error: "That is not a Live Activity address." });
+      setActivityAddress(device.id, bot, address);
       return send(200, { ok: true, push: pushReady() });
     }
     if (url.pathname.startsWith("/m/api/") && phoneApi) return await phoneApi(req, res, url, device);
