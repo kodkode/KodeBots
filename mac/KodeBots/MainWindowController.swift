@@ -612,9 +612,10 @@ final class OfflineView: NSView {
 enum Diagnostics {
     private static var done = false
 
-    /// With `-Measure <file>` as well, the script in that file (one expression, which may be a promise) is run in
+    /// In a DEBUG build, with `-Measure <file>` as well, the script in that file (one expression, which may be a promise) is run in
     /// the page afterwards and its answer printed: how speed is measured in this app's own web view, not a browser's.
     private static func measureIfAsked(_ web: WKWebView) {
+        #if DEBUG
         guard let path = UserDefaults.standard.string(forKey: "Measure"), let script = try? String(contentsOfFile: path, encoding: .utf8) else { return }
         web.callAsyncJavaScript("return JSON.stringify(await (\(script)\n));", arguments: [:], in: nil, in: .page) { result in
             switch result {
@@ -623,6 +624,7 @@ enum Diagnostics {
             }
             fflush(stdout)
         }
+        #endif
     }
 
     static func reportIfAsked(_ web: WKWebView) {

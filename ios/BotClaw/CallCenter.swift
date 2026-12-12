@@ -19,12 +19,16 @@ final class CallCenter: ObservableObject {
     private var watching: Set<AnyCancellable> = []
     private var pulse = ""
     private var activity: Activity<CallActivityAttributes>?
+    /// iOS lets an app go on outside the screen only while it really plays or records. Between turns a voice chat
+    /// does neither (the Bot is thinking, or the microphone is muted), so a silent loop plays for the whole call.
+    private var keeper: AVAudioPlayer?
 
     func isOn(_ id: String) -> Bool { botId == id }
 
     func start(_ id: String, model: AppModel) {
         guard botId == nil else { return }
         self.model = model
+        if voice.muted { voice.muted = false }   // a new call never starts muted because the last one ended so
         voice.send = { [weak model] text in await model?.send(text, to: id, spoken: true) ?? false }
         voice.currentItems = { [weak model] in model?.items[id] ?? [] }
         voice.speech = { [weak model] text in await model?.speech(text) }
@@ -36,12 +40,38 @@ final class CallCenter: ObservableObject {
         pulse = ""
         watch(model)
         showActivity(model)
+        keepAlive()
         Task { await voice.start() }
     }
+
+    private func keepAlive() {
+        let session = AVAudioSession.sharedInstance()
+        // The same setting the voice chat itself listens with, so nothing changes under it later.
+        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers, .allowBluetoothHFP])
+        try? session.setActive(true, options: .notifyOthersOnDeactivation)
+        guard let player = try? AVAudioPlayer(data: Self.silence) else { return }
+        player.numberOfLoops = -1
+        player.volume = 0
+        player.play()
+        keeper = player
+    }
+    private func letGo() { keeper?.stop(); keeper = nil }
+
+    /// Half a second of silence as a WAV file (8 kHz, 16 bit, one channel).
+    private static let silence: Data = {
+        let rate: UInt32 = 8000, size: UInt32 = 8000
+        var data = Data()
+        func number<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        data.append(contentsOf: Array("RIFF".utf8)); number(36 + size); data.append(contentsOf: Array("WAVEfmt ".utf8))
+        number(UInt32(16)); number(UInt16(1)); number(UInt16(1)); number(rate); number(rate * 2); number(UInt16(2)); number(UInt16(16))
+        data.append(contentsOf: Array("data".utf8)); number(size); data.append(Data(count: Int(size)))
+        return data
+    }()
 
     /// Ends the call. It becomes a card in the chat: how long it was and what was said.
     func hangUp() {
         guard let id = botId else { return }
+        letGo()   // first: the audio session cannot be closed while something still plays
         voice.stop()
         botId = nil
         answered = nil
@@ -65,6 +95,7 @@ final class CallCenter: ObservableObject {
     }
     func hangUpFromActivity() async {
         guard let id = botId else { await endLeftovers(); return }
+        letGo()   // first: the audio session cannot be closed while something still plays
         voice.stop()
         botId = nil
         answered = nil

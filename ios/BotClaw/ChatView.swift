@@ -277,6 +277,8 @@ extension ChatView {
     /// The microphone in the message field: what you say is written into the field, for you to read and send.
     fileprivate func toggleDictation() {
         if dictation.on { dictation.stop(); return }
+        // On a voice chat (with another Bot: here the call's bar replaces the field) the microphone is taken.
+        if call.botId != nil { model.error = "The microphone is in use by the voice chat. Hang up to dictate."; return }
         dictationBase = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         dictation.heard = { text in draft = dictationBase.isEmpty ? text : dictationBase + " " + text }
         Task { await dictation.start() }
@@ -794,8 +796,11 @@ final class MemoAudio: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpee
 
     func play(_ text: String, model: AppModel) async {
         state = .loading
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // On a voice chat the audio is already set up for speaking and listening: leave it so.
+        if CallCenter.shared.botId == nil {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
         if let data = await model.speech(text), let player = try? AVAudioPlayer(data: data) {
             guard state == .loading else { return }
             player.delegate = self

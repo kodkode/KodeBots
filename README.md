@@ -208,7 +208,10 @@ Built (December 12, Grok Bot features, round 6):
   the app. Starting a voice chat while on the line with another Bot asks "End the current voice chat?" with "End and
   Chat". A phone call, FaceTime or another app taking the microphone ends the voice chat, like Hang up. The "Start
   Voice Chat" shortcut hangs up when run while on the line (the Action Button pressed again), and asks which Bot when
-  none is chosen and there is no primary one. The app declares background audio for this (`UIBackgroundModes: audio`).
+  none is chosen and there is no primary one. The app declares background audio for this (`UIBackgroundModes: audio`),
+  and plays a silent loop for the length of the call: iOS keeps an app going outside the screen only while it really
+  plays or records, and between turns (the Bot thinking, the microphone muted) a voice chat does neither. While on a
+  voice chat the microphone in another chat's message field says it is taken, and a new call never starts muted.
   The Mac has none of this: its voice chat lives in the window, and a Mac has no Lock Screen activity or Action Button.
 - Dictation from Siri, Spotlight, the Action Button or a shortcut listens by itself (iPhone; `SiriDictation.swift`):
   "Start Dictation" starts the microphone without opening the app, and a Live Activity shows "Listening", who it is
@@ -237,6 +240,10 @@ Tested in round 6, on the test copy with the test model and the iPhone 18 Pro si
   small clock changed); Hang up from the Lock Screen while locked, after which the call's card was in the chat;
   "End the current voice chat?" → "End and Chat"; the "Start Voice Chat" shortcut from the Shortcuts app, and run
   again from another app while on the line, which hung up and left the call's card.
+- Outside the app, on the simulator: a muted call (so nothing was recording) was still running, with its clock, after
+  a minute on the Home Screen, and iOS's own log listed the app as kept awake for playing audio. The simulator is
+  more lenient than a phone about this (it kept an earlier build without the silent loop awake too), so the real
+  test is a call of a few minutes with the iPhone locked.
 - Dictation: "Start Dictation" from the Shortcuts app showed the Live Activity, then the words, then "Ready to
   send"; Send delivered the message to the Bot; on a second run Cancel sent nothing and kept nothing. The words were
   scripted (`dictateSay`): the simulator run did not use the microphone for this, so real listening in the
@@ -257,7 +264,7 @@ Tested in round 6, on the test copy with the test model and the iPhone 18 Pro si
 - Seen in the live app's own record (read, not changed): after round 5 went live, a message sent from the real
   iPhone was answered by a real model with every new tool on offer and no error from the provider. So the phone's
   copy runs and the provider accepts the tools; no real model has yet chosen to call one of them.
-Not tested in round 6: the new parts on the real iPhone (see "Only on your iPhone" below); a real phone call cutting
+Not tested in round 6: the shortcut asking which Bot when there is no primary one (the test copy has one); the new parts on the real iPhone (see "Only on your iPhone" below); a real phone call cutting
 into a voice chat; the Action Button itself; real speech into the dictation Live Activity, and whether Siri saying
 "Listening." aloud is itself heard as the first word (if it is, it shows in the words before you send, and Cancel
 drops it); a real model answering a "saved as a draft" step.
@@ -265,7 +272,8 @@ Only on your iPhone, so not done by the build: Apple Home needs Xcode signed in 
 (Xcode › Settings › Accounts), then `scripts/install-iphone.sh` again; the first real alarm is the first timer a
 Bot sets on the phone; the Action Button is set in Settings › Action Button › Shortcut › Start Voice Chat.
 Still different from Grok Bot: a link card appears only for a page the Bot's own browser opened, with the Bot's
-own view of the page as its picture; the app tile is a letter, not the app's real icon; their share sheet, their
+own view of the page as its picture (kept on purpose: fetching any link a Bot writes would let a poisoned page make
+the Bot send your data out inside the address; say so if you want cards for every link anyway); the app tile is a letter, not the app's real icon; their share sheet, their
 dictation Live Activity, their Apple Home screens and their alarm countdown have still not been seen, so ours are
 drawn from their documentation's words.
 
