@@ -365,6 +365,7 @@ export type Origin = "chat" | "routine" | "webhook" | "bot";
 export type Job = {
   text: string; origin: Origin;
   label?: string;          // routine name, or the name of the Bot that sent the message
+  started?: string;        // "watch" when a routine that watches a page or an app started it, so the chat can say so
   task?: string;           // a routine's own instructions (approved by the user when it was made), without any webhook payload
   fromBotId?: string;      // for origin "bot": where the answer goes back to
   images?: ImageInput[];
@@ -446,7 +447,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
     const history = () => all("SELECT raw FROM history WHERE conv_id = ? ORDER BY seq", conv.id).map((r) => JSON.parse(r.raw));
 
     // In a group the message is already in the shared transcript; in a Bot's own chat it is added here.
-    if (!group) addItem(botId, conv.id, "user", { text: job.text, origin, routineName: job.label, from: origin === "bot" ? job.label : undefined, files: job.files, images: job.images?.length, via: job.via, replyTo: job.replyTo });
+    if (!group) addItem(botId, conv.id, "user", { text: job.text, origin, routineName: job.label, started: job.started, from: origin === "bot" ? job.label : undefined, files: job.files, images: job.images?.length, via: job.via, replyTo: job.replyTo });
     // Work nobody is watching stops at the daily cap, so a runaway routine cannot run up a bill. Chat is never blocked.
     const overCap = () => origin !== "chat" && capReached();
     if (overCap()) {

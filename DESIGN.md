@@ -342,3 +342,15 @@ card is the ordinary one. Ours differs from theirs in one visible way: a card as
 here the picture is paid for from your own OpenRouter account. The Settings row ("Pictures", under Models & keys)
 follows the provider rows above it.
 
+## Thirteenth pass (2026-12-13): a routine that watches a page or an app
+
+Seen for this pass: only the text of xAI's "Routine triggers" page (docs.grok.com/grok-bot/routine-triggers.md,
+"Watch an app or web page" and "Limits"), no screenshot of the routine screen with a watch on it. From the text:
+the routine's "When to run" says the trigger in words; a check every 10 minutes, a web page no more often than
+every 15, five watched pages in all; what is there when it is set up counts as seen.
+So the existing routine form was extended, not redrawn. "When to run" gains one more choice next to the webhook,
+email and Slack ones, with the same compact fields under it (what to watch, how often, the address or the app,
+"Only when the new text mentions") and the same small grey explanation. A saved watch reads in words at the top
+of that box ("New on example.com/prices, checked every 15 minutes"), as the other triggers do. In the chat a run
+it started carries the small tag the webhook runs have, reading "Watch · name".
+

@@ -111,6 +111,8 @@ struct ChatItem: Identifiable, Hashable {
     var text: String?
     var origin: String?
     var routineName: String?
+    /// "watch" when a routine that watches a page or an app started this message.
+    var started: String?
     var from: String?
     var to: String?
     var via: String?
@@ -203,7 +205,7 @@ extension ChatItem: Decodable {
         case botId = "bot_id", groupId = "group_id"
     }
     enum DataKeys: String, CodingKey {
-        case text, origin, routineName, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
+        case text, origin, routineName, started, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
         case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links
     }
     init(from decoder: Decoder) throws {
@@ -217,7 +219,7 @@ extension ChatItem: Decodable {
         // a missing or oddly typed one is left empty and the row still shows.
         guard let d = try? c.nestedContainer(keyedBy: DataKeys.self, forKey: .data) else { return }
         func string(_ key: DataKeys) -> String? { try? d.decode(String.self, forKey: key) }
-        text = string(.text); origin = string(.origin); routineName = string(.routineName); from = string(.from); to = string(.to)
+        text = string(.text); origin = string(.origin); routineName = string(.routineName); started = string(.started); from = string(.from); to = string(.to)
         via = string(.via); tool = string(.tool); summary = string(.summary); status = string(.status); title = string(.title)
         reason = string(.reason); warning = string(.warning); site = string(.site); output = string(.output)
         outputTruncated = d.flag(.outputTruncated)
@@ -307,8 +309,15 @@ struct Routine: Decodable, Identifiable, Hashable {
     var trigger = Trigger()
     /// Whether its webhook address goes through the Mac's tunnel, so GitHub and Linear can reach it.
     var hookPublic = false
-    struct Trigger: Decodable, Hashable { var source: String?; var from: String?; var subject: String?; var channel: String?; var contains: String? }
-    enum CodingKeys: String, CodingKey { case id, name, prompt, kind, schedule, scheduleText, enabled, hookUrl, runs, builtin, trigger, hookPublic; case nextRun = "next_run" }
+    struct Trigger: Decodable, Hashable {
+        var source: String?; var from: String?; var subject: String?; var channel: String?; var contains: String?
+        /// A routine that watches for something new: "page" with its address, or "app" (set up on the Mac), and how often it looks.
+        var target: String?; var url: String?; var minutes: Int?
+    }
+    /// For a routine that watches a page or an app: when it last looked, and what went wrong if that failed.
+    struct WatchStatus: Decodable, Hashable { var checked: Double?; var error: String?; var changed: Double? }
+    var watch: WatchStatus?
+    enum CodingKeys: String, CodingKey { case id, name, prompt, kind, schedule, scheduleText, enabled, hookUrl, runs, builtin, trigger, hookPublic, watch; case nextRun = "next_run" }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -321,6 +330,7 @@ struct Routine: Decodable, Identifiable, Hashable {
         builtin = c.text(.builtin)
         trigger = (try? c.decode(Trigger.self, forKey: .trigger)) ?? Trigger()
         hookPublic = c.flag(.hookPublic)
+        watch = try? c.decode(WatchStatus.self, forKey: .watch)
     }
 }
 struct PageRef: Decodable, Identifiable, Hashable { let id: String; let title: String; let updated: Double }

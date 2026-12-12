@@ -11,6 +11,7 @@ import { startChannels } from "./channels.ts";
 import { shutdownBrowser } from "./browser.ts";
 import { REDIRECT_PATH, finishOAuth, setRedirectBase, shutdownConnectors } from "./connectors.ts";
 import { startScheduler } from "./scheduler.ts";
+import { startWatching } from "./watch.ts";
 import { startBackups } from "./backup.ts";
 import { priceOldUsage } from "./costs.ts";
 import { HttpError, PORT, findRoute, servePhone, writeAnswer, writeError } from "./api.ts";
@@ -136,6 +137,7 @@ attachInterface((req, res, pathname) => { if (vite) vite.middlewares(req, res); 
 server.listen(PORT, "127.0.0.1", () => {
   priceOldUsage();
   startScheduler();
+  startWatching();
   startBackups();
   startChannels();
   applyPhoneAccess();

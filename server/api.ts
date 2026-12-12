@@ -25,6 +25,7 @@ import { describeSchedule, nextRun, scheduleSchema, validZone } from "./schedule
 import { rescheduleBot, runRoutine, zoneOf, type Routine } from "./scheduler.ts";
 import { buttonsIn } from "../web/src/page-button.ts";
 import { triggerOf } from "./hooks.ts";
+import { MAX_PAGES, cleanWatch, describeWatch, firstLook, pagesWatched, sameTarget, testRun, watchOf, watchStatus } from "./watch.ts";
 import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
@@ -92,10 +93,13 @@ const triggerInput = z.object({
   source: z.enum(["generic", "github", "linear"]).default("generic"),
   from: z.string().trim().max(200).default(""), subject: z.string().trim().max(200).default(""),
   channel: z.string().trim().max(80).default(""), contains: z.string().trim().max(200).default(""),
+  // A routine that watches a web page or a connected app for something new (watch.ts).
+  target: z.enum(["page", "app"]), url: z.string().trim().max(2000), connector: z.string().max(80), tool: z.string().max(200),
+  args: z.record(z.string(), z.unknown()), minutes: z.number().int().min(1).max(10080),
 }).partial();
 const routineInput = z.object({
   name: z.string().min(1).max(80), prompt: z.string().min(1).max(20000),
-  kind: z.enum(["schedule", "webhook", "email", "slack"]).default("schedule"), schedule: scheduleSchema.optional(),
+  kind: z.enum(["schedule", "webhook", "email", "slack", "watch"]).default("schedule"), schedule: scheduleSchema.optional(),
   trigger: triggerInput.default({}),
   // Linear makes its own signing secret; the person pastes it here. Other webhooks get a key made here.
   secret: z.string().trim().min(16).max(200).optional(),
@@ -156,8 +160,20 @@ const CHECKIN_PROMPT = "Check in with me. Use team_overview to see what my other
   "and one or two things you or another Bot could take on next, with whom. If nothing happened and nothing waits, say so in one line. " +
   "Do not start new work in this run; offer it.";
 
+/** A watch as sent by an app, checked. An app is read with a standing permission, so only the Mac may point a watch at one. */
+function watchFrom(t: z.infer<typeof triggerInput>, who: Caller, routineId = "", old?: ReturnType<typeof cleanWatch>): ReturnType<typeof cleanWatch> {
+  let w: ReturnType<typeof cleanWatch>;
+  try { w = cleanWatch(t); } catch (e) { throw new HttpError(400, (e as Error).message); }
+  // A phone may change how often an app is checked and what counts, never which app or what is asked of it.
+  if (w.target === "app" && who.via === "phone" && !(old && sameTarget(old, w))) throw new HttpError(403, "Watching an app is set up on the Mac.");
+  if (w.target === "page" && pagesWatched(routineId) >= MAX_PAGES) throw new HttpError(400, `Up to ${MAX_PAGES} web pages can be watched, across all routines.`);
+  return w;
+}
+const firstLookOr400 = (botId: string, w: ReturnType<typeof cleanWatch>) => firstLook(botId, w).catch((e) => { throw new HttpError(400, `It could not be checked, so it was not saved. ${(e as Error).message}`); });
+
 /** In words, what starts a routine. */
-function describeTrigger(r: { kind: string; trigger?: string }, schedule: any, zone: string): string {
+function describeTrigger(r: { kind: string; trigger?: string; bot_id?: string }, schedule: any, zone: string): string {
+  if (r.kind === "watch") return describeWatch(watchOf(r), r.bot_id ?? "");
   const t = triggerOf(r);
   if (r.kind === "webhook") return t.source === "github" ? "when GitHub sends an event" : t.source === "linear" ? "when Linear sends an event" : "when its webhook is called";
   if (r.kind === "email") return `when an email arrives${t.from ? ` from ${t.from}` : ""}${t.subject ? ` about “${t.subject}”` : ""}`;
@@ -347,6 +363,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
         const schedule = JSON.parse(r.schedule);
         return {
           ...r, schedule, trigger: triggerOf(r), scheduleText: describeTrigger(r, schedule, zoneOf(bot.id)),
+          watch_state: undefined, ...(r.kind === "watch" ? { watch: watchStatus(r) } : {}),
           hook_key: undefined, ...(r.kind === "webhook" ? hookAddress(r.id) : {}),
           runs: all("SELECT ts, status, summary, cost FROM routine_runs WHERE routine_id = ? ORDER BY ts DESC LIMIT 20", r.id),
         };
@@ -759,29 +776,38 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   ["rules.delete", "DELETE", /^\/api\/rules\/([\w-]+)$/, (m) => { run("DELETE FROM rules WHERE id = ?", m[1]); return {}; }],
   ["skills.delete", "DELETE", /^\/api\/skills\/([\w-]+)$/, (m) => { run("DELETE FROM skills WHERE id = ?", m[1]); return {}; }],
 
-  ["bots.routines.create", "POST", /^\/api\/bots\/([\w-]+)\/routines$/, async (m, req) => {
+  ["bots.routines.create", "POST", /^\/api\/bots\/([\w-]+)\/routines$/, async (m, req, _url, who) => {
     botOr404(m[1]);
     const r = parse(routineInput, await body(req));
     if (all("SELECT id FROM routines WHERE bot_id = ?", m[1]).length >= 50) throw new HttpError(400, "A Bot can have up to 50 routines.");
     if (r.kind === "schedule" && !r.schedule) throw new HttpError(400, "A scheduled routine needs a schedule.");
-    const trigger = cleanTrigger(r.kind, r.trigger);
-    const linear = r.kind === "webhook" && trigger.source === "linear";
+    // A watch looks once before it is saved: if that fails nothing is saved, and what is there now counts as seen.
+    const watch = r.kind === "watch" ? watchFrom(r.trigger, who) : null;
+    const seen = watch ? await firstLookOr400(m[1], watch) : "{}";
+    const trigger = watch ?? cleanTrigger(r.kind, r.trigger);
+    const linear = r.kind === "webhook" && "source" in trigger && trigger.source === "linear";
     if (linear && !r.secret) throw new HttpError(400, "Paste the signing secret Linear shows for this webhook.");
     // A webhook routine gets a secret key. It is returned once, here, and never sent to the interface again.
     // For Linear the key is the signing secret Linear made, which the person already has.
     const key = r.kind === "webhook" ? (linear ? r.secret! : randomBytes(24).toString("base64url")) : null;
     const id = uid();
-    run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, hook_key, trigger) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+    run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, hook_key, trigger, watch_state) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
       id, m[1], r.name, r.prompt, JSON.stringify(r.schedule ?? { type: "interval", minutes: 60 }),
-      r.kind === "schedule" ? nextRun(r.schedule!, Date.now(), zoneOf(m[1])) : null, r.kind, key, JSON.stringify(trigger));
+      r.kind === "schedule" ? nextRun(r.schedule!, Date.now(), zoneOf(m[1])) : null, r.kind, key, JSON.stringify(trigger), seen);
     return { id, hookKey: key && !linear ? key : undefined, ...(r.kind === "webhook" ? hookAddress(id) : {}) };
   }],
-  ["routines.patch", "PATCH", /^\/api\/routines\/([\w-]+)$/, async (m, req) => {
+  ["routines.patch", "PATCH", /^\/api\/routines\/([\w-]+)$/, async (m, req, _url, who) => {
     const sent = parse(z.object({ enabled: z.boolean(), name: z.string().min(1).max(80), prompt: z.string().min(1).max(20000), schedule: scheduleSchema, trigger: triggerInput }).partial(), await body(req));
     const r = get<Routine>("SELECT * FROM routines WHERE id = ?", m[1]);
     if (!r) throw new HttpError(404, "no such routine");
     // An email's or a Slack message's filters can change; a webhook's source cannot (its key was made for it).
     if (sent.trigger && (r.kind === "email" || r.kind === "slack")) run("UPDATE routines SET trigger = ? WHERE id = ?", JSON.stringify(cleanTrigger(r.kind, sent.trigger)), r.id);
+    // A watch pointed somewhere else looks once first, like a new one; how often and "mentions" change freely.
+    if (sent.trigger && r.kind === "watch") {
+      const old = watchOf(r), next = watchFrom({ ...old, ...Object.fromEntries(Object.entries(sent.trigger).filter(([, v]) => v !== undefined)) }, who, r.id, old);
+      if (sameTarget(old, next)) run("UPDATE routines SET trigger = ? WHERE id = ?", JSON.stringify(next), r.id);
+      else run("UPDATE routines SET trigger = ?, watch_state = ? WHERE id = ?", JSON.stringify(next), await firstLookOr400(r.bot_id, next), r.id);
+    }
     const enabled = sent.enabled ?? !!r.enabled;
     const schedule = sent.schedule ?? JSON.parse(r.schedule);
     run("UPDATE routines SET enabled = ?, name = ?, prompt = ?, schedule = ?, next_run = ? WHERE id = ?",
@@ -792,7 +818,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   ["routines.run", "POST", /^\/api\/routines\/([\w-]+)\/run$/, (m) => {
     const r = get<Routine>("SELECT * FROM routines WHERE id = ?", m[1]);
     if (!r) throw new HttpError(404, "no such routine");
-    void runRoutine(r);
+    void (r.kind === "watch" ? testRun(r) : runRoutine(r));
     return {};
   }],
   ["routines.delete", "DELETE", /^\/api\/routines\/([\w-]+)$/, (m) => {

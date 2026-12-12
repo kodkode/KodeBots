@@ -267,7 +267,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
           {d.origin === "chat" && bar}
           {d.replyTo && <Quote to={d.replyTo} />}
           {d.origin === "routine" && <div className="tag">Routine · {d.routineName}</div>}
-          {d.origin === "webhook" && <div className="tag">Webhook · {d.routineName}</div>}
+          {d.origin === "webhook" && <div className="tag">{d.started === "watch" ? "Watch" : "Webhook"} · {d.routineName}</div>}
           {d.origin === "bot" && <div className="tag">From {d.from}</div>}
           {d.via && <div className="tag via">via {d.via}</div>}
           {withMentions(d.text)}

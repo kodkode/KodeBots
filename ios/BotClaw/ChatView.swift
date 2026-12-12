@@ -450,7 +450,7 @@ struct ItemRow: View {
             } else {
                 // Work that started without you: a routine, a webhook, or another Bot asking.
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.origin == "bot" ? "From \(item.from ?? "a Bot")" : "\(item.origin == "webhook" ? "Webhook" : "Routine") · \(item.routineName ?? "")")
+                    Text(item.origin == "bot" ? "From \(item.from ?? "a Bot")" : "\(item.origin == "webhook" ? (item.started == "watch" ? "Watch" : "Webhook") : "Routine") · \(item.routineName ?? "")")
                         .font(.tiny).foregroundStyle(Theme.muted)
                     Text(item.text ?? "").font(.reading).foregroundStyle(Theme.text)
                 }

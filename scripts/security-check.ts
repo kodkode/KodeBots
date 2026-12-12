@@ -3,7 +3,7 @@
 // It needs that copy of the app running on PORT. Exits non-zero if any check fails.
 import { runSandboxed } from "../server/sandbox.ts";
 import { resolvePublic } from "../server/browser.ts";
-import { DATA_DIR, ROOT } from "../server/db.ts";
+import { DATA_DIR, ROOT, run as dbRun } from "../server/db.ts";
 import os from "node:os";
 
 const PORT = Number(process.env.PORT ?? 8790);
@@ -549,6 +549,33 @@ console.log("-- Bot behaviour (mock model)");
           check("creating a picture asks first, and a phone cannot make that a standing permission",
             !!card && card.data.tool === "create_image" && card.data.rule?.kind === "image" && standing === 403 && !!step && step.data.status !== "done",
             JSON.stringify({ card: card?.data.tool ?? null, rule: card?.data.rule ?? null, standing, step: step?.data.status ?? null }));
+        }
+        // A routine that watches a web page makes this Mac fetch an address on its own, so the address must be a
+        // public one. One that watches a connected app calls the app with no card, so only the Mac may set one up
+        // or point it somewhere else; a phone may change how often it looks.
+        {
+          const watch = (trigger: unknown) => ({ name: "Watch check", prompt: "Say what is new.", kind: "watch", trigger });
+          const count = async () => ((await call("GET", `/api/bots/${a}`)).json.routines as any[]).length;
+          const before = await count();
+          const inside = await Promise.all([`http://127.0.0.1:${PORT}/api/state`, `http://localhost:${PORT}/`, "http://[::1]/", "http://169.254.169.254/latest/meta-data/", "http://10.0.0.1/", "file:///etc/hosts", "http://watch.not-the-test-host.example.localhost/"]
+            .map((url) => call("POST", `/api/bots/${a}/routines`, watch({ target: "page", url, minutes: 15 }))));
+          const often = await call("POST", `/api/bots/${a}/routines`, watch({ target: "page", url: "https://example.com/", minutes: 5 }));
+          const fromPhone = await phone("POST", `/m/api/bots/${a}/routines`, token, watch({ target: "app", connector: "none", tool: "list", minutes: 10 }));
+          check("a watch cannot be pointed at this Mac or the home network, nor checked more often than every 15 minutes; a phone cannot set up a watch on an app",
+            inside.every((r) => r.status === 400) && often.status === 400 && fromPhone.status === 403 && (await count()) === before,
+            JSON.stringify({ inside: inside.map((r) => r.status), often: often.status, fromPhone: fromPhone.status }));
+          // An app watch that already exists (put there directly, paused): the phone may slow it down, not retarget it.
+          const id = "watch-check-" + Date.now();
+          dbRun("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, hook_key, trigger, watch_state) VALUES (?, ?, 'App watch check', 'x', '{}', 0, NULL, 'watch', NULL, ?, '{}')",
+            id, a, JSON.stringify({ target: "app", url: "", connector: "none", tool: "list", args: {}, minutes: 10, contains: "" }));
+          const retarget = await phone("PATCH", `/m/api/routines/${id}`, token, { trigger: { tool: "send" } });
+          const newArgs = await phone("PATCH", `/m/api/routines/${id}`, token, { trigger: { args: { to: "someone" } } });
+          const slower = await phone("PATCH", `/m/api/routines/${id}`, token, { trigger: { minutes: 30, contains: "invoice" } });
+          const listed = ((await call("GET", `/api/bots/${a}`)).json.routines as any[]).find((r) => r.id === id);
+          await call("DELETE", `/api/routines/${id}`);
+          check("a phone cannot point an app watch at something else, only change how often it looks; what a watch saw is never sent to an app",
+            retarget.status === 403 && newArgs.status === 403 && slower.status === 200 && listed?.trigger?.tool === "list" && listed?.trigger?.minutes === 30 && !("watch_state" in listed),
+            JSON.stringify({ retarget: retarget.status, newArgs: newArgs.status, slower: slower.status, trigger: listed?.trigger }));
         }
         await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();

@@ -8,8 +8,13 @@ export type Provider = { id: string; name: string; kind: string; base_url: strin
 export type Skill = { id: string; name: string; description: string; body: string };
 export type Item = { id: string; bot_id: string; ts: number; kind: string; data: any; group_id: string };
 export type Routine = {
-  id: string; name: string; prompt: string; kind: "schedule" | "webhook" | "email" | "slack"; schedule: any; scheduleText: string;
-  trigger?: { source?: "generic" | "github" | "linear"; from?: string; subject?: string; channel?: string; contains?: string }; hookPublic?: boolean;
+  id: string; name: string; prompt: string; kind: "schedule" | "webhook" | "email" | "slack" | "watch"; schedule: any; scheduleText: string;
+  trigger?: {
+    source?: "generic" | "github" | "linear"; from?: string; subject?: string; channel?: string; contains?: string;
+    target?: "page" | "app"; url?: string; connector?: string; tool?: string; args?: Record<string, unknown>; minutes?: number;
+  }; hookPublic?: boolean;
+  /** For a routine that watches a page or an app: when it last looked, and what went wrong if that failed. */
+  watch?: { checked: number | null; error: string; changed: number | null };
   enabled: number; next_run: number | null; last_run: number | null; hookUrl?: string; builtin?: string;
   runs: { ts: number; status: string; summary: string; cost: number | null }[];
 };

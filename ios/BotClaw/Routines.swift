@@ -11,8 +11,10 @@ struct RoutineView: View {
 
     private enum When: String, CaseIterable {
         case daily = "Every day at", interval = "Every N minutes", webhook = "When a webhook, GitHub or Linear calls"
-        case email = "When an email arrives", slack = "When a Slack message arrives"
+        case email = "When an email arrives", slack = "When a Slack message arrives", watch = "When a web page shows something new"
     }
+    @State private var url = ""
+    @State private var every = 15
     private enum Source: String, CaseIterable { case generic = "A script or app, with its key", github = "GitHub", linear = "Linear" }
     @State private var source = Source.generic
     @State private var secret = ""
@@ -35,12 +37,17 @@ struct RoutineView: View {
     private var ready: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && minutes >= 5
             && (routine != nil || when != .webhook || source != .linear || secret.trimmingCharacters(in: .whitespaces).count >= 16)
+            && (when != .watch || watchesApp || url.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("http"))
     }
+    /// A watch on a connected app is set up on the Mac; here only how often it looks and what counts can change.
+    private var watchesApp: Bool { routine?.kind == "watch" && routine?.trigger.target == "app" }
     private var trigger: [String: Any] {
         switch when {
         case .webhook: ["source": "\(source)"]
         case .email: ["from": from, "subject": subject]
         case .slack: ["channel": channel, "contains": contains]
+        case .watch: watchesApp ? ["minutes": every, "contains": contains]
+            : ["target": "page", "url": url.trimmingCharacters(in: .whitespaces), "minutes": every, "contains": contains]
         default: [:]
         }
     }
@@ -51,6 +58,7 @@ struct RoutineView: View {
             || (routine.kind == "schedule" && (when != Self.when(of: routine) || Self.text(time) != (routine.schedule?.time ?? "08:00") || minutes != (routine.schedule?.minutes ?? 60)))
             || (routine.kind == "email" && (from != (routine.trigger.from ?? "") || subject != (routine.trigger.subject ?? "")))
             || (routine.kind == "slack" && (channel != (routine.trigger.channel ?? "") || contains != (routine.trigger.contains ?? "")))
+            || (routine.kind == "watch" && (url != (routine.trigger.url ?? "") || every != (routine.trigger.minutes ?? 15) || contains != (routine.trigger.contains ?? "")))
     }
 
     var body: some View {
@@ -113,6 +121,9 @@ struct RoutineView: View {
             } else if let routine, routine.kind == "email" || routine.kind == "slack" {
                 Text(routine.scheduleText.prefix(1).uppercased() + routine.scheduleText.dropFirst()).font(.small).foregroundStyle(Theme.muted)
                 filters
+            } else if let routine, routine.kind == "watch" {
+                Text(routine.scheduleText.prefix(1).uppercased() + routine.scheduleText.dropFirst()).font(.small).foregroundStyle(Theme.muted)
+                watching
             } else {
                 Menu {
                     ForEach(When.allCases.filter { routine == nil || $0 == .daily || $0 == .interval }, id: \.self) { choice in Button(choice.rawValue) { when = choice } }
@@ -138,6 +149,8 @@ struct RoutineView: View {
                     }
                     Text("What it sends reaches the Bot as data, never as your instruction, and counts toward your daily cap. At most 30 runs an hour.")
                         .font(.small).foregroundStyle(Theme.muted)
+                } else if when == .watch {
+                    watching
                 } else {
                     filters
                 }
@@ -147,6 +160,32 @@ struct RoutineView: View {
             }
         }
         .card()
+    }
+
+    /// A routine that runs when a web page shows something new. The Mac reads the page on its own, on an interval.
+    @ViewBuilder private var watching: some View {
+        let inner = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        if !watchesApp {
+            FormField(label: "Address") {
+                TextField("https://example.com/prices", text: $url).font(.callout).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox().background(Theme.bg, in: inner)
+            }
+        }
+        Stepper(value: $every, in: (watchesApp ? 10 : 15)...10080, step: every < 60 ? 5 : 30) {
+            Text(every % 60 == 0 ? "Checked every \(every / 60) hour\(every == 60 ? "" : "s")" : "Checked every \(every) minutes").font(.reading).foregroundStyle(Theme.text)
+        }
+        FormField(label: "Only when the new text mentions") {
+            TextField("in stock, or empty for anything new", text: $contains).font(.callout).fieldBox().background(Theme.bg, in: inner)
+        }
+        Text(watchesApp ? "Which app is watched is changed on the Mac. What is new reaches the Bot as data, never as your instruction, and each run counts toward your daily cap."
+             : "Your Mac reads the page itself: not signed in, and without running the page's scripts, so a page that needs a login or fills in after loading cannot be watched. Up to 5 pages in all. What is there when you save counts as seen. What is new reaches the Bot as data, never as your instruction, and each run counts toward your daily cap. To watch a connected app instead, set it up on the Mac.")
+            .font(.small).foregroundStyle(Theme.muted)
+        if let status = routine?.watch {
+            if let error = status.error, !error.isEmpty {
+                Text("The last check failed: \(error)").font(.small).foregroundStyle(Theme.warn)
+            } else if let checked = status.checked {
+                Text("Last checked \(Date(timeIntervalSince1970: checked / 1000).formatted(.dateTime.day().month(.abbreviated).hour().minute()))").font(.tiny).foregroundStyle(Theme.muted)
+            }
+        }
     }
 
     /// An email's or a Slack message's filters: words to find, anywhere, ignoring case. Empty matches all.
@@ -216,6 +255,7 @@ struct RoutineView: View {
         name = routine.name; prompt = routine.prompt; when = Self.when(of: routine)
         from = routine.trigger.from ?? ""; subject = routine.trigger.subject ?? ""; channel = routine.trigger.channel ?? ""; contains = routine.trigger.contains ?? ""
         time = Self.clock(routine.schedule?.time ?? "08:00"); minutes = routine.schedule?.minutes ?? 60
+        url = routine.trigger.url ?? ""; every = routine.trigger.minutes ?? 15
     }
 
     private func save() async {
@@ -223,7 +263,7 @@ struct RoutineView: View {
         let fields: [String: Any] = ["name": name.trimmingCharacters(in: .whitespaces), "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines)]
         if let routine {
             var body = routine.kind == "schedule" ? fields.merging(["schedule": schedule]) { $1 } : fields
-            if routine.kind == "email" || routine.kind == "slack" { body["trigger"] = trigger }
+            if routine.kind == "email" || routine.kind == "slack" || routine.kind == "watch" { body["trigger"] = trigger }
             await model.call("PATCH", "/routines/\(routine.id)", body, detailsOf: botId)
         } else {
             var body = fields
@@ -232,6 +272,7 @@ struct RoutineView: View {
             case .webhook: body["kind"] = "webhook"; body["trigger"] = trigger; if source == .linear { body["secret"] = secret.trimmingCharacters(in: .whitespaces) }
             case .email: body["kind"] = "email"; body["trigger"] = trigger
             case .slack: body["kind"] = "slack"; body["trigger"] = trigger
+            case .watch: body["kind"] = "watch"; body["trigger"] = trigger
             }
             guard let made = await model.call("POST", "/bots/\(botId)/routines", body, as: Created.self, detailsOf: botId) else { return }
             if when == .webhook { hookKey = made.hookKey; madeURL = made.hookUrl ?? "" } else { dismiss() }
@@ -239,7 +280,7 @@ struct RoutineView: View {
     }
 
     private static func when(of routine: Routine) -> When {
-        switch routine.kind { case "webhook": .webhook; case "email": .email; case "slack": .slack; default: routine.schedule?.type == "daily" ? .daily : .interval }
+        switch routine.kind { case "webhook": .webhook; case "email": .email; case "slack": .slack; case "watch": .watch; default: routine.schedule?.type == "daily" ? .daily : .interval }
     }
     /// "08:30" as today at that time, for the time picker, and back.
     private static func clock(_ text: String) -> Date {

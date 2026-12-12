@@ -258,6 +258,67 @@ card before you answer (OpenRouter prices some models per picture and others per
 Left out on purpose, on the owner's word (December 12): CarPlay and an iPad layout ("maybe in the future"), and
 voice chat (below).
 
+Built (December 13, Grok Bot features, round 9):
+- A routine can watch a web page or a connected app and run when something new shows up there (`server/watch.ts`),
+  Grok Bot's "Watch an app or web page". In a routine's "When to run", choose "When a web page or an app shows
+  something new". The routine then runs only when a check finds new text, and the Bot is handed what is new
+  (as outside data, like a webhook's payload, never as your instruction). In the chat such a run is marked "Watch".
+  - The Mac does the checking itself, with no model, so a check costs nothing; only a run that follows a change
+    counts toward the daily cap. It compares the lines of text it finds with the lines it found last time.
+  - A web page is read plainly: not signed in, no cookies, and without running the page's scripts. So a page
+    that needs a login, or that fills itself in after loading, cannot be watched. Only public addresses: this Mac
+    and the home network are refused, also when a page redirects there. At most every 15 minutes, 5 pages in all.
+  - A connected app is read by calling one thing in it with fixed details, at most every 10 minutes. Because that
+    happens with no card, it works only for something the Bot is already "always allowed" to do in that app, it is
+    checked again at every look, and it stops (with the reason shown on the routine) once that permission is
+    removed. Set up on the Mac only; the phone can change how often it looks and the filter, not what is watched.
+  - "Only when the new text mentions…" narrows it: "in stock", "invoice". Other new text is noted as seen and
+    starts nothing.
+  - Saving looks once. If that fails (wrong address, a picture, an error page) nothing is saved and the reason is
+    shown; what is there at that moment counts as seen. A check that fails later is not a change and is shown on
+    the routine ("The last check failed: …"). Nothing is checked while the routine is paused or the Bot is
+    working, including while one of its cards waits for you.
+  - Many pages show something different on every load (a counter, a greeting). When a check finds new lines on a
+    page it looks a second time a few seconds later, and only lines that are there both times count.
+  - "Test run" runs the routine now and tells the Bot what is there at the moment.
+  - What it saw is kept as short fingerprints, not as text, so a restart or a release starts no runs.
+  - Both apps: the Mac form makes and edits page and app watches; the iPhone form makes and edits page watches,
+    and shows an app watch with its interval and filter.
+  - No tool of the Bots changed, so no conversation was restarted by this release.
+Tested in round 9, on the test copy with the test model, the Mac interface and the iPhone 18 Pro simulator, against
+a page on this Mac that could be edited and that showed a different counter and id on every load (reached through
+a test-only host name, `BOTCLAW_WATCH_TEST`, under which a watch's minutes pass as seconds):
+- Refused, with the reason and nothing saved: this Mac's own address, localhost, a home-network address, a file
+  address, an address with a password in it, a picture, an error page, a page with no text, a redirect loop, a
+  redirect to this Mac, something that is not an address, and a check every 5 minutes.
+- Unchanged for 40 seconds (several checks): no run, although the counter and id changed on every load. A line
+  added: one run, and the Bot was handed that line alone. No cookie was sent back although the page set one.
+- With "mentions in stock": a new line without those words started nothing; a new line with them (in other
+  capitals) started one run with only that line.
+- Paused: the page was not fetched at all. Resumed: it ran for what had changed meanwhile.
+- The page taken down: "The last check failed" on the routine and no run; brought back unchanged: no run.
+- The app restarted: no run.
+- A real page over https was accepted; a site whose certificate is for another name was refused; the sixth page
+  was refused ("Up to 5 web pages").
+- A connected app (a stand-in mail app): refused until the Bot had "always allow" for the thing to check; then
+  a new mail started one run with that mail's line; with the permission removed the next check failed with the
+  reason and no run. Something the Bot is not always allowed to do (sending mail) could not be watched.
+- The Mac form: created a page watch, listed only always-allowed things for the app, showed the last check.
+  The iPhone: made a page watch from its form, listed the watches, opened one, changed its interval and saved;
+  an app watch showed no address and the note that it is changed on the Mac; the chat marked the run "Watch".
+- "Test run" on a watch ran the routine with what was on the page at that moment.
+- The security check passed in full with two new cases: no watch on this Mac or the home network or more often
+  than 15 minutes; a phone cannot set up or retarget an app watch, only slow it down; what a watch saw is never
+  sent to an app.
+Not tested in round 9: a real 15-minute wait (the test host shortens it), a real connected app such as Gmail,
+a real model acting on what was found, and the form in the real Mac app window (it was the same page in the
+test browser).
+Different from Grok Bot, or not built: there you ask the Bot in chat and it sets the watch up; here you set it up
+in the routine form (a chat tool would have restarted every Bot's conversation a second time in two days; it can
+come with the next tool change). One routine watches one page or one thing in an app, not three. No "describe
+what counts" judged by a model at each check: the words filter instead, and the Bot's own instruction decides
+what to do with what is new.
+
 Removed for now (December 12): voice chat, with all its local models, from the Mac interface and the iPhone app.
 The owner asked for it: it was very slow and the models took about 7 GB of storage; it will be looked at again later.
 Until then, every line below that describes voice chat, the Mac's natural voice (Kokoro), the Mac's speech models

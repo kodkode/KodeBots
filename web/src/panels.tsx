@@ -447,29 +447,40 @@ const phoneRule = (pattern: string) => { const [app, what] = pattern.split(":");
 const fmt = (ts: number) => new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 type Draft = {
-  name: string; prompt: string; kind: "daily" | "interval" | "webhook" | "email" | "slack"; time: string; minutes: number;
+  name: string; prompt: string; kind: "daily" | "interval" | "webhook" | "email" | "slack" | "watch"; time: string; minutes: number;
   source: "generic" | "github" | "linear"; secret: string; from: string; subject: string; channel: string; contains: string;
+  target: "page" | "app"; url: string; connector: string; tool: string; args: string; every: number;
 };
+/** The connected apps a Bot may watch: for each, the things it is always allowed to do there. */
+type Watchable = { id: string; name: string; tools: string[] };
 const draftOf = (r?: Routine): Draft => ({
   name: r?.name ?? "", prompt: r?.prompt ?? "",
   kind: !r ? "daily" : r.kind === "schedule" ? (r.schedule?.type === "daily" ? "daily" : "interval") : r.kind,
   time: r?.schedule?.time ?? "08:00", minutes: r?.schedule?.minutes ?? 60,
   source: r?.trigger?.source ?? "generic", secret: "", from: r?.trigger?.from ?? "", subject: r?.trigger?.subject ?? "",
   channel: r?.trigger?.channel ?? "", contains: r?.trigger?.contains ?? "",
+  target: r?.trigger?.target ?? "page", url: r?.trigger?.url ?? "", connector: r?.trigger?.connector ?? "", tool: r?.trigger?.tool ?? "",
+  args: r?.trigger?.args && Object.keys(r.trigger.args).length ? JSON.stringify(r.trigger.args) : "", every: r?.trigger?.minutes ?? 15,
 });
+const jsonObject = (text: string): Record<string, unknown> | null => {
+  if (!text.trim()) return {};
+  try { const v = JSON.parse(text); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; }
+};
 const SOURCE_NAMES = { generic: "a script or app, with its key", github: "GitHub", linear: "Linear" };
 
 // One routine, laid out like the reference: Active switch, Delete, Test run, then name, instruction,
 // when it runs (a schedule, or something from outside: a webhook, GitHub, Linear, an email or a Slack message).
-function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; call: (m: string, u: string, b?: unknown) => Promise<any>; onBack: () => void }) {
+function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: Bot; apps: Watchable[]; call: (m: string, u: string, b?: unknown) => Promise<any>; onBack: () => void }) {
   const [d, setD] = useState<Draft>(draftOf(r ?? undefined));
   const [made, setMade] = useState<{ key?: string; url: string; public: boolean } | null>(null);
   const set = (patch: Partial<Draft>) => setD((cur) => ({ ...cur, ...patch }));
   const schedule = d.kind === "daily" ? { type: "daily", time: d.time } : { type: "interval", minutes: Number(d.minutes) };
-  const trigger = d.kind === "webhook" ? { source: d.source } : d.kind === "email" ? { from: d.from, subject: d.subject } : d.kind === "slack" ? { channel: d.channel, contains: d.contains } : undefined;
+  const args = jsonObject(d.args);
+  const trigger = d.kind === "webhook" ? { source: d.source } : d.kind === "email" ? { from: d.from, subject: d.subject } : d.kind === "slack" ? { channel: d.channel, contains: d.contains }
+    : d.kind === "watch" ? { target: d.target, url: d.url, connector: d.connector, tool: d.tool, args: args ?? {}, minutes: Number(d.every), contains: d.contains } : undefined;
   const dirty = JSON.stringify(d) !== JSON.stringify(draftOf(r ?? undefined));
   const save = async () => {
-    if (r) await call("PATCH", `/api/routines/${r.id}`, { name: d.name, prompt: d.prompt, ...(r.kind === "schedule" ? { schedule } : {}), ...(r.kind === "email" || r.kind === "slack" ? { trigger } : {}) });
+    if (r) await call("PATCH", `/api/routines/${r.id}`, { name: d.name, prompt: d.prompt, ...(r.kind === "schedule" ? { schedule } : {}), ...(r.kind === "email" || r.kind === "slack" || r.kind === "watch" ? { trigger } : {}) });
     else {
       const kind = d.kind === "daily" || d.kind === "interval" ? "schedule" : d.kind;
       const res = await call("POST", `/api/bots/${bot.id}/routines`, { name: d.name, prompt: d.prompt, kind, ...(kind === "schedule" ? { schedule } : { trigger }), ...(d.kind === "webhook" && d.source === "linear" ? { secret: d.secret } : {}) });
@@ -488,6 +499,42 @@ function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; ca
         <label>Message contains<input value={d.contains} onChange={(e) => set({ contains: e.target.value })} placeholder="urgent" /></label>
         <p className="muted small">For messages in Slack channels your KodeBots app was invited to (Settings → Channels → Slack). The Slack app needs the channels:history scope and the message.channels event.</p>
       </>}
+    </div>
+  );
+  // A routine that watches a web page, or one thing in a connected app, and runs when something new shows up there.
+  const app = apps.find((a) => a.id === d.connector);
+  const watching = d.kind === "watch" && (
+    <div className="form compact">
+      <div className="row">
+        <select value={d.target} disabled={door.limited} onChange={(e) => set({ target: e.target.value as Draft["target"], every: e.target.value === "page" ? Math.max(15, d.every) : d.every })} aria-label="What to watch">
+          <option value="page">A web page</option>{(!door.limited || d.target === "app") && <option value="app">A connected app</option>}
+        </select>
+      </div>
+      <div className="row">
+        <span className="small">Checked every</span>
+        <input type="number" min={d.target === "page" ? 15 : 10} max={10080} value={d.every} onChange={(e) => set({ every: Number(e.target.value) })} required aria-label="Minutes between checks" />
+        <span className="small">minutes</span>
+      </div>
+      {d.target === "page" ? (
+        <label>Address<input type="url" value={d.url} onChange={(e) => set({ url: e.target.value })} placeholder="https://example.com/prices" required /></label>
+      ) : <>
+        <label>App<select value={d.connector} disabled={door.limited} onChange={(e) => set({ connector: e.target.value, tool: "" })} required>
+          <option value="">Choose an app</option>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select></label>
+        <label>What to check<select value={d.tool} disabled={door.limited || !app} onChange={(e) => set({ tool: e.target.value })} required>
+          <option value="">{app && !app.tools.length ? "Nothing is always allowed yet" : "Choose"}</option>
+          {[...new Set([...(app?.tools ?? []), ...(d.tool ? [d.tool] : [])])].map((t) => <option key={t} value={t}>{t}</option>)}
+        </select></label>
+        <label>Details it needs, if any<input value={d.args} disabled={door.limited} onChange={(e) => set({ args: e.target.value })} placeholder={'{"folder": "Inbox"}'} /></label>
+        {!args && <p className="warn small">Write the details as JSON, like {'{"folder": "Inbox"}'}, or leave them empty.</p>}
+        <p className="muted small">Only what this Bot is always allowed to do in the app can be watched, because each check runs with no card. In chat, let the Bot use it once and choose Always allow.{door.limited ? " Which app is watched is changed on the Mac." : ""}</p>
+      </>}
+      <label>Only when the new text mentions<input value={d.contains} onChange={(e) => set({ contains: e.target.value })} placeholder="in stock — or leave empty for anything new" /></label>
+      <p className="muted small">
+        {d.target === "page" ? "This Mac reads the page itself: not signed in, and without running the page's scripts, so a page that needs a login or fills in after loading cannot be watched. Up to 5 pages in all. " : ""}
+        What is there when you save counts as seen. What is new reaches the Bot as data, never as your instruction, and each run counts toward your daily cap.
+      </p>
+      {r?.watch?.error ? <p className="warn small">The last check failed: {r.watch.error}</p> : r?.watch?.checked ? <p className="muted small">Last checked {fmt(r.watch.checked)}{r.watch.changed ? `; last found something new ${fmt(r.watch.changed)}` : ""}</p> : null}
     </div>
   );
   return (
@@ -514,13 +561,13 @@ function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; ca
           {r?.kind === "webhook" ? (
             <p className="small">{r.scheduleText}. Its address: <code>{r.hookUrl}</code>{!r.hookPublic && r.trigger?.source !== "generic" ? <><br /><span className="warn">GitHub and Linear can reach it only through away access (Settings → Phone → Away from home).</span></> : null}</p>
           ) : r && outside ? (
-            <><p className="small">{r.scheduleText}.</p>{filters}</>
+            <><p className="small">{r.scheduleText.charAt(0).toUpperCase() + r.scheduleText.slice(1)}.</p>{filters}{watching}</>
           ) : (
             <>
               <div className="row">
                 <select value={d.kind} onChange={(e) => set({ kind: e.target.value as Draft["kind"] })} aria-label="When it runs">
                   <option value="daily">Every day at</option><option value="interval">Every N minutes</option>
-                  {!r && <><option value="webhook">When a webhook, GitHub or Linear calls</option><option value="email">When an email arrives</option><option value="slack">When a Slack message arrives</option></>}
+                  {!r && <><option value="webhook">When a webhook, GitHub or Linear calls</option><option value="email">When an email arrives</option><option value="slack">When a Slack message arrives</option><option value="watch">When a web page or an app shows something new</option></>}
                 </select>
                 {d.kind === "daily" && <input type="time" value={d.time} onChange={(e) => set({ time: e.target.value })} required aria-label="Time" />}
                 {d.kind === "interval" && <input type="number" min={5} value={d.minutes} onChange={(e) => set({ minutes: Number(e.target.value) })} required aria-label="Minutes" />}
@@ -533,6 +580,7 @@ function RoutineView({ r, bot, call, onBack }: { r: Routine | null; bot: Bot; ca
               {d.kind === "webhook" && d.source === "linear" && <label className="field">Linear's signing secret<input value={d.secret} onChange={(e) => set({ secret: e.target.value })} placeholder="From Linear → Settings → API → your webhook" required minLength={16} /></label>}
               {d.kind === "webhook" && <p className="muted small">What it sends reaches the Bot as data, never as your instruction, and counts toward your daily cap. At most 30 runs an hour.</p>}
               {filters}
+              {watching}
             </>
           )}
           {r?.enabled && r.next_run ? <p className="muted small">Next run {fmt(r.next_run)}</p> : null}
@@ -603,7 +651,10 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
 
   if (openRoutine) {
     const r = detail.routines.find((x) => x.id === openRoutine) ?? null;
-    if (r || openRoutine === "new") return <RoutineView key={openRoutine} r={r} bot={bot} call={call} onBack={() => setOpenRoutine(null)} />;
+    const watchable: Watchable[] = state.connectors.filter((c) => detail.connectorIds.includes(c.id)).map((c) => ({
+      id: c.id, name: c.name, tools: detail.rules.filter((x) => x.kind === "connector" && x.pattern.startsWith(c.id + ":")).map((x) => x.pattern.slice(c.id.length + 1)),
+    }));
+    if (r || openRoutine === "new") return <RoutineView key={openRoutine} r={r} bot={bot} apps={watchable} call={call} onBack={() => setOpenRoutine(null)} />;
   }
   return (
     <div className="panel-body">

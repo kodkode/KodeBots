@@ -4,7 +4,7 @@ import { nextRun, type Schedule } from "./schedule.ts";
 
 export type Routine = {
   id: string; bot_id: string; name: string; prompt: string; schedule: string; enabled: number;
-  next_run: number | null; kind: "schedule" | "webhook" | "email" | "slack"; hook_key: string | null; trigger?: string;
+  next_run: number | null; kind: "schedule" | "webhook" | "email" | "slack" | "watch"; hook_key: string | null; trigger?: string; watch_state?: string;
 };
 
 /** A Bot's time zone for its daily routines; "" is this Mac's. */
@@ -26,7 +26,7 @@ export async function runRoutine(r: Routine, payload?: string) {
   } else run("UPDATE routines SET last_run = ? WHERE id = ?", now, r.id);
   const text = payload ? `${r.prompt}\n\nPayload:\n${payload}` : r.prompt;
   // Anything that arrived from outside (a webhook, an email, a Slack message) reaches the Bot framed as data.
-  const res = await submit(r.bot_id, { text, origin: payload ? "webhook" : "routine", label: r.name, task: r.prompt })
+  const res = await submit(r.bot_id, { text, origin: payload ? "webhook" : "routine", label: r.name, task: r.prompt, ...(r.kind === "watch" ? { started: "watch" } : {}) })
     .catch((e) => ({ status: "error" as const, text: String(e) }));
   run("INSERT INTO routine_runs (id, routine_id, ts, status, summary, cost) VALUES (?, ?, ?, ?, ?, ?)", uid(), r.id, now, res.status, res.text.slice(0, 400), "cost" in res ? res.cost ?? null : null);
   // Keep the last 20 runs of each routine.
