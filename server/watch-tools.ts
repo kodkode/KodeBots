@@ -33,7 +33,7 @@ export const WATCH_TOOLS = [
       name: z.string().trim().min(1).max(80),
       prompt: z.string().trim().min(1).max(20000).describe("What to do with what is new, each time"),
       target: z.enum(["page", "app"]).default("page"),
-      url: z.string().trim().max(2000).optional().describe("For a page: the full address, https://…"),
+      url: z.string().trim().max(500).optional().describe("For a page: the full address, https://…"),
       connector: z.string().trim().max(200).optional().describe("For an app: the connector's name"),
       tool: z.string().trim().max(200).optional().describe("For an app: the name of its tool that lists or searches"),
       arguments: z.record(z.string(), z.unknown()).optional().describe("For an app: the arguments that tool is called with each time"),
@@ -42,7 +42,8 @@ export const WATCH_TOOLS = [
     }),
     summarize: (i) => `${i.name} — ${i.target === "app" ? `${i.connector ?? "an app"} · ${i.tool ?? ""}` : i.url ?? ""}`,
     run: async (i, ctx) => {
-      if (ctx.origin !== "chat" || ctx.inGroup) {
+      if (ctx.inGroup) throw new Error("A watch is set up only in this Bot's own chat, not in a group chat, so nothing was set up. Tell the person to ask for it there.");
+      if (ctx.origin !== "chat") {
         throw new Error("A watch is set up only when the person asks for it in this Bot's own chat. This run was started by something else, so nothing was set up. If a watch seems useful, say so in your answer and let the person ask for it.");
       }
       // Loaded here, not at the top: watch.ts needs the agent, and the agent needs the tool list this file is in.
@@ -59,10 +60,11 @@ export const WATCH_TOOLS = [
       const what = describeWatch(w, ctx.bot.id);
       const decision = await ctx.approve({
         title: app ? `watch ${app.name}` : "watch a web page",
+        // What is fetched or called comes first: the person must see all of it, whatever else the card says.
         summary: [
-          i.name,
-          `Runs when there is something ${what}.`,
           app ? `Each check calls ${app.name}: ${w.tool} with ${JSON.stringify(w.args)}, with no card.` : `Address: ${w.url}`,
+          `Routine: ${i.name}`,
+          `Runs when there is something ${what}.`,
           `Each time, the Bot is told: ${i.prompt}`,
           app ? "" : "Your Mac reads the page itself, not signed in. What is there now counts as seen.",
         ].filter(Boolean).join("\n"),

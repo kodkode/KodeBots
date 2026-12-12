@@ -525,7 +525,8 @@ struct ApprovalCard: View {
                 Text(title.prefix(1).uppercased() + title.dropFirst()).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text)
             }
             if let summary = item.summary, !summary.isEmpty {
-                Text(summary).font(.mono).foregroundStyle(Theme.text).lineLimit(8)
+                // A watch's card is shown whole: the address it will fetch must never be cut off.
+                Text(summary).font(.mono).foregroundStyle(Theme.text).lineLimit(item.tool == "create_watch" ? nil : 8)
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.side, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }

@@ -321,10 +321,11 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
           {d.reason && <div className="card-reason">{d.reason}</div>}
           {d.warning && <div className="card-warning">{d.warning}</div>}
           <div className="row">
-            <button className="primary" onClick={() => decide("once")}>Allow once</button>
+            {!(d.macOnly && door.limited) && <button className="primary" onClick={() => decide("once")}>Allow once</button>}
             {d.rule && !door.limited && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : d.rule.kind === "phone" ? "this on your iPhone" : d.rule.kind === "image" ? "creating pictures" : "on this site"}</button>}
             <button onClick={() => decide("deny")}>Deny</button>
           </div>
+          {d.macOnly && door.limited && <div className="muted small">To allow this, answer on the Mac.</div>}
         </div>
       );
     }

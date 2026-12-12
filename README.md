@@ -264,7 +264,9 @@ Built (December 13, Grok Bot features, round 10):
   round 9, made through the same code as the routine form (`addWatch` in `server/watch.ts`), so the limits are
   the same: public pages only, every 15 minutes at the most, 5 pages; an app every 10 minutes at the most.
   - A card comes first, for every watch: there is no "always allow" for it. The card shows the whole address
-    (query included), when it runs, and what the Bot will be told each time.
+    first (query included; at most 500 characters when asked for in chat), then the routine's name, when it runs,
+    and what the Bot will be told each time. On the iPhone this card is shown whole, never cut after eight lines
+    like other cards, so the address cannot be pushed out of sight by a long name.
   - Nothing is fetched before you allow the card. An address that plainly names this Mac is refused before any card.
   - A watch on a connected app calls that app afterwards with no card. So it needs a tool the Bot is already
     always allowed to use, and its card can be allowed on the Mac only: on the iPhone it shows Deny and "To allow
@@ -272,9 +274,11 @@ Built (December 13, Grok Bot features, round 10):
     for anything that sets up something that then runs unattended.
   - Only in the Bot's own chat, when you ask. In a run started by a routine, a watch, a webhook or another Bot,
     and in a group chat, the tool refuses in words: text on a watched page cannot ask for another watch.
-  - `list_routines` now tells the Bot what a watch watches; `update_routine` can rename, reword and pause one.
-  - One tool was added and one description changed, so each Bot starts a new conversation at its next message
-    (memory carries over). No live Bot had talked since round 8's tool change, so it is still one restart, not two.
+  - `list_routines` now tells the Bot what a watch watches. `update_routine` can rename, reword, pause and
+    resume one, and change how often it checks and the words it waits for ("check hourly instead"), with its usual
+    card; never what is watched.
+  - One tool was added, `update_routine` got two inputs, and the descriptions of `create_routine` and
+    `update_routine` changed, so each Bot starts a new conversation at its next message (memory carries over).
 Tested in round 10, on the test copy with the test model (it calls the tool when told `use create_watch {…}`), the
 Mac interface and the iPhone 18 Pro simulator:
 - A page watch asked for in chat: the card showed the name, when it runs, the whole address and the instruction;
@@ -286,12 +290,19 @@ Mac interface and the iPhone 18 Pro simulator:
 - An app watch: the Mac's card had "Allow once" and "Deny" and no "Always allow"; the iPhone's card had only
   "Deny" and the line about the Mac; allowed on the Mac, the watch was there.
 - The same request in a run a routine started: refused in words, nothing set up.
-- `list_routines` listed both watches with what they watch.
+- With an 80-character name, 200 characters of words to wait for and a 300-character address: the iPhone's card
+  showed all of it, the address first and complete.
+- A watch made through the routine form's route after the two paths were joined: saved, looked once, no runs.
+- `list_routines` listed both watches with what they watch. `update_routine` set a watch to 45 minutes and the
+  word "invoice" after its card; 12 minutes for a page was refused; on a clock routine it said that is not a watch.
+- A watch that had paused itself was resumed by the Bot (`update_routine`, with a card): on again, the pause
+  reason gone, the count started over.
 - Two test Bots each got exactly one "tools were updated" divider, however many messages followed.
 - The security check passed in full with two new cases (a phone cannot allow an app watch's card, only deny it;
   a watch card offers no standing permission, this Mac's address gets no card, an unasked run sets up nothing).
-Not tested in round 10: a real model choosing the tool from an ordinary sentence and filling it in well, and a
-real connected app.
+Not tested in round 10: a real model choosing the tool from an ordinary sentence and filling it in well, a real
+connected app, the refusal's wording when asked in a group chat, and the Mac interface opened through the phone's
+door hiding "Allow once" on a Mac-only card (the server refuses that allow either way; that is in the security check).
 
 Built (December 13, Grok Bot features, round 9):
 - A routine can watch a web page or a connected app and run when something new shows up there (`server/watch.ts`),

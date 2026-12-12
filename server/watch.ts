@@ -71,7 +71,7 @@ export function cleanWatch(t: Partial<Watch>): Watch {
   if (t.target === "app") {
     if (!t.connector || !t.tool) throw new Error("Choose the app and what to check in it.");
     const minutes = Math.round(t.minutes ?? APP_MINUTES);
-    if (!(minutes >= APP_MINUTES && minutes <= 10080)) throw new Error(`An app is checked every ${APP_MINUTES} minutes at the most often.`);
+    if (!(minutes >= APP_MINUTES && minutes <= 10080)) throw new Error(`An app can be checked every ${APP_MINUTES} minutes at the most, not more often.`);
     const args = t.args && typeof t.args === "object" && !Array.isArray(t.args) ? t.args : {};
     if (JSON.stringify(args).length > 4000) throw new Error("Those details are too long.");
     return { target: "app", url: "", connector: t.connector, tool: t.tool, args, minutes, contains };
@@ -79,7 +79,7 @@ export function cleanWatch(t: Partial<Watch>): Watch {
   const url = pageUrl((t.url ?? "").trim());
   url.hash = "";
   const minutes = Math.round(t.minutes ?? PAGE_MINUTES);
-  if (!(minutes >= PAGE_MINUTES && minutes <= 10080)) throw new Error(`A web page is checked every ${PAGE_MINUTES} minutes at the most often.`);
+  if (!(minutes >= PAGE_MINUTES && minutes <= 10080)) throw new Error(`A web page can be checked every ${PAGE_MINUTES} minutes at the most, not more often.`);
   return { target: "page", url: url.href, connector: "", tool: "", args: {}, minutes, contains };
 }
 /** True when two watches look at the same thing, so what was seen still applies. */
