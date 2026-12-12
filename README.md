@@ -230,7 +230,12 @@ a stand-in for OpenRouter's image service on this Mac (`BOTCLAW_IMAGES` points t
   in the chat in both apps, opened in the phone's viewer, and was listed in the Library; its file was under
   `images/` and $0.04 was added to the Bot's spending for the day.
 - What was sent to the service: the model, the description, one picture, the shape, a request for bytes, and the
-  key. No name, address or anything else about you.
+  key (a made-up key saved in the test copy arrived in the request; Settings then showed "On"). No name, address
+  or anything else about you.
+- Five pictures in five separate requests were all made, so the four-a-run limit does not add up across runs.
+- Against the real OpenRouter, without a key and without making anything: its public list of image models was
+  read by the app's own code (67 models, the default among them), and a request with no key was answered 401 in
+  the error shape the code reads.
 - A request that builds on a picture listed it on the card and sent it; a text file as a reference, and a path
   outside the workspace, were refused before any card.
 - A content refusal, no credit, a failed generation and an answer that was not a picture each came back to the Bot
@@ -243,7 +248,10 @@ a stand-in for OpenRouter's image service on this Mac (`BOTCLAW_IMAGES` points t
   the two settings routes are refused to a phone with the other Mac-only routes).
 Not tested in round 8: **a real picture from OpenRouter** (it would have spent your money; the request follows
 their documentation of December 12 and the stand-in answers in the documented shape), a real model choosing the
-tool and writing the description, the daily cap stopping a picture, the four-a-run limit, and a routine making one.
+tool and writing the description, the daily cap stopping a picture, a fifth picture inside one run being refused,
+and a routine making one (with no standing permission its card waits for you, like any other card).
+A picture asked for over Telegram, Slack or email is made the same way and is in the app; channels carry text
+only, as before, so the picture itself is not sent there.
 Not built: video creation (Grok Bot makes short clips; it is slow, costlier, and works as a job that is checked
 on later, so it is its own piece of work), image models from providers other than OpenRouter, and a price on the
 card before you answer (OpenRouter prices some models per picture and others per token).
