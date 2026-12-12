@@ -144,9 +144,9 @@ export const PHONE_TOOLS = [
     run: async (i, ctx) => {
       const what = [...new Set(i.what)];
       // Refused here, before the person is asked for something the phone would turn down anyway.
-      const start = i.from ? Date.parse(i.from) : NaN, end = i.to ? Date.parse(i.to) : Date.now();
+      // Only the clearly over-long range: the dates are in the phone's time zone, so the phone judges the rest.
+      const start = i.from ? Date.parse(i.from) : NaN, end = Math.min(i.to ? Date.parse(i.to) : Date.now(), Date.now());
       if (end - start > 93 * 86_400_000) throw new Error("That is more than 92 days in one call. Ask for a shorter range, or for several ranges one after another.");
-      if (end < start) throw new Error("The range ends before it starts.");
       const range = i.from || i.to ? `${i.from ?? "7 days before"} to ${i.to ?? "now"}` : "The last 7 days";
       // Every time: what comes back is about the person's body and goes to the model, so no standing permission covers it.
       return onPhone(ctx, "health", "read", false, "read your Apple Health data", `${what.join(", ").replaceAll("_", " ")}\n${range}`, { what, from: i.from, to: i.to }, true);
