@@ -20,18 +20,26 @@ import zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { all, get, hasRule, run } from "./db.ts";
 import { resolvePublic } from "./browser.ts";
-import { callTool, connectorsFor } from "./connectors.ts";
-import { isRunning } from "./agent.ts";
+import { callTool, connectorsFor, readsOnly } from "./connectors.ts";
+import { addItem, isRunning } from "./agent.ts";
+import { overCap } from "./costs.ts";
 import { runRoutine, type Routine } from "./scheduler.ts";
 
 export type Watch = {
   target: "page" | "app"; url: string; connector: string; tool: string; args: Record<string, unknown>;
   minutes: number; contains: string;
 };
-type State = { lines?: string[]; checked?: number; error?: string; changed?: number };
+// lines: fingerprints of the lines last seen. shapes: the same with every number and long code blanked, to tell
+// "a number changed" from "something new". churn: how many checks in a row started a run for changed numbers only.
+type State = { lines?: string[]; shapes?: string[]; checked?: number; error?: string; changed?: number; churn?: number };
 
 export const MAX_PAGES = 5, PAGE_MINUTES = 15, APP_MINUTES = 10;
 const MAX_BYTES = 2_000_000, MAX_LINES = 4000, MAX_HOPS = 5, PAYLOAD = 6000;
+// A clock, a visitor counter or "5 minutes ago" changes at every check, and each check would start a paid run
+// with nobody watching. After this many checks in a row whose only news was a changed number, the watch pauses
+// itself and says why. A price that changes now and then never gets there: the quiet checks in between undo it.
+const CHURN_LIMIT = 3;
+const RESTLESS = "Paused: a number or a code here changes at every check (a clock, a counter, “5 minutes ago”), so every check was starting a run. Add words under “Only when the new text mentions” so that line is skipped, or use “Every N minutes” if a run each time is what you want; then switch it back on.";
 
 // Development only: one made-up host answered by a program on this Mac, so a changing page can be tested.
 // "BOTCLAW_WATCH_TEST=watch.botclaw-test.example=127.0.0.1:8962". Without it every local address is refused.
@@ -87,7 +95,9 @@ function once(url: URL, signal?: AbortSignal): Promise<Got> {
   return (async () => {
     const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
     const test = !!TEST && host === TEST.host;
-    const target = test ? { address: "127.0.0.1", family: 4 } : await resolvePublic(url.hostname);
+    const target = test ? { address: "127.0.0.1", family: 4 } : await resolvePublic(url.hostname).catch((e: NodeJS.ErrnoException) => {
+      throw e.code === "ENOTFOUND" || e.code === "EAI_AGAIN" ? new Error(`No site was found at ${url.hostname}. Check the address, and that this Mac is online.`) : e;
+    });
     const secure = url.protocol === "https:" && !test;
     return new Promise<Got>((resolve, reject) => {
       // The connection goes to exactly the address that was checked; the name is sent only for the certificate.
@@ -154,6 +164,37 @@ function dataLines(value: unknown, prefix = ""): string[] {
   return [prefix + String(value)];
 }
 
+const HIDDEN = new Set(["script", "style", "noscript", "template", "svg", "iframe"]);
+const BREAKS = new Set(["p", "div", "br", "li", "ul", "ol", "tr", "table", "h1", "h2", "h3", "h4", "h5", "h6", "title", "section", "article", "header", "footer", "nav", "main", "aside", "blockquote", "pre", "hr", "form", "option", "dt", "dd", "item", "entry"]);
+/**
+ * A page's markup with the tags, comments, scripts and styles taken out. It walks forward once and never looks
+ * back, so a broken or hostile page (a million "<" with no ">") costs no more than its length; when something
+ * opened is never closed, the rest of the page is dropped.
+ */
+function visible(html: string): string {
+  const out: string[] = [], lower = html.toLowerCase();
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) { out.push(html.slice(i)); break; }
+    out.push(html.slice(i, lt));
+    if (html.startsWith("<!--", lt)) { const end = html.indexOf("-->", lt + 4); if (end < 0) break; out.push(" "); i = end + 3; continue; }
+    const gt = html.indexOf(">", lt + 1);
+    if (gt < 0) break;
+    const closing = html[lt + 1] === "/";
+    const name = /^[a-z][a-z0-9]*/.exec(lower.slice(lt + (closing ? 2 : 1), lt + 20))?.[0] ?? "";
+    if (!closing && HIDDEN.has(name)) {
+      const close = lower.indexOf("</" + name, gt + 1);
+      const end = close < 0 ? -1 : html.indexOf(">", close);
+      if (end < 0) break;
+      out.push(" "); i = end + 1; continue;
+    }
+    out.push(BREAKS.has(name) ? "\n" : " ");
+    i = gt + 1;
+  }
+  return out.join("");
+}
+
 /** What a reader would see, as lines: no scripts, styles or markup, spaces evened out, each line once. */
 export function linesOf(body: string, type = "text/plain"): string[] {
   let rows: string[];
@@ -162,11 +203,7 @@ export function linesOf(body: string, type = "text/plain"): string[] {
   if (/json/.test(type) || /^[[{]/.test(trimmed)) { try { data = JSON.parse(trimmed); } catch {} }
   if (data !== undefined && data !== null && typeof data === "object") rows = dataLines(data);
   else if (/html|xml/.test(type) || /^<(?:!doctype|html|\?xml)/i.test(trimmed)) {
-    rows = decode(body
-      .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<(script|style|noscript|template|svg|iframe)\b[\s\S]*?<\/\1\s*>/gi, " ")
-      .replace(/<\/?(?:p|div|br|li|ul|ol|tr|table|h[1-6]|title|section|article|header|footer|nav|main|aside|blockquote|pre|hr|form|option|dt|dd|item|entry)\b[^>]*>/gi, "\n")
-      .replace(/<[^>]*>/g, " ")).split("\n");
+    rows = decode(visible(body)).split("\n");
   } else rows = body.split("\n");
   const out: string[] = [], seen = new Set<string>();
   for (const row of rows) {
@@ -178,15 +215,18 @@ export function linesOf(body: string, type = "text/plain"): string[] {
   return out;
 }
 const mark = (line: string) => createHash("sha1").update(line).digest("hex").slice(0, 12);
+/** A line with its numbers and long codes blanked: two lines that differ only in those have the same shape. */
+const shape = (line: string) => mark(line.replace(/[\w-]{16,}/g, (word) => (/\d/.test(word) ? "@" : word)).replace(/\d+(?:[.,:]\d+)*/g, "#"));
 
 // --- One check -------------------------------------------------------------------------------
 
-async function read(botId: string, w: Watch, signal?: AbortSignal): Promise<string[]> {
+async function read(botId: string, w: Watch, signal?: AbortSignal, first = false): Promise<string[]> {
   let lines: string[];
   if (w.target === "page") { const page = await fetchPage(w.url, signal); lines = linesOf(page.body, page.type); }
   else {
     const c = connectorsFor(botId).find((x) => x.id === w.connector);
     if (!c) throw new Error("That app is not connected for this Bot any more.");
+    if (first && (await readsOnly(c, w.tool)) === false) throw new Error(`${c.name} says that ${w.tool} changes things there. Only something that just reads, like a list or a search, can be watched.`);
     if (!hasRule(botId, "connector", `${c.id}:${w.tool}`)) throw new Error(`This Bot has no “always allow” for ${w.tool} in ${c.name}. Let the Bot use it once in chat and choose Always allow, then try again.`);
     lines = linesOf(await callTool(c, w.tool, w.args, signal ?? AbortSignal.timeout(120_000)));
   }
@@ -196,8 +236,8 @@ async function read(botId: string, w: Watch, signal?: AbortSignal): Promise<stri
 
 /** The check made when a watch is created or pointed somewhere else. Throws if it does not work. */
 export async function firstLook(botId: string, w: Watch): Promise<string> {
-  const lines = await read(botId, w, AbortSignal.timeout(60_000));
-  return JSON.stringify({ lines: lines.map(mark), checked: Date.now() } satisfies State);
+  const lines = await read(botId, w, AbortSignal.timeout(60_000), true);
+  return JSON.stringify({ lines: lines.map(mark), shapes: lines.map(shape), checked: Date.now() } satisfies State);
 }
 
 const where = (w: Watch, botId: string) => w.target === "page" ? w.url : `${connectorsFor(botId).find((c) => c.id === w.connector)?.name ?? "an app"} (${w.tool})`;
@@ -207,6 +247,13 @@ const cut = (lines: string[]) => { const text = lines.join("\n"); return text.le
 const UNIT = TEST ? 1000 : 60_000, TICK = TEST ? 2000 : 30_000;
 const looking = new Set<string>();
 type Row = Routine & { watch_state: string };
+/** The routine as it is now, if it is still switched on and still watches the same thing. */
+const current = (id: string, w: Watch) => { const cur = get<Row>("SELECT * FROM routines WHERE id = ?", id); return cur && cur.enabled && sameTarget(watchOf(cur), w) ? cur : null; };
+/** A watch switched back on starts with a clean slate: no old failure shown, and the count of restless checks at zero. */
+export function resumed(r: { id: string; watch_state?: string }) {
+  const { error: _error, churn: _churn, ...rest } = stateOf(r);
+  run("UPDATE routines SET watch_state = ? WHERE id = ?", JSON.stringify(rest), r.id);
+}
 async function check(r: Row) {
   const w = watchOf(r), state = stateOf(r), now = Date.now();
   const save = (s: State) => run("UPDATE routines SET watch_state = ? WHERE id = ?", JSON.stringify(s), r.id);
@@ -226,12 +273,24 @@ async function check(r: Row) {
     const want = w.contains.toLowerCase();
     const news = want ? fresh.filter((l) => l.toLowerCase().includes(want)) : fresh;
     // The routine may have been paused, changed or deleted while this looked.
-    const cur = get<Row>("SELECT * FROM routines WHERE id = ?", r.id);
-    if (!cur || !cur.enabled || !sameTarget(watchOf(cur), w)) return;
-    save({ lines: lines.map(mark), checked: now, changed: news.length ? now : state.changed });
+    const cur = current(r.id, w);
+    if (!cur) return;
+    const shapes = new Set(state.shapes ?? []);
+    const numbersOnly = news.length > 0 && !!state.shapes && news.every((l) => shapes.has(shape(l)));
+    // Up by one for a check whose only news was a changed number, down by one for a quiet check, back to zero
+    // for real news. A page read twice across the tick of its clock looks quiet once; that must not start it over.
+    const churn = numbersOnly ? (state.churn ?? 0) + 1 : news.length ? 0 : Math.max(0, (state.churn ?? 0) - 1);
+    const seen = { lines: lines.map(mark), shapes: lines.map(shape), checked: now };
+    if (churn >= CHURN_LIMIT) {
+      run("UPDATE routines SET enabled = 0 WHERE id = ?", r.id);
+      const conv = get<{ id: string }>("SELECT id FROM conversations WHERE bot_id = ? ORDER BY created DESC, rowid DESC LIMIT 1", r.bot_id);
+      addItem(r.bot_id, conv?.id ?? null, "divider", { text: `The routine “${r.name}” paused itself: a number on what it watches changes at every check. Open the routine to see what to do.` });
+      return save({ ...seen, changed: state.changed, churn, error: RESTLESS });
+    }
+    save({ ...seen, changed: news.length ? now : state.changed, churn });
     if (news.length) void runRoutine(cur, `Watched: ${where(w, r.bot_id)}\nNew there since the last check:\n${cut(news)}`);
   } catch (e) {
-    save({ ...state, checked: now, error: String((e as Error).message ?? e).slice(0, 300) });
+    if (current(r.id, w)) save({ ...state, checked: now, error: String((e as Error).message ?? e).slice(0, 300) });
   }
 }
 
@@ -242,10 +301,14 @@ export async function testRun(r: Routine) {
   await runRoutine(r, `Watched: ${where(w, r.bot_id)}\nThis is a test run, started by hand; nothing new was found.\n${now}`);
 }
 
-/** Looks twice a minute for watches whose time has come. A Bot that is working is left alone until it is done. */
+/**
+ * Looks twice a minute for watches whose time has come. A Bot that is working is left alone until it is done, and
+ * nothing is checked while the day's spending cap is reached: a run would be refused, and what was found lost.
+ */
 export function startWatching() {
   setInterval(() => {
     const now = Date.now();
+    if (overCap()) return;
     for (const r of all<Row>("SELECT * FROM routines WHERE kind = 'watch' AND enabled = 1")) {
       if (looking.has(r.id) || isRunning(r.bot_id)) continue;
       if (now - (stateOf(r).checked ?? 0) < watchOf(r).minutes * UNIT) continue;

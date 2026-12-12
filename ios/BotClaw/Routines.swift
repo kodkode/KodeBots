@@ -181,7 +181,7 @@ struct RoutineView: View {
             .font(.small).foregroundStyle(Theme.muted)
         if let status = routine?.watch {
             if let error = status.error, !error.isEmpty {
-                Text("The last check failed: \(error)").font(.small).foregroundStyle(Theme.warn)
+                Text(error.hasPrefix("Paused") ? error : "The last check failed: \(error)").font(.small).foregroundStyle(Theme.warn)
             } else if let checked = status.checked {
                 Text("Last checked \(Date(timeIntervalSince1970: checked / 1000).formatted(.dateTime.day().month(.abbreviated).hour().minute()))").font(.tiny).foregroundStyle(Theme.muted)
             }

@@ -25,7 +25,7 @@ import { describeSchedule, nextRun, scheduleSchema, validZone } from "./schedule
 import { rescheduleBot, runRoutine, zoneOf, type Routine } from "./scheduler.ts";
 import { buttonsIn } from "../web/src/page-button.ts";
 import { triggerOf } from "./hooks.ts";
-import { MAX_PAGES, cleanWatch, describeWatch, firstLook, pagesWatched, sameTarget, testRun, watchOf, watchStatus } from "./watch.ts";
+import { MAX_PAGES, cleanWatch, describeWatch, firstLook, pagesWatched, resumed, sameTarget, testRun, watchOf, watchStatus } from "./watch.ts";
 import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
@@ -809,6 +809,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       else run("UPDATE routines SET trigger = ?, watch_state = ? WHERE id = ?", JSON.stringify(next), await firstLookOr400(r.bot_id, next), r.id);
     }
     const enabled = sent.enabled ?? !!r.enabled;
+    if (r.kind === "watch" && enabled && !r.enabled) resumed(get<Routine>("SELECT * FROM routines WHERE id = ?", r.id)!);
     const schedule = sent.schedule ?? JSON.parse(r.schedule);
     run("UPDATE routines SET enabled = ?, name = ?, prompt = ?, schedule = ?, next_run = ? WHERE id = ?",
       enabled ? 1 : 0, sent.name ?? r.name, sent.prompt ?? r.prompt, JSON.stringify(schedule),

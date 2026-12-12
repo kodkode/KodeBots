@@ -353,4 +353,7 @@ email and Slack ones, with the same compact fields under it (what to watch, how 
 "Only when the new text mentions") and the same small grey explanation. A saved watch reads in words at the top
 of that box ("New on example.com/prices, checked every 15 minutes"), as the other triggers do. In the chat a run
 it started carries the small tag the webhook runs have, reading "Watch · name".
+A watch that pauses itself (a number there changes at every check) reads "paused" in the routines list like any
+routine switched off, shows the reason in the warning colour where the last check is shown, and leaves one grey
+line in the Bot's chat, so it is not found out days later.
 

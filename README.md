@@ -280,6 +280,17 @@ Built (December 13, Grok Bot features, round 9):
     working, including while one of its cards waits for you.
   - Many pages show something different on every load (a counter, a greeting). When a check finds new lines on a
     page it looks a second time a few seconds later, and only lines that are there both times count.
+  - A clock, a view counter or "5 minutes ago" changes at every check, and every check would start a paid run
+    with nobody watching. So the Mac also remembers each line with its numbers blanked. When the only news, a few
+    checks running, is a changed number, the watch pauses itself, says why on the routine and leaves a line in the
+    Bot's chat. A price that changes now and then is not caught by this: the quiet checks in between undo it.
+    Switching the routine back on starts the count again.
+  - Nothing is checked while the day's spending cap is reached, so a change found then is not lost; it is found
+    at the first check after the cap lifts.
+  - An app's tool that describes itself as changing things there cannot be watched (most apps say nothing about
+    their tools; then it is your choice, and the form says to pick something that only reads).
+  - A page is reduced to its text in one pass that never looks back, so a broken or hostile page (a million
+    unclosed tags) costs a few milliseconds, not minutes of a frozen app.
   - "Test run" runs the routine now and tells the Bot what is there at the moment.
   - What it saw is kept as short fingerprints, not as text, so a restart or a release starts no runs.
   - Both apps: the Mac form makes and edits page and app watches; the iPhone form makes and edits page watches,
@@ -307,6 +318,18 @@ a test-only host name, `BOTCLAW_WATCH_TEST`, under which a watch's minutes pass 
   The iPhone: made a page watch from its form, listed the watches, opened one, changed its interval and saved;
   an app watch showed no address and the note that it is changed on the Mac; the chat marked the run "Watch".
 - "Test run" on a watch ran the routine with what was on the page at that moment.
+- Found in review and fixed before release: the first version reduced a page with patterns that took minutes on
+  a page of 200,000 unclosed comment openers, which would have frozen every Bot (measured: no answer in 3 minutes;
+  now 3 ms, and 0 to 45 ms for nine other hostile shapes of up to 2 MB).
+- A page with a clock line that changed every 10 seconds: two or three runs, then the watch paused itself with
+  the reason on the routine (Mac and iPhone) and a line in the chat. Switched back on with a filter that the clock
+  line does not match: no more runs. A price changed four times with quiet checks between: four runs, not paused.
+- With the day's cap reached and a new mail in the stand-in app: no check and no run for 30 seconds; with the cap
+  lifted, one run with that mail.
+- A tool of the stand-in app marked as changing things: refused as a watch, although the Bot was always allowed
+  to use it. The Mac form: broken details (not JSON) keep Save switched off, with a line saying why.
+- The tools' fingerprint is the same as in the round 8 release (`02a15e76cd185ac1`), so this release restarts no
+  conversation.
 - The security check passed in full with two new cases: no watch on this Mac or the home network or more often
   than 15 minutes; a phone cannot set up or retarget an app watch, only slow it down; what a watch saw is never
   sent to an app.

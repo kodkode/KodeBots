@@ -202,6 +202,24 @@ export async function listTools(c: ConnectorRow, signal?: AbortSignal): Promise<
   return tools;
 }
 
+/**
+ * What an app itself says about one of its tools: true if it only reads, false if it changes things, and
+ * undefined when it does not say (most do not). Used before a routine is allowed to call the tool on its own.
+ */
+export async function readsOnly(c: ConnectorRow, tool: string): Promise<boolean | undefined> {
+  try {
+    const { client } = await connect(c);
+    let cursor: string | undefined, pages = 0;
+    do {
+      const page = await client.listTools(cursor ? { cursor } : undefined, { timeout: 30_000 });
+      const found = page.tools.find((t) => t.name === tool);
+      if (found) { const a = found.annotations; return a?.readOnlyHint === true ? true : a?.readOnlyHint === false || a?.destructiveHint === true ? false : undefined; }
+      cursor = page.nextCursor;
+    } while (cursor && ++pages < 20);
+  } catch {}
+  return undefined;
+}
+
 const MAX_RESULT = 50_000;
 export async function callTool(c: ConnectorRow, tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string> {
   const { client } = await connect(c);

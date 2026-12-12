@@ -527,14 +527,14 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
         </select></label>
         <label>Details it needs, if any<input value={d.args} disabled={door.limited} onChange={(e) => set({ args: e.target.value })} placeholder={'{"folder": "Inbox"}'} /></label>
         {!args && <p className="warn small">Write the details as JSON, like {'{"folder": "Inbox"}'}, or leave them empty.</p>}
-        <p className="muted small">Only what this Bot is always allowed to do in the app can be watched, because each check runs with no card. In chat, let the Bot use it once and choose Always allow.{door.limited ? " Which app is watched is changed on the Mac." : ""}</p>
+        <p className="muted small">Choose something that only reads, like a list or a search: it is called at every check, with no card. That is why only what this Bot is always allowed to do in the app is offered. In chat, let the Bot use it once and choose Always allow.{door.limited ? " Which app is watched is changed on the Mac." : ""}</p>
       </>}
       <label>Only when the new text mentions<input value={d.contains} onChange={(e) => set({ contains: e.target.value })} placeholder="in stock — or leave empty for anything new" /></label>
       <p className="muted small">
         {d.target === "page" ? "This Mac reads the page itself: not signed in, and without running the page's scripts, so a page that needs a login or fills in after loading cannot be watched. Up to 5 pages in all. " : ""}
         What is there when you save counts as seen. What is new reaches the Bot as data, never as your instruction, and each run counts toward your daily cap.
       </p>
-      {r?.watch?.error ? <p className="warn small">The last check failed: {r.watch.error}</p> : r?.watch?.checked ? <p className="muted small">Last checked {fmt(r.watch.checked)}{r.watch.changed ? `; last found something new ${fmt(r.watch.changed)}` : ""}</p> : null}
+      {r?.watch?.error ? <p className="warn small">{r.watch.error.startsWith("Paused") ? "" : "The last check failed: "}{r.watch.error}</p> : r?.watch?.checked ? <p className="muted small">Last checked {fmt(r.watch.checked)}{r.watch.changed ? `; last found something new ${fmt(r.watch.changed)}` : ""}</p> : null}
     </div>
   );
   return (
@@ -596,7 +596,7 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
             <div className="row">{made.key && <button type="button" onClick={() => { void navigator.clipboard.writeText(made.key!); }}>Copy key</button>}<button type="button" onClick={() => { void navigator.clipboard.writeText(made.url); }}>Copy address</button><button type="button" onClick={onBack}>Done</button></div>
           </div>
         )}
-        {!made && <div className="row end"><button className="primary" disabled={!dirty}>{r ? "Save" : "Create routine"}</button></div>}
+        {!made && <div className="row end"><button className="primary" disabled={!dirty || (d.kind === "watch" && d.target === "app" && !args)}>{r ? "Save" : "Create routine"}</button></div>}
       </form>
       {r && (
         <section>
