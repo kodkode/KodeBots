@@ -199,6 +199,45 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (December 12, Grok Bot features, round 7):
+- Apple Health (`server/phone-tools.ts` `phone_health`, `ios/BotClaw/HealthApp.swift`). Grok Bot added a Health
+  connector on December 4; this is ours. A Bot can read, never change, the Health data you allow: steps, distance,
+  active energy, exercise minutes, flights climbed, heart rate, resting heart rate, heart rate variability, sleep,
+  workouts and weight. It comes back per day (totals for activity; average, lowest and highest for the heart; time
+  asleep per night with its stages, counted once when a watch and a phone both recorded it; each workout with its
+  kind, length, distance and energy), for the last 7 days unless the Bot names a range, at most 92 days a call.
+  - It asks every time. There is no "always allow" for Health, on the Mac or the phone, and Auto Review never
+    answers for you, because what comes back is about your body and goes to the Bot's model.
+  - The reading is done by the iPhone (the Mac has no Health data); the card, the step ("Read Apple Health") and the
+    answer show in both apps, and you can allow it from either. Like the other phone apps it works only from the
+    Bot's own chat with KodeBots open on the phone.
+  - iOS decides what KodeBots may see: Settings › This iPhone › Health › Allow opens the iPhone's own Health sheet,
+    where you pick the kinds (and, on iOS 27, the last 30 days or everything). iOS never tells an app what you
+    refused, so the row then reads "Asked", not "Allowed", and an empty answer says it may be "no data" or "not
+    shared".
+  - **It needs the same one thing from you as Apple Home**: Apple only puts Health into an app signed with an
+    account that Xcode is signed in to. Until then `scripts/install-iphone.sh` builds the app without Home and
+    Health, says so, and neither shows on the phone.
+  - This adds a tool, so at the release every Bot starts a new conversation ("The app's tools were updated…");
+    memory carries over.
+Tested in round 7, on the test copy with the test model and the iPhone 18 Pro simulator (iOS 27.2), with sample
+data typed into the simulator's Health app:
+- Health shows under This iPhone with Allow; Allow opened the iPhone's own "Health Access" sheet (read access only,
+  11 kinds); afterwards the row read "Asked".
+- A Bot's request raised the card "Read your Apple Health data" with only "Allow once" and "Deny" on the Mac and on
+  the phone (the phone adds "This one asks every time."); allowed once from the Mac and, another time, from the
+  phone, the phone answered with "2026-12-12: 4321 steps" and "8 h 0 min asleep (core 8 h 0 min), from 04:18 to
+  12:18", and said plainly which kinds came back empty. Each new request asked again.
+- A range over 92 days is refused before you are asked.
+- The security check passed in full (115 checks) with the new case (Health asks every time, has no standing rule, and an
+  over-long range raises no card).
+Not tested in round 7: Health on the real iPhone (left out of its copy until Xcode is signed in), heart rate,
+workouts and two devices recording the same night (no such sample data), and a real model choosing the tool.
+Not built, and why: Grok Bot on CarPlay (Apple grants the CarPlay permission per app, on request; it cannot be
+switched on from here); an iPad layout (their app also runs on iPad; ours is an iPhone app, which an iPad shows in
+iPhone size). Some news sites say Grok Bot can read and send Messages; their own documentation lists no such thing,
+and iOS gives no app a way to read your messages, so it is not built.
+
 Built (December 12, Grok Bot features, round 6):
 - A voice chat goes on when you leave the chat or the app (iPhone). The call now belongs to the app, not to the chat's
   screen (`ios/BotClaw/CallCenter.swift`): open another chat and a "Voice chat" bar sits under the header with the

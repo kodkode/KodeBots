@@ -17,13 +17,15 @@ build() {
     -derivedDataPath build-device -allowProvisioningUpdates "$@" build 2>&1 | grep -E "error:|BUILD" || true
 }
 # Apple Home needs a permission that Apple hands out through Xcode's signed-in account. Try with it first; when
-# Apple's answer is that the app may not have it, build the same app without Home rather than not at all.
+# Apple's answer is that the app may not have it, build the same app without Home and Health rather than not at all.
 mkdir -p build-device
 cp BotClaw/BotClaw.entitlements build-device/WithHome.entitlements
 /usr/libexec/PlistBuddy -c "Add :com.apple.developer.homekit bool true" build-device/WithHome.entitlements
-BUILT="$(build KODEBOTS_HOME=YES KODEBOTS_ENTITLEMENTS=build-device/WithHome.entitlements)"
+# Apple Health is the same kind of permission, so it rides along: both are in this copy, or neither.
+/usr/libexec/PlistBuddy -c "Add :com.apple.developer.healthkit bool true" build-device/WithHome.entitlements
+BUILT="$(build KODEBOTS_HOME=YES KODEBOTS_HEALTH=YES KODEBOTS_ENTITLEMENTS=build-device/WithHome.entitlements)"
 WITH_HOME=yes
-if [[ "$BUILT" != *"BUILD SUCCEEDED"* && "$BUILT" == *[Hh]ome[Kk]it* ]]; then
+if [[ "$BUILT" != *"BUILD SUCCEEDED"* && ( "$BUILT" == *[Hh]ome[Kk]it* || "$BUILT" == *[Hh]ealth[Kk]it* ) ]]; then
   WITH_HOME=no
   BUILT="$(build)"
 fi
@@ -32,7 +34,7 @@ echo "$BUILT"
 [[ "$BUILT" == *"BUILD SUCCEEDED"* ]] || { echo "The build failed, so nothing was installed."; exit 1; }
 xcrun devicectl device install app --device "$DEVICE" build-device/Build/Products/Release-iphoneos/BotClaw.app | tail -3
 if [[ "$WITH_HOME" == no ]]; then
-  echo "Apple Home was left out of this copy: Xcode on this Mac could not get Apple's Home permission for the app."
-  echo "To add it, open Xcode > Settings > Accounts, sign in with the Apple ID of team L5774582ZK, then run this again."
+  echo "Apple Home and Apple Health were left out of this copy: Xcode on this Mac could not get Apple's permissions for them."
+  echo "To add them, open Xcode > Settings > Accounts, sign in with the Apple ID of team L5774582ZK, then run this again."
 fi
 echo "Installed. On the Mac open KodeBots → Settings → Phone, switch phone access on and choose Pair a phone."

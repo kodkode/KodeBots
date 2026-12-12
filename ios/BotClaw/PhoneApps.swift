@@ -6,10 +6,10 @@ import UIKit
 import UserNotifications
 
 /// What a Bot may use on this iPhone when you ask it to in its chat: the calendar, reminders, contacts, where the
-/// phone is, timers, and Apple Home (see HomeApp.swift). The Mac passes the request on (after you approved it in the chat); this does the work with
+/// phone is, timers, Apple Home (see HomeApp.swift) and Apple Health (HealthApp.swift). The Mac passes the request on (after you approved it in the chat); this does the work with
 /// the phone's own permission and sends back plain text. Nothing here runs unless the app is open in front of you.
 enum PhoneApp: String, CaseIterable, Identifiable {
-    case calendar, reminders, contacts, location, timer, home
+    case calendar, reminders, contacts, location, timer, home, health
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -19,6 +19,7 @@ enum PhoneApp: String, CaseIterable, Identifiable {
         case .location: return "Location"
         case .timer: return "Timers and alarms"
         case .home: return "Home"
+        case .health: return "Health"
         }
     }
     var hint: String {
@@ -31,6 +32,7 @@ enum PhoneApp: String, CaseIterable, Identifiable {
             if #available(iOS 26.0, *) { return "A timer or one-time alarm that rings like the phone's own, also in silent mode; a timer counts down on the Lock Screen. With alarms off for KodeBots, a notification instead." }
             return "A timer or one-time alarm, as a KodeBots notification with a sound. Not a Clock alarm: it does not ring through silent mode."
         case .home: return "Read your Apple Home accessories and change them: lights, fans, blinds, thermostats. A lock, garage door or security system asks you every time."
+        case .health: return "Read the Health data you allow, like heart rate, activity and sleep, when you ask about it. It goes to your Bot's model to answer you, asks you every time, and never changes your Health data."
         }
     }
     var symbol: String {
@@ -41,12 +43,15 @@ enum PhoneApp: String, CaseIterable, Identifiable {
         case .location: return "location"
         case .timer: return "timer"
         case .home: return "house"
+        case .health: return "heart"
         }
     }
     /// Apple Home is in this copy of the app only when it was built with Apple's Home permission (see project.yml).
     static let homeBuilt = (Bundle.main.object(forInfoDictionaryKey: "KodeBotsHome") as? String) == "YES"
     /// The apps this copy can offer, in the order they are listed under This iPhone.
-    static var offered: [PhoneApp] { allCases.filter { $0 != .home || homeBuilt } }
+    static var offered: [PhoneApp] { allCases.filter { ($0 != .home || homeBuilt) && ($0 != .health || healthBuilt) } }
+    /// The same for Apple Health: it too needs a permission from Apple that only a signed-in Xcode can fetch.
+    static let healthBuilt = (Bundle.main.object(forInfoDictionaryKey: "KodeBotsHealth") as? String) == "YES"
 }
 
 enum PhoneAccess { case allowed, notAsked, denied }
@@ -62,8 +67,9 @@ struct PhoneAsk: Decodable, Sendable {
         var due: String?, list: String?, includeCompleted: Bool?
         var query: String?, minutes: Double?, time: String?, label: String?
         var name: String?, setting: String?, value: String?, room: String?
+        var what: [String]?
         enum CodingKeys: String, CodingKey {
-            case from, to, id, title, start, end, location, notes, calendar, due, list, query, minutes, time, label, name, setting, value, room
+            case from, to, id, title, start, end, location, notes, calendar, due, list, query, minutes, time, label, name, setting, value, room, what
             case allDay = "all_day", includeCompleted = "include_completed"
         }
     }
@@ -116,6 +122,7 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
             default: return .denied
             }
         case .home: return await HomeApp.shared.access()
+        case .health: return await HealthApp.shared.access()
         }
     }
     private static func eventAccess(_ status: EKAuthorizationStatus) -> PhoneAccess {
@@ -143,6 +150,7 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
             if #available(iOS 26.0, *), RealAlarms.access() == .notAsked, await RealAlarms.allow() == .allowed { return .allowed }
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         case .home: return await HomeApp.shared.allow()
+        case .health: return await HealthApp.shared.allow()
         }
         return await access(app)
     }
@@ -159,6 +167,9 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
         if app == .home, !PhoneApp.homeBuilt {
             return (false, "KodeBots on this iPhone was installed without Apple Home, so it cannot read or change accessories. Tell the person: Apple Home is added when the app is installed from a Mac whose Xcode is signed in with their Apple ID.")
         }
+        if app == .health, !PhoneApp.healthBuilt {
+            return (false, "KodeBots on this iPhone was installed without Apple Health, so it cannot read Health data. Tell the person: Apple Health is added when the app is installed from a Mac whose Xcode is signed in with their Apple ID.")
+        }
         do {
             try await need(app)
             switch app {
@@ -168,6 +179,7 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
             case .location: return (true, try await whereAmI())
             case .timer: return (true, try await timer(ask.action, ask.args))
             case .home: return (true, try await HomeApp.shared.run(ask.action, ask.args))
+            case .health: return (true, try await HealthApp.shared.read(ask.args))
             }
         } catch let failure as PhoneFailure {
             return (false, failure.text)
@@ -178,7 +190,7 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
 
     // MARK: Dates
 
-    private static func date(_ text: String?) -> (date: Date, dayOnly: Bool)? {
+    static func date(_ text: String?) -> (date: Date, dayOnly: Bool)? {
         guard let text = text?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
         if let d = ISO8601DateFormatter().date(from: text) { return (d, false) }
         let f = DateFormatter()
@@ -547,7 +559,8 @@ struct ThisPhonePage: View {
                             Spacer(minLength: 8)
                             switch access[app] {
                             case .allowed?:
-                                Text("Allowed").font(.small).foregroundStyle(Theme.muted).padding(.top, 3)
+                                // Health never says what was allowed, only that it was asked: the choices are in the Health app.
+                                Text(app == .health ? "Asked" : "Allowed").font(.small).foregroundStyle(Theme.muted).padding(.top, 3)
                             case .denied?:
                                 Button("Open Settings") {
                                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }

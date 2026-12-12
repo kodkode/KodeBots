@@ -443,7 +443,7 @@ function Fold({ title, on, open, children }: { title: string; on: boolean; open?
 
 const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "site-read": "Read", "site-act": "Click and type on", phone: "On your iPhone:" };
 /** A saved answer for one of the phone's apps is stored as "<app>:read" or "<app>:change". */
-const phoneRule = (pattern: string) => { const [app, what] = pattern.split(":"); return `${what === "change" ? "change" : "read"} ${app === "location" ? "where it is" : app === "timer" ? "timers and alarms" : app === "home" ? "Apple Home accessories" : app}`; };
+const phoneRule = (pattern: string) => { const [app, what] = pattern.split(":"); return `${what === "change" ? "change" : "read"} ${app === "location" ? "where it is" : app === "timer" ? "timers and alarms" : app === "home" ? "Apple Home accessories" : app === "health" ? "Apple Health data" : app}`; };
 const fmt = (ts: number) => new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 type Draft = {

@@ -300,3 +300,22 @@ Still not seen in the real app, so still ours: the dictation Live Activity (ours
 heard, a grey ✕ circle and a blue ↑ circle), the share sheet, the This iPhone and Apple Home screens, the alarm's
 countdown, the Live Activity while a Bot works, and the Lock Screen form of the voice chat's activity (ours repeats
 the Dynamic Island's row).
+
+## Tenth pass (2026-12-12): Apple Health
+
+Read this time (words only, no pictures of the screens): a news article of December 4 on Grok Bot's Apple Health
+connector, and the App Store description. Health sits "under the iPhone tab in the app's Connect apps menu"; its
+line there says the Bot asks in the chat when a question needs it; the detail says it reads the Health data you
+allow, like heart rate, activity and sleep, sends it to the model to answer you, and never changes it. The store
+text names steps, sleep and workouts.
+
+What follows it now:
+- Health is one more row under Settings › This iPhone, after Home, with a heart outline and the same sentence
+  shape as theirs: reads what you allow, when you ask, goes to the Bot's model, never changes your data.
+- The card is the standard one ("Read your Apple Health data", the kinds, the range), with "Allow once" and "Deny"
+  only. Ours asks every time; their article does not say whether theirs can be allowed for good.
+- The row reads "Asked" after the iPhone's sheet, not "Allowed": iOS does not say what was granted, and the row
+  should not claim it.
+
+Still not seen in the real app, so still ours: everything in this pass (no screenshot of their Health row, card or
+answer was found), plus the list at the end of the ninth pass.

@@ -521,6 +521,21 @@ console.log("-- Bot behaviour (mock model)");
             [lock, door, alarm].every((c) => !!c && !c.data.rule) && lamp?.data.rule?.kind === "phone" && lamp?.data.rule?.pattern === "home:change",
             JSON.stringify([lock, door, alarm, lamp].map((c) => c?.data.rule ?? null)));
         }
+        // Apple Health: what it reads is about the person's body, so every read asks, and nothing standing can cover it.
+        {
+          const health = async () => {
+            await say(a, `use phone_health {"what":["steps","sleep"]}`); await wait(2500);
+            const card = (await items(a)).find((i) => i.kind === "approval" && i.data.status === "pending");
+            await answer(a, "deny"); await wait(1500);
+            return card;
+          };
+          const first = await health(), second = await health();
+          await say(a, `use phone_health {"what":["steps"],"from":"2020-01-01"}`); await wait(2500);
+          const tooLong = (await items(a)).find((i) => i.kind === "approval" && i.data.status === "pending");
+          check("reading Apple Health asks every time and can never be given always-allow; an over-long range is refused before asking",
+            !!first && !!second && first.id !== second.id && [first, second].every((c) => c.data.tool === "phone_health" && !c.data.rule) && !tooLong,
+            JSON.stringify([first, second, tooLong].map((c) => c ? { tool: c.data.tool, rule: c.data.rule ?? null } : null)));
+        }
         await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();
         check("a message from a phone is marked as such", sent?.data.via === "iPhone");

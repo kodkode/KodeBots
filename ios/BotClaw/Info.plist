@@ -31,6 +31,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>KodeBotsHealth</key>
+	<string>$(KODEBOTS_HEALTH)</string>
 	<key>KodeBotsHome</key>
 	<string>$(KODEBOTS_HOME)</string>
 	<key>KodeBotsSharedKeychain</key>
@@ -50,6 +52,8 @@
 	<string>Lets a Bot look someone up in your contacts when you ask it to in its chat. It never changes them.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Used to check it is you before a Bot is deleted, given more access or sent a login.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Lets a Bot read the Health data you choose, like steps, sleep and heart rate, when you ask about it in its chat. It never changes your Health data.</string>
 	<key>NSHomeKitUsageDescription</key>
 	<string>Lets a Bot read your Apple Home accessories and change them when you ask it to in its chat.</string>
 	<key>NSLocalNetworkUsageDescription</key>

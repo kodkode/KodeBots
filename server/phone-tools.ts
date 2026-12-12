@@ -1,5 +1,5 @@
 // Tools that use the apps on the user's own iPhone: Calendar, Reminders, Contacts, where the phone is, timers,
-// and Apple Home.
+// Apple Home and Apple Health.
 // The Mac cannot reach into a phone, so a call here waits for a paired iPhone that has KodeBots open: the phone is
 // told a request is waiting, fetches it, does the work with the phone's own permission, and sends back the result.
 // Rules: only in the user's own chat with a Bot (not a routine, a group or another Bot's request), and always
@@ -25,6 +25,9 @@ const lines = (o: Record<string, unknown>) => Object.entries(o).filter(([, v]) =
 const HOME_SETTINGS = ["power", "brightness", "hue", "saturation", "color_temperature", "speed", "position", "temperature", "mode", "lock", "door", "security"] as const;
 /** These let someone into the house or switch off its alarm, so they get a card on every use. */
 export const HOME_GUARDED = new Set<string>(["lock", "door", "security"]);
+
+/** What can be read from Apple Health. The phone maps each name to exactly one kind of Health record. */
+const HEALTH_KINDS = ["steps", "distance", "active_energy", "exercise_minutes", "flights", "heart_rate", "resting_heart_rate", "hrv", "sleep", "workouts", "weight"] as const;
 
 export const PHONE_TOOLS = [
   tool({
@@ -118,6 +121,35 @@ export const PHONE_TOOLS = [
       if (action === "alarm" && !i.time) throw new Error("Give the alarm's time as HH:MM.");
       const title = action === "timer" ? "start a timer on your iPhone" : action === "alarm" ? "set an alarm on your iPhone" : action === "list" ? "list the timers and alarms it set on your iPhone" : "cancel a timer or alarm on your iPhone";
       return onPhone(ctx, "timer", action, action !== "list", title, action === "list" ? "The ones KodeBots set" : action === "cancel" && !i.id ? "All the ones KodeBots set" : lines(args), args);
+    },
+  }),
+  tool({
+    name: "phone_health",
+    description:
+      "Read the person's Apple Health data through their iPhone, to answer a question about their activity, sleep, heart " +
+      "or workouts. Read only: Health data is never changed. `what`: the kinds you need, from steps, distance (walked or " +
+      "run), active_energy, exercise_minutes, flights, heart_rate, resting_heart_rate, hrv, sleep, workouts, weight. They " +
+      "come back per day between `from` and `to` (default: the last 7 days; at most 92 days in one call): totals for " +
+      "activity, average with lowest and highest for heart rate, time asleep per night with its stages, and each workout " +
+      "with its kind, length, distance and energy. Only what the person allowed in the phone's Health permission comes " +
+      "back (they may have shared only the last 30 days), and the phone cannot tell \"not allowed\" from \"no data\": when " +
+      "something is empty, say both are possible. " +
+      "You are not a doctor: report what the data shows and leave diagnosis to one. The person is asked every time. " +
+      "Works only when they ask in this chat with KodeBots open on the phone.",
+    input: z.object({
+      what: z.array(z.enum(HEALTH_KINDS)).min(1).max(HEALTH_KINDS.length).describe("which kinds of data"),
+      from: when("start of the range"), to: when("end of the range"),
+    }),
+    summarize: (i) => [...new Set(i.what)].join(", ").replaceAll("_", " "),
+    run: async (i, ctx) => {
+      const what = [...new Set(i.what)];
+      // Refused here, before the person is asked for something the phone would turn down anyway.
+      const start = i.from ? Date.parse(i.from) : NaN, end = i.to ? Date.parse(i.to) : Date.now();
+      if (end - start > 93 * 86_400_000) throw new Error("That is more than 92 days in one call. Ask for a shorter range, or for several ranges one after another.");
+      if (end < start) throw new Error("The range ends before it starts.");
+      const range = i.from || i.to ? `${i.from ?? "7 days before"} to ${i.to ?? "now"}` : "The last 7 days";
+      // Every time: what comes back is about the person's body and goes to the model, so no standing permission covers it.
+      return onPhone(ctx, "health", "read", false, "read your Apple Health data", `${what.join(", ").replaceAll("_", " ")}\n${range}`, { what, from: i.from, to: i.to }, true);
     },
   }),
   tool({

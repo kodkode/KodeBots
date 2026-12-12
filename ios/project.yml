@@ -25,6 +25,7 @@ targets:
         NSRemindersFullAccessUsageDescription: Lets a Bot read your reminders and add, change, check off or delete them when you ask it to in its chat.
         NSContactsUsageDescription: Lets a Bot look someone up in your contacts when you ask it to in its chat. It never changes them.
         NSHomeKitUsageDescription: Lets a Bot read your Apple Home accessories and change them when you ask it to in its chat.
+        NSHealthShareUsageDescription: Lets a Bot read the Health data you choose, like steps, sleep and heart rate, when you ask about it in its chat. It never changes your Health data.
         NSAlarmKitUsageDescription: "A Bot can set a timer or an alarm for you, after you allow it in the chat."
         # A voice chat goes on, and Siri dictation listens, without the app on screen.
         UIBackgroundModes: [audio]
@@ -42,6 +43,8 @@ targets:
         KodeBotsSharedKeychain: $(AppIdentifierPrefix)app.botclaw.shared
         # YES when this copy was built with Apple Home (see KODEBOTS_HOME below); the app hides Home otherwise.
         KodeBotsHome: $(KODEBOTS_HOME)
+        # The same for Apple Health (KODEBOTS_HEALTH below).
+        KodeBotsHealth: $(KODEBOTS_HEALTH)
     # The app's entitlements are in BotClaw/BotClaw.entitlements, kept by hand (not generated here, so that the
     # build can swap in a copy with Apple Home added, see KODEBOTS_ENTITLEMENTS below):
     # - aps-environment "development": push notifications. The app is installed from this Mac with a development
@@ -55,6 +58,8 @@ targets:
         # time when it can be: scripts/install-iphone.sh passes KODEBOTS_HOME=YES and an entitlements file that is
         # this one plus com.apple.developer.homekit. Without it the app builds and runs, with Home left out.
         KODEBOTS_HOME: "NO"
+        # Apple Health is added the same way: KODEBOTS_HEALTH=YES and com.apple.developer.healthkit in that file.
+        KODEBOTS_HEALTH: "NO"
         KODEBOTS_ENTITLEMENTS: BotClaw/BotClaw.entitlements
         CODE_SIGN_ENTITLEMENTS: $(KODEBOTS_ENTITLEMENTS)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
