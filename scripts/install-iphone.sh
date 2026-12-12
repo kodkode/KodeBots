@@ -4,7 +4,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$ROOT/ios"
-DEVICE="$(xcrun devicectl list devices 2>/dev/null | awk '/iPhone/ && /physical/ && (/available/ || /connected/) && !/unavailable/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) { print $i; exit } }')"
+# A just-paired iPhone is listed without the word "physical" for a while; the address pattern below only fits a real device.
+DEVICE="$(xcrun devicectl list devices 2>/dev/null | awk '/iPhone/ && !/simulated/ && (/available/ || /connected/) && !/unavailable/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) { print $i; exit } }')"
 if [[ -z "$DEVICE" ]]; then
   echo "No reachable iPhone found. Unlock it, connect it by cable (or join the same Wi-Fi), tap Trust if asked, then run this again."
   xcrun devicectl list devices 2>/dev/null | grep -E "iPhone" || true
