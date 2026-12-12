@@ -674,7 +674,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 kbd { font: inherit; font-size: 12.5px; background: var(--surface); border-radius: 6px; padding: 2px 7px; color: var(--muted); white-space: nowrap; }
 
 /* What went wrong and what you should know: a small stack, each closed by hand. */
-.toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; flex-direction: column; gap: 6px; align-items: stretch; max-width: min(560px, 86vw); }
+/* Above the message box, so a notice never covers what is being typed. */
+.toasts { position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; flex-direction: column; gap: 6px; align-items: stretch; max-width: min(560px, 86vw); }
 .toasts-head { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); padding: 0 12px; }
 .toasts .toast { position: static; transform: none; cursor: default; max-width: none; border-radius: 16px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 9px 12px 9px 16px; }
 .toasts .toast .chip-x { color: inherit; opacity: 0.8; margin-top: 3px; cursor: pointer; }
@@ -703,3 +704,17 @@ button.page-title { border: 0; padding: 2px 6px; margin: 0 -6px; border-radius: 
   .print-page .page-view, .print-page .page-title { color: #000; }
   html.print-page, .print-page body, .print-page #root, .print-page .app { height: auto !important; overflow: visible !important; }
 }
+
+/* A Page's buttons, and commenting on part of a Page. */
+.page-button { margin: 10px 0; }
+.page-button button { display: inline-flex; align-items: center; gap: 7px; }
+.comment-box { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; padding: 8px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
+.comment-on { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; max-width: 55%; }
+.comment-box .comment-on:only-child { max-width: none; white-space: normal; }
+.comment-box input { flex: 1; min-width: 120px; }
+.page-view.commenting { cursor: pointer; }
+.page-view.commenting :is(h1, h2, h3, h4, h5, h6, p, li, pre, blockquote, figure, .md-table) { border-radius: 6px; outline: 1px dashed transparent; outline-offset: 3px; }
+.page-view.commenting :is(h1, h2, h3, h4, h5, h6, p, li, pre, blockquote, figure, .md-table):hover { outline-color: var(--mention); background: color-mix(in srgb, var(--mention) 8%, transparent); }
+.page-comments { display: flex; flex-direction: column; }
+button.as-text { border: 0; background: none; padding: 0; text-align: left; font-weight: 400; border-radius: 0; color: inherit; cursor: pointer; }
+.panel-body .row button.active { background: var(--surface); border-color: var(--text); }

@@ -4,6 +4,7 @@ import { FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, onColor
 import type { PanelTab } from "./panels.tsx";
 import { MicListener, ReplyReader, Speaker, VOICES, languageOf, saveVoicePrefs, transcribe, voiceAudio, voicePrefs } from "./voice.ts";
 import { useStream } from "./stream.ts";
+import { clearComments, commentsAsText, editComment, removeComment, restoreComments, useComments } from "./comments.ts";
 
 const TOOL_LABEL: Record<string, string> = {
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
@@ -792,6 +793,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
   const picker = useRef<HTMLInputElement>(null);
   const recog = useRef<any>(null);
 
+  const comments = useComments(bot.id);
   useEffect(() => { sessionStorage.setItem(`draft.${bot.id}`, draft); }, [draft, bot.id]);
   useAsked<Prefill>("prefill", (p) => {
     if (p.chat && p.chat !== bot.id) return;
@@ -850,13 +852,15 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
 
   const send = async () => {
     const text = draft.trim();
-    if ((!text && !files.length) || uploading) return;
+    if ((!text && !files.length && !comments.length) || uploading) return;
     if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
-    const sent = files, answering = replyTo;
-    setDraft(""); setFiles([]); setMention(null); setReplyTo(null);
+    const sent = files, answering = replyTo, remarks = comments;
+    setDraft(""); setFiles([]); setMention(null); setReplyTo(null); clearComments(bot.id);
     onSent();
-    try { await api("POST", `/api/bots/${bot.id}/messages`, { text, files: sent.map((f) => f.path), replyTo: answering?.id }); await refresh(); }
-    catch (e: any) { setDraft(text); setFiles(sent); setReplyTo(answering); onError(e.message); }
+    // Comments on a Page go under the message, each with the part it is about.
+    const whole = [text, commentsAsText(remarks)].filter(Boolean).join("\n\n");
+    try { await api("POST", `/api/bots/${bot.id}/messages`, { text: whole, files: sent.map((f) => f.path), replyTo: answering?.id }); await refresh(); }
+    catch (e: any) { setDraft(text); setFiles(sent); setReplyTo(answering); restoreComments(bot.id, remarks); onError(e.message); }
   };
 
   // Dictation where the browser offers it: speech becomes editable text in the box, nothing is sent by itself.
@@ -879,7 +883,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
     return () => window.removeEventListener("keydown", onKey);
   }, [Speech]);
 
-  const hasText = !!draft.trim() || files.length > 0;
+  const hasText = !!draft.trim() || files.length > 0 || comments.length > 0;
   return (
     <footer>
       <div className="composer-wrap">
@@ -899,6 +903,19 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
           </div>
         )}
         {voice && <VoiceChat bot={bot} detail={detail} onClose={() => setVoice(false)} onError={onError} />}
+        {comments.length > 0 && (
+          <div className="page-comments">
+            {comments.map((c) => (
+              <div className="replying" key={c.id}>
+                <Icon name="reply" size={13} />
+                <button className="replying-text as-text" title="Change this comment" onClick={() => { const t = prompt(`Comment on ${c.part}`, c.text); if (t === null) return; if (t.trim()) editComment(bot.id, c.id, t.trim().slice(0, 500)); else removeComment(bot.id, c.id); }}>
+                  <strong>{c.text}</strong> on {c.part}, in {c.pageTitle}
+                </button>
+                <button className="chip-x" onClick={() => removeComment(bot.id, c.id)} aria-label="Remove this comment"><Icon name="x" size={11} /></button>
+              </div>
+            ))}
+          </div>
+        )}
         {replyTo && (
           <div className="replying">
             <Icon name="reply" size={13} />

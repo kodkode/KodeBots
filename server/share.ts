@@ -52,6 +52,8 @@ function render(title: string, content: string, updated: number): string {
           const spec = readChart(String(code.children?.[0]?.value ?? ""));
           if (spec) return h("figure", { dangerouslySetInnerHTML: { __html: chartSvg(spec, "var(--text)", "var(--line)") } });
         }
+        // A Page's buttons are its owner's: a reader of the link is shown none.
+        if (code?.properties?.className?.includes?.("language-button")) return null;
         return h("pre", null, children);
       },
     } as any,

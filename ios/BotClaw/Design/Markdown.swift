@@ -9,16 +9,24 @@ struct MarkdownText: View {
     let charts: [ChartSpec]
     /// In a Page: a table with more than six rows gets a filter field.
     let filters: Bool
+    /// Buttons the text holds as ```button blocks (see web/src/page-button.ts). They work only where `onButton` is
+    /// given, which is in a Page; anywhere else a button is shown as its name and does nothing.
+    let buttons: [PageButtonSpec]
+    var onButton: ((PageButtonSpec) -> Void)?
 
     /// What a text parsed into, kept so a chat that redraws (a new message, text arriving) does not parse
     /// every visible message again. `keep` is off for text that is still being written.
-    private final class Parsed { let blocks: [Block]; let charts: [ChartSpec]; init(_ b: [Block], _ c: [ChartSpec]) { blocks = b; charts = c } }
+    private final class Parsed {
+        let blocks: [Block]; let charts: [ChartSpec]; let buttons: [PageButtonSpec]
+        init(_ b: [Block], _ c: [ChartSpec], _ p: [PageButtonSpec]) { blocks = b; charts = c; buttons = p }
+    }
     private static let parsedTexts: NSCache<NSString, Parsed> = { let c = NSCache<NSString, Parsed>(); c.countLimit = 400; return c }()
 
-    init(_ text: String, filters: Bool = false, keep: Bool = true) {
+    init(_ text: String, filters: Bool = false, keep: Bool = true, onButton: ((PageButtonSpec) -> Void)? = nil) {
         self.filters = filters
+        self.onButton = onButton
         if keep, let known = Self.parsedTexts.object(forKey: text as NSString) {
-            blocks = known.blocks; charts = known.charts
+            blocks = known.blocks; charts = known.charts; buttons = known.buttons
             return
         }
         // Each chart block that reads as a chart is swapped for a marker paragraph before the Markdown is parsed.
@@ -32,9 +40,28 @@ struct MarkdownText: View {
             }
             for (range, index) in pieces.reversed() { source = (source as NSString).replacingCharacters(in: range, with: "\n\nKODEBOTSCHART\(index)\n\n") }
         }
+        var pressed: [PageButtonSpec] = []
+        if source.contains("```button") {
+            let ns = source as NSString
+            var pieces: [(NSRange, Int)] = []
+            for m in Self.buttonPattern.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+                guard let spec = PageButtonSpec.read(ns.substring(with: m.range(at: 1))) else { continue }
+                pieces.append((m.range, pressed.count)); pressed.append(spec)
+            }
+            for (range, index) in pieces.reversed() { source = (source as NSString).replacingCharacters(in: range, with: "\n\nKODEBOTSBUTTON\(index)\n\n") }
+        }
         blocks = Self.parse(source)
         charts = found
-        if keep { Self.parsedTexts.setObject(Parsed(blocks, charts), forKey: text as NSString) }
+        buttons = pressed
+        if keep { Self.parsedTexts.setObject(Parsed(blocks, charts, buttons), forKey: text as NSString) }
+    }
+
+    private static let buttonPattern = try! NSRegularExpression(pattern: "```button[ \\t]*\\n([\\s\\S]*?)\\n```")
+
+    private func buttonIndex(_ block: Block) -> Int? {
+        let plain = String(block.text.characters)
+        guard plain.hasPrefix("KODEBOTSBUTTON"), let n = Int(plain.dropFirst(14)), n < buttons.count else { return nil }
+        return n
     }
 
     private static let chartPattern = try! NSRegularExpression(pattern: "```chart[ \\t]*\\n([\\s\\S]*?)\\n```")
@@ -73,7 +100,14 @@ struct MarkdownText: View {
                 case .table:
                     TableBlock(rows: block.rows, alignments: block.alignments, filterable: filters)
                 case .paragraph:
-                    if let n = chartIndex(block) { ChartBlock(spec: charts[n]) } else {
+                    if let n = chartIndex(block) { ChartBlock(spec: charts[n]) } else if let n = buttonIndex(block) {
+                        if let onButton {
+                            Button { onButton(buttons[n]) } label: { Label(buttons[n].label, systemImage: "play.fill") }
+                                .buttonStyle(PillButtonStyle(kind: .primary)).padding(.vertical, 2)
+                        } else {
+                            Label(buttons[n].label, systemImage: "play.circle").font(.small).foregroundStyle(Theme.muted)
+                        }
+                    } else {
                         Text(block.text).padding(.leading, CGFloat(block.indent) * 16 + (block.indent > 0 ? 21 : 0))
                     }
                 }
@@ -268,6 +302,20 @@ private struct TableBlock: View {
 }
 
 /// A chart a Bot drew in Markdown as a ```chart block: bar, line or pie, the same spec the Mac draws (web/src/chart.ts).
+/// A button on a Page: it runs one routine of the Bot that owns the Page, after you confirm.
+struct PageButtonSpec: Hashable, Identifiable {
+    let label: String
+    let routine: String
+    var id: String { routine + "\u{1}" + label }
+
+    static func read(_ json: String) -> PageButtonSpec? {
+        guard let data = json.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let routine = (object["routine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !routine.isEmpty else { return nil }
+        let label = (object["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return PageButtonSpec(label: String((label.isEmpty ? "Run \(routine)" : label).prefix(60)), routine: String(routine.prefix(120)))
+    }
+}
+
 struct ChartSpec: Decodable {
     struct Series: Decodable { let name: String; let values: [Double] }
     let type: String

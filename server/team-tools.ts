@@ -60,7 +60,10 @@ export const TEAM_TOOLS = [
       "briefing), not for chat replies. Saving under an existing title replaces that Page. A Page can hold charts: " +
       "a fenced code block with the language `chart` and JSON like {\"type\":\"bar\",\"title\":\"Sales\",\"labels\":[\"Jan\",\"Feb\"]," +
       "\"series\":[{\"name\":\"2026\",\"values\":[12,19]}]} (type bar, line or pie; up to 6 series, 60 labels; a pie uses " +
-      "the first series). Tables with more than six rows get a filter box, so trackers can be one long table.",
+      "the first series). Tables with more than six rows get a filter box, so trackers can be one long table. A Page can " +
+      "hold buttons that run one of your routines when the user presses them and confirms: a fenced code block with the " +
+      "language `button` and JSON like {\"label\":\"Run the weekly digest\",\"routine\":\"Weekly pipeline digest\"} " +
+      "(the routine's exact name; create the routine first). Add a button only when the user asks for one.",
     input: z.object({ title: z.string().min(1).max(120), content: z.string().max(200_000).describe("The whole Page in Markdown") }),
     summarize: (i) => i.title,
     run: async (i, ctx) => {

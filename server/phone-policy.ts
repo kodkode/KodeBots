@@ -22,6 +22,7 @@ export const PHONE_ALLOW = new Set([
   "approvals.decide", // allow once or deny; "always" is refused
   "bots.routines.create", "routines.patch", "routines.run", "routines.delete",
   "pages.get", "pages.put", "pages.delete",
+  "pages.button", // runs a routine the Page holds a button for; the phone could already run any routine (routines.run)
   "pages.share", "pages.unshare", // a read-only link to a Page, through the tunnel. The phone app asks for Face ID before making one.
   "memory.delete", "rules.delete", "skills.delete",
   "groups.create", "groups.get", "groups.patch", "groups.delete", "groups.messages", "groups.read", "groups.stop",

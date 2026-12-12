@@ -214,4 +214,8 @@ filter chips like the search scopes; list rows like the Pages list, with a 36-po
 - Library: chips (All, Pages, Media, Links, Files, Pinned), then Pinned, Today, This week, Older.
 - Picture viewer (Mac): always dark, name and "1 of N" top left, actions top right, arrows at the sides, thumbnails
   along the bottom.
+- Page button: the filled pill with a small play mark, on its own line where the Bot put it.
+- Commenting on a Page (Mac): the Comment button turns into "Done commenting"; parts of the Page get a dashed outline
+  in the mention colour under the pointer; a strip above the Page names the part picked and takes the comment;
+  waiting comments sit above the message box in the same strip as "Replying to".
 If the owner has screenshots of these screens in the real app, they outrank everything in this pass.

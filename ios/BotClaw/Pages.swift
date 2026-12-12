@@ -13,6 +13,9 @@ struct PageView: View {
     @State private var confirmDelete = false
     @State private var confirmShare = false
     @State private var sharing: SharedText?
+    /// A button on the Page that was pressed and waits for "Run".
+    @State private var pressing: PageButtonSpec?
+    @State private var started: String?
 
     /// When the Mac says this Page last changed. A Bot may rewrite it while it is open.
     private var updated: Double? { model.extras[botId]?.pages.first { $0.id == pageId }?.updated }
@@ -30,7 +33,10 @@ struct PageView: View {
                     if page.content.range(of: #"^\s*# "#, options: .regularExpression) == nil {
                         Text(page.title).font(.system(.title2, weight: .semibold)).foregroundStyle(Theme.text)
                     }
-                    MarkdownText(page.content, filters: true).foregroundStyle(Theme.text).textSelection(.enabled)
+                    if let started {
+                        Label(started, systemImage: "checkmark.circle").font(.small).foregroundStyle(Theme.muted)
+                    }
+                    MarkdownText(page.content, filters: true, onButton: { pressing = $0 }).foregroundStyle(Theme.text).textSelection(.enabled)
                 } else {
                     Text("Loading…").font(.reading).foregroundStyle(Theme.muted)
                 }
@@ -90,11 +96,26 @@ struct PageView: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text("Anyone with the link can read this Page, including later edits, until you stop sharing it. It goes through your Mac's Cloudflare tunnel.") }
         .sheet(item: $sharing) { ActivityView(items: [$0.text]).presentationDetents([.medium]) }
+        .alert("Run routine “\(pressing?.routine ?? "")” on \(botName)?", isPresented: Binding(get: { pressing != nil }, set: { if !$0 { pressing = nil } }), presenting: pressing) { button in
+            Button("Run") {
+                Task {
+                    struct Started: Decodable { let started: String }
+                    guard let done = await model.call("POST", "/pages/\(pageId)/button", ["routine": button.routine], as: Started.self, detailsOf: botId) else { return }
+                    Haptics.done()
+                    withAnimation { started = "Started “\(done.started)”. What it finds will show in \(botName)'s chat." }
+                    try? await Task.sleep(for: .seconds(6))
+                    withAnimation { started = nil }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
         .alert("Delete the Page “\(page?.title ?? "")”?", isPresented: $confirmDelete) {
             Button("Delete Page", role: .destructive) { Task { await model.call("DELETE", "/pages/\(pageId)", detailsOf: botId); dismiss() } }
             Button("Cancel", role: .cancel) {}
         }
     }
+
+    private var botName: String { model.bots.first { $0.id == botId }?.name.trimmingCharacters(in: .whitespaces) ?? "this Bot" }
 
     private func load() async {
         if let fresh = await model.fetch("/pages/\(pageId)", as: Page.self) { page = fresh }

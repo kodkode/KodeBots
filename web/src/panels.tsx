@@ -1,6 +1,8 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
 import { ask } from "./chat.tsx";
+import { addComment, describePart, useComments } from "./comments.ts";
+import { type PageButton } from "./page-button.ts";
 import { Avatar, COLORS, FilePreview, Icon, Md, Modal, SHAPES, Toggle, Viewer, dollars, fileSize, imageUrl } from "./ui.tsx";
 
 export type PanelTab = "computer" | "pages" | "library" | "details";
@@ -240,6 +242,50 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: "", content: "" });
   const [sharing, setSharing] = useState(false);
+  // Commenting: click a part of the Page (or select a few words), say what should change, and it waits above the
+  // message box to go with the next message.
+  const [commenting, setCommenting] = useState(false);
+  const [target, setTarget] = useState<string | null>(null);
+  const [remark, setRemark] = useState("");
+  const [started, setStarted] = useState("");
+  const article = useRef<HTMLElement>(null);
+  const waiting = useComments(bot.id);
+  const pickedWords = () => {
+    const sel = window.getSelection(), text = sel?.toString().replace(/\s+/g, " ").trim() ?? "";
+    return text && sel?.anchorNode && article.current?.contains(sel.anchorNode) ? `the words "${text.length > 90 ? text.slice(0, 90).trimEnd() + "…" : text}"` : null;
+  };
+  const toggleCommenting = () => {
+    const words = pickedWords();
+    if (words) { setCommenting(true); setTarget(words); setRemark(""); return; }
+    setCommenting((on) => !on); setTarget(null);
+  };
+  const toggleRef = useRef(toggleCommenting); toggleRef.current = toggleCommenting;
+  const pageOpen = !!open && !editing;
+  useEffect(() => {
+    if (!pageOpen) { setCommenting(false); setTarget(null); return; }
+    const key = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "c") { e.preventDefault(); toggleRef.current(); } };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [pageOpen]);
+  const pickPart = (e: React.MouseEvent) => {
+    if (!commenting || !article.current) return;
+    e.preventDefault(); e.stopPropagation();
+    const words = pickedWords();
+    const el = (e.target as Element).closest("figure, .md-table, h1, h2, h3, h4, h5, h6, li, pre, blockquote, p");
+    if (!words && (!el || !article.current.contains(el))) return;
+    setTarget(words ?? describePart(el!, article.current)); setRemark("");
+  };
+  const saveRemark = () => {
+    if (!target || !remark.trim() || !open) return;
+    addComment(bot.id, { pageTitle: open.title, part: target, text: remark.trim().slice(0, 500) });
+    setTarget(null); setRemark("");
+  };
+  const pressButton = (b: PageButton) => {
+    if (!open || !confirm(`Run routine "${b.routine}" on ${bot.name.trim()}?`)) return;
+    api("POST", `/api/pages/${open.id}/button`, { routine: b.routine })
+      .then(() => { setStarted(`Started "${b.routine}". What it finds will show in ${bot.name.trim()}'s chat.`); setTimeout(() => setStarted(""), 6000); return refresh(); })
+      .catch((e) => onError(e.message));
+  };
   const load = (id: string) => api("GET", `/api/pages/${id}`).then((p) => { setOpen(p); setEditing(false); }).catch((e) => onError(e.message));
   // A Page found by a search, or picked on Today, opens straight away.
   useEffect(() => { if (openId) { void load(openId); onOpened?.(); } }, [openId]); // eslint-disable-line
@@ -275,6 +321,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
           ) : (
             <>
               <button onClick={() => { if (open.shared) setSharing(true); else if (confirm(`Share "${open.title}" by link? Anyone with the link can read this Page, including later edits, until you stop sharing it. It goes through your Cloudflare tunnel.`)) api("POST", `/api/pages/${open.id}/share`, {}).then(() => load(open.id)).then(() => setSharing(true)).then(refresh).catch((e) => onError(e.message)); }}>{open.shared ? "Shared" : "Share"}</button>
+              <button className={commenting ? "active" : ""} onClick={toggleCommenting} title="Click a part of the Page, or select a few words, and say what should change (Cmd+Shift+C)">{commenting ? "Done commenting" : "Comment"}</button>
               <button onClick={() => { setDraft({ title: open.title, content: open.content }); setEditing(true); }}>Edit</button>
               <button onClick={() => printPage(open.title)} title="Print this Page, or save it as a PDF">PDF</button>
               <button onClick={() => { if (confirm(`Delete the Page "${open.title}"?`)) void api("DELETE", `/api/pages/${open.id}`).then(() => setOpen(null)).then(refresh); }}>Delete</button>
@@ -300,7 +347,20 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
       ) : (
         <>
           <button className="page-title" title="Rename this Page" onClick={() => { const title = prompt("Page name", open.title); if (title?.trim() && title.trim() !== open.title) api("PUT", `/api/pages/${open.id}`, { title: title.trim().slice(0, 200), content: open.content }).then(() => load(open.id)).then(refresh).catch((e) => onError(e.message)); }}>{open.title}</button>
-          <article className="page-view"><Md filters>{open.content.replace(/^\s*# (.*)\n?/, (line: string, t: string) => (t.trim() === open.title.trim() ? "" : line))}</Md></article>
+          {started && <div className="note">{started}</div>}
+          {commenting && (
+            <div className="comment-box">
+              {target ? (
+                <>
+                  <span className="comment-on">On {target}</span>
+                  <input autoFocus value={remark} placeholder="What should change?" aria-label="Your comment" maxLength={500}
+                    onChange={(e) => setRemark(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveRemark(); } else if (e.key === "Escape") { e.stopPropagation(); setTarget(null); } }} />
+                </>
+              ) : <span className="comment-on">Click the heading, table, chart or paragraph you want changed{waiting.length ? `. ${waiting.length} comment${waiting.length === 1 ? "" : "s"} will go with your next message.` : "."}</span>}
+            </div>
+          )}
+          <article ref={article} className={"page-view" + (commenting ? " commenting" : "")} onClickCapture={pickPart}><Md filters onButton={pressButton}>{open.content.replace(/^\s*# (.*)\n?/, (line: string, t: string) => (t.trim() === open.title.trim() ? "" : line))}</Md></article>
         </>
       )}
     </div>

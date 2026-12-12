@@ -2,6 +2,7 @@ import { memo, useState, useEffect, useMemo, useRef, type CSSProperties, type Re
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chartSvg, readChart } from "./chart.ts";
+import { readButton, type PageButton } from "./page-button.ts";
 import type { Bot } from "./api.ts";
 
 // Avatars in the style the reference app uses: a flat shape in the Bot's colour with two tilted white
@@ -170,13 +171,17 @@ export function Toggle({ checked, onChange, label, hint }: { checked: boolean; o
 // Bot-written Markdown (GitHub flavour, so tables work), rendered without anything that makes the browser fetch an address by itself.
 // A remote image is a request to whatever address the Bot wrote, with whatever it put in that address,
 // so images are shown as a link the user can choose to open instead.
-export const Md = memo(function Md({ children, filters }: { children: string; /** In a Page: a long table gets a filter box. */ filters?: boolean }) {
+export const Md = memo(function Md({ children, filters, onButton }: {
+  children: string; /** In a Page: a long table gets a filter box. */ filters?: boolean;
+  /** In a Page: a ```button block is drawn as a button that calls this. Anywhere else it stays code. */ onButton?: (b: PageButton) => void;
+}) {
   // The same components every time, so a table's filter keeps what was typed while the Page refreshes.
-  const components = useMemo(() => mdComponents(!!filters), [filters]);
+  const press = useRef(onButton); press.current = onButton;
+  const components = useMemo(() => mdComponents(!!filters, onButton ? (b) => press.current?.(b) : undefined), [filters, !!onButton]);
   return <Markdown remarkPlugins={PLUGINS} components={components}>{children}</Markdown>;
 });
 const PLUGINS = [remarkGfm];
-function mdComponents(filters: boolean): Components {
+function mdComponents(filters: boolean, onButton?: (b: PageButton) => void): Components {
   return {
         // Tables, strikethrough and task lists come from GitHub-flavoured Markdown. A wide table scrolls
         // inside its own box rather than stretching the message.
@@ -187,6 +192,10 @@ function mdComponents(filters: boolean): Components {
           if (code?.properties?.className?.includes?.("language-chart")) {
             const spec = readChart(String(code.children?.[0]?.value ?? ""));
             if (spec) return <figure className="md-chart" dangerouslySetInnerHTML={{ __html: chartSvg(spec, "var(--text)", "var(--line)") }} />;
+          }
+          if (onButton && code?.properties?.className?.includes?.("language-button")) {
+            const b = readButton(String(code.children?.[0]?.value ?? ""));
+            if (b) return <p className="page-button"><button className="primary" onClick={() => onButton(b)}><Icon name="play" size={12} /> {b.label}</button></p>;
           }
           return <pre>{children}</pre>;
         },

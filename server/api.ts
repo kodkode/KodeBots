@@ -20,6 +20,7 @@ import { listDir, type BotRow } from "./tools.ts";
 import { resolveInWorkspace } from "./sandbox.ts";
 import { describeSchedule, nextRun, scheduleSchema, validZone } from "./schedule.ts";
 import { rescheduleBot, runRoutine, zoneOf, type Routine } from "./scheduler.ts";
+import { buttonsIn } from "../web/src/page-button.ts";
 import { triggerOf } from "./hooks.ts";
 import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
@@ -643,6 +644,19 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     return {};
   }],
   ["pages.delete", "DELETE", /^\/api\/pages\/([\w-]+)$/, (m) => { run("DELETE FROM pages WHERE id = ?", m[1]); return {}; }],
+  // A button on a Page runs one routine of the Bot that owns the Page, and only a routine the Page holds a button for.
+  // Both apps ask "Run routine ... ?" before calling this.
+  ["pages.button", "POST", /^\/api\/pages\/([\w-]+)\/button$/, async (m, req) => {
+    const page = get<{ bot_id: string; content: string }>("SELECT bot_id, content FROM pages WHERE id = ?", m[1]);
+    if (!page) throw new HttpError(404, "no such Page");
+    const wanted = String(((await body(req)) as any)?.routine ?? "").trim().toLowerCase();
+    if (!wanted || !buttonsIn(page.content).some((b) => b.routine.toLowerCase() === wanted)) throw new HttpError(400, "This Page has no button for that routine.");
+    const bot = get<{ name: string }>("SELECT name FROM bots WHERE id = ?", page.bot_id);
+    const r = all<Routine>("SELECT * FROM routines WHERE bot_id = ?", page.bot_id).find((x) => x.name.trim().toLowerCase() === wanted);
+    if (!r) throw new HttpError(404, `${bot?.name.trim() ?? "This Bot"} has no routine with that name any more.`);
+    void runRoutine(r);
+    return { started: r.name };
+  }],
 
   // Clears the Bots' shared workspace. Conversations, memory and settings are kept.
   ["computer.reset", "POST", /^\/api\/computer\/reset$/, () => {
