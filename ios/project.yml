@@ -24,6 +24,8 @@ targets:
         NSCalendarsFullAccessUsageDescription: Lets a Bot read your calendar and add, change or delete events when you ask it to in its chat.
         NSRemindersFullAccessUsageDescription: Lets a Bot read your reminders and add, change, check off or delete them when you ask it to in its chat.
         NSContactsUsageDescription: Lets a Bot look someone up in your contacts when you ask it to in its chat. It never changes them.
+        NSHomeKitUsageDescription: Lets a Bot read your Apple Home accessories and change them when you ask it to in its chat.
+        NSAlarmKitUsageDescription: "A Bot can set a timer or an alarm for you, after you allow it in the chat."
         NSLocationWhenInUseUsageDescription: Lets a Bot read where this iPhone is when you ask it to in its chat.
         NSSpeechRecognitionUsageDescription: Used in voice chat, to turn what you say into the message sent to a Bot.
         # The Mac is reached by its local address with a certificate it made itself. The app checks that
@@ -36,20 +38,23 @@ targets:
             CFBundleURLSchemes: [kodebots]
         # The part of the Keychain the app shares with its share extension (see ShareKit.swift).
         KodeBotsSharedKeychain: $(AppIdentifierPrefix)app.botclaw.shared
-    # Push notifications. The app is installed from this Mac with a development signature, so it is Apple's
-    # "development" (sandbox) push service that reaches it.
-    entitlements:
-      path: BotClaw/BotClaw.entitlements
-      properties:
-        aps-environment: development
-        # The first group is the app's own, as before: its pairing stays where it is. The second is shared with
-        # the share extension, which gets a copy of the pairing there.
-        keychain-access-groups:
-          - $(AppIdentifierPrefix)app.botclaw.ios
-          - $(AppIdentifierPrefix)app.botclaw.shared
+        # YES when this copy was built with Apple Home (see KODEBOTS_HOME below); the app hides Home otherwise.
+        KodeBotsHome: $(KODEBOTS_HOME)
+    # The app's entitlements are in BotClaw/BotClaw.entitlements, kept by hand (not generated here, so that the
+    # build can swap in a copy with Apple Home added, see KODEBOTS_ENTITLEMENTS below):
+    # - aps-environment "development": push notifications. The app is installed from this Mac with a development
+    #   signature, so it is Apple's "development" (sandbox) push service that reaches it.
+    # - keychain-access-groups: the first group is the app's own, as before: its pairing stays where it is. The
+    #   second is shared with the share extension, which gets a copy of the pairing there.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.ios
+        # Apple Home needs a permission from Apple that only a signed-in Xcode can fetch, so it is added at build
+        # time when it can be: scripts/install-iphone.sh passes KODEBOTS_HOME=YES and an entitlements file that is
+        # this one plus com.apple.developer.homekit. Without it the app builds and runs, with Home left out.
+        KODEBOTS_HOME: "NO"
+        KODEBOTS_ENTITLEMENTS: BotClaw/BotClaw.entitlements
+        CODE_SIGN_ENTITLEMENTS: $(KODEBOTS_ENTITLEMENTS)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic
@@ -65,6 +70,7 @@ targets:
     sources:
       - Activity
       - path: BotClaw/BotActivity.swift
+      - path: BotClaw/BotAlarm.swift
     info:
       path: Activity/Info.plist
       properties:

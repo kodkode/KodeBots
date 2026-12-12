@@ -11,10 +11,11 @@ export type BotRow = {
 // `review: false` keeps the request away from Auto Review: the user always sees the card.
 // `draft` turns the card into an editable draft of an outgoing message: the user can change the fields marked
 // editable before choosing Send, and what they changed comes back in `edits` (set before `approve` resolves).
+// `app` names the app a draft goes out through; the card shows it at its top.
 export type DraftField = { key: string; label: string; value: string; long: boolean; editable: boolean };
 export type ApprovalRequest = {
   title: string; summary: string; rule?: { kind: string; pattern: string }; review?: boolean;
-  draft?: DraftField[]; edits?: Record<string, string>;
+  draft?: DraftField[]; edits?: Record<string, string>; app?: string;
 };
 export type Decision = "once" | "always" | "deny" | "expired";
 

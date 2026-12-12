@@ -149,7 +149,11 @@ struct ChatItem: Identifiable, Hashable {
     var lines: [CallLine] = []
     /// An approval for an outgoing message carries its draft; `edited` says the user changed it before sending.
     var draft: [DraftField] = []
+    /// The app a draft goes out through (the connector's name), shown at the top of its card.
+    var app: String?
     var edited = false
+    /// An approval that "Always allow" (on the Mac) could cover. Some never can: unlocking a door asks every time.
+    var canAlways = false
 }
 
 /// One field of a draft a Bot prepared (an email or chat message): shown in the approval card, some of them editable.
@@ -180,7 +184,7 @@ extension ChatItem: Decodable {
     }
     enum DataKeys: String, CodingKey {
         case text, origin, routineName, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
-        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited
+        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -209,7 +213,9 @@ extension ChatItem: Decodable {
         seconds = try? d.decode(Double.self, forKey: .seconds)
         lines = (try? d.decode(LenientList<CallLine>.self, forKey: .lines))?.values ?? []
         draft = (try? d.decode(LenientList<DraftField>.self, forKey: .draft))?.values ?? []
+        app = string(.app)
         edited = d.flag(.edited)
+        canAlways = d.contains(.rule)
     }
 }
 

@@ -1,10 +1,15 @@
 import ActivityKit
+import AlarmKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
 @main
 struct KodeBotsWidgets: WidgetBundle {
-    var body: some Widget { BotActivityWidget() }
+    var body: some Widget {
+        BotActivityWidget()
+        if #available(iOS 26.0, *) { BotAlarmWidget() }
+    }
 }
 
 /// What a phase reads as, and its sign.
@@ -98,6 +103,71 @@ struct BotActivityWidget: Widget {
                 Image(systemName: phase.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(colours(context.attributes.color).fill)
             }
             .widgetURL(URL(string: "kodebots://app/v1/chat?id=\(context.attributes.botId)"))
+        }
+    }
+}
+
+/// A timer or alarm a Bot set (iOS 26 and later): its countdown on the Lock Screen and in the Dynamic Island, with
+/// Cancel. The ringing itself is drawn by iOS.
+@available(iOS 26.0, *)
+struct BotAlarmWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: AlarmAttributes<BotAlarmInfo>.self) { context in
+            HStack(spacing: 12) {
+                Image(systemName: context.attributes.metadata?.what == "alarm" ? "alarm.fill" : "timer")
+                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(.black)
+                    .frame(width: 34, height: 34).background(Circle().fill(.orange))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.attributes.metadata?.label ?? "Timer").font(.headline).lineLimit(1)
+                    AlarmWords(state: context.state).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                AlarmClock(state: context.state).font(.title2.monospacedDigit().weight(.medium))
+                if case .countdown = context.state.mode {
+                    Button(intent: CancelBotAlarm(alarmID: context.state.alarmID.uuidString)) { Text("Cancel").font(.subheadline.weight(.semibold)) }
+                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.secondary)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 14)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) { Image(systemName: "timer").foregroundStyle(.orange).padding(.leading, 4) }
+                DynamicIslandExpandedRegion(.center) { Text(context.attributes.metadata?.label ?? "Timer").font(.headline).lineLimit(1) }
+                DynamicIslandExpandedRegion(.trailing) { AlarmClock(state: context.state).font(.title3.monospacedDigit()).padding(.trailing, 4) }
+                DynamicIslandExpandedRegion(.bottom) {
+                    if case .countdown = context.state.mode {
+                        Button(intent: CancelBotAlarm(alarmID: context.state.alarmID.uuidString)) { Text("Cancel").frame(maxWidth: .infinity) }
+                            .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.secondary)
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: "timer").foregroundStyle(.orange)
+            } compactTrailing: {
+                AlarmClock(state: context.state).font(.caption.monospacedDigit()).frame(maxWidth: 48)
+            } minimal: {
+                Image(systemName: "timer").foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
+/// The time left, counting down by itself; nothing once it rings.
+@available(iOS 26.0, *)
+private struct AlarmClock: View {
+    let state: AlarmPresentationState
+    var body: some View {
+        if case .countdown(let c) = state.mode { Text(timerInterval: Date.now...max(c.fireDate, Date.now), countsDown: true).multilineTextAlignment(.trailing) }
+    }
+}
+@available(iOS 26.0, *)
+private struct AlarmWords: View {
+    let state: AlarmPresentationState
+    var body: some View {
+        switch state.mode {
+        case .countdown: Text("Counting down")
+        case .paused: Text("Paused")
+        case .alert: Text("Ringing")
+        @unknown default: Text("")
         }
     }
 }

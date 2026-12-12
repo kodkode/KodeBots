@@ -430,7 +430,7 @@ struct BotDetailsView: View {
     private func shown(_ rule: Rule) -> String {
         if rule.kind == "phone" {
             let parts = rule.pattern.split(separator: ":").map(String.init), app = parts.first ?? ""
-            return "\(parts.last == "change" ? "change" : "read") \(app == "location" ? "where it is" : app == "timer" ? "timers and alarms" : app)"
+            return "\(parts.last == "change" ? "change" : "read") \(app == "location" ? "where it is" : app == "timer" ? "timers and alarms" : app == "home" ? "Apple Home accessories" : app)"
         }
         guard rule.kind == "connector", let colon = rule.pattern.firstIndex(of: ":") else { return rule.pattern }
         let name = model.connectors.first { rule.pattern.hasPrefix($0.id + ":") }?.name ?? "?"

@@ -1,5 +1,6 @@
 import AppKit
 import Network
+import UniformTypeIdentifiers
 import WebKit
 
 /// The one window: a web view on the local KodeBots (or on another Mac's, once paired with it), plus what a
@@ -26,6 +27,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private var loadedOnce = false
     /// A prompt link that arrived before the page was ready.
     private var pendingPrompt: (String, String)?
+    private var pendingFiles: [URL] = []
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
@@ -186,6 +188,41 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         if loadedOnce { deliverPrompt() }
     }
 
+    /// Files opened with KodeBots: attached to the message being written in the chat on screen (the primary Bot's
+    /// when none is open), never sent by themselves. The page uploads them as if they had been dropped on it.
+    func openFiles(_ urls: [URL]) {
+        pendingFiles += urls
+        showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if loadedOnce { deliverFiles() }
+    }
+
+    private func deliverFiles() {
+        let urls = pendingFiles.prefix(10)
+        pendingFiles = []
+        guard !urls.isEmpty else { return }
+        var files: [[String: String]] = [], skipped: [String] = []
+        for url in urls {
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), !isFolder.boolValue,
+                  let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= 20_000_000,
+                  let data = try? Data(contentsOf: url) else { skipped.append(url.lastPathComponent); continue }
+            let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? ""
+            files.append(["name": url.lastPathComponent, "type": type, "data": data.base64EncodedString()])
+        }
+        if !skipped.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Not attached: \(skipped.joined(separator: ", "))"
+            alert.informativeText = "KodeBots attaches files of up to 20 MB, not folders."
+            if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        }
+        guard !files.isEmpty else { return }
+        // The page takes a moment after loading before it knows its Bots.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.web.callAsyncJavaScript("if (window.kodebotsFiles) window.kodebotsFiles(files)", arguments: ["files": files], in: nil, in: .page) { _ in }
+        }
+    }
+
     private func deliverPrompt() {
         guard let (id, text) = pendingPrompt,
               let args = try? JSONSerialization.data(withJSONObject: [id, text]),
@@ -200,6 +237,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loadedOnce = true
         deliverPrompt()
+        deliverFiles()
         offline.isHidden = true
         web.isHidden = false
         applyChrome(web.underPageBackgroundColor)

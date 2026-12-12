@@ -1,3 +1,4 @@
+import zlib from "node:zlib";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -998,7 +999,15 @@ export function writeAnswer(res: http.ServerResponse, out: unknown) {
     const r = out as Raw;
     res.writeHead(200, { "content-type": r.type, "x-content-type-options": "nosniff", "cache-control": r.cache }).end(r.raw);
   } else {
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out ?? {}));
+    // A long answer (a chat's messages, the Library) goes out compressed when the asker takes that: about an
+    // eighth of the size, which is what a phone away from home waits for. Done off the main thread.
+    const body = Buffer.from(JSON.stringify(out ?? {}));
+    const plain = () => res.writeHead(200, { "content-type": "application/json" }).end(body);
+    if (body.length < 4096 || !/\bgzip\b/.test(String(res.req?.headers["accept-encoding"] ?? ""))) { plain(); return; }
+    zlib.gzip(body, { level: 4 }, (err, packed) => {
+      if (err) plain();
+      else res.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip", vary: "accept-encoding" }).end(packed);
+    });
   }
 }
 export function writeError(res: http.ServerResponse, e: unknown) {

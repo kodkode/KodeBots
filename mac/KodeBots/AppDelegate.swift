@@ -2,6 +2,7 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var main: MainWindowController?
+    private var early: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -9,11 +10,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main = controller
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        // What the app was opened with (a file from Finder, a link) arrives before there is a window to take it.
+        let waiting = early
+        early = []
+        if !waiting.isEmpty { application(NSApp, open: waiting) }
     }
 
-    // kodebots:// links (see MainWindowController.openLink).
+    // kodebots:// links (see MainWindowController.openLink), and files opened with KodeBots (Open With in Finder,
+    // or dropped on the Dock icon), which are attached to the message being written (see openFiles).
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls { main?.openLink(url) }
+        guard main != nil else { early += urls; return }
+        for url in urls where !url.isFileURL { main?.openLink(url) }
+        let files = urls.filter(\.isFileURL)
+        if !files.isEmpty { main?.openFiles(files) }
     }
 
     // Clicking the Dock icon brings the window back after it was closed.

@@ -199,6 +199,77 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
 
+Built (December 12, Grok Bot features, round 5):
+- Apple Home (iPhone only; `server/phone-tools.ts` `phone_home`, `ios/BotClaw/HomeApp.swift`): a Bot can read your
+  Apple Home accessories and change them: lights (on, brightness, colour), fans, blinds, thermostats, locks, garage
+  doors and the alarm. It works like the other phone apps: a card first, every time, from the Bot's own chat, with the
+  iPhone app open. "Always allow" can be saved on the Mac for reading and for ordinary changes; unlocking or locking a
+  door, a garage door and the alarm ask every single time and Auto Review never answers for you. The phone checks each
+  change against what it was told: the accessory's id and its name must both match, the setting must be one the
+  accessory has, and the value must be inside the accessory's own range.
+  **It needs one thing from you**: Apple only puts Home into an app signed with an account that Xcode is signed in to,
+  and Xcode on this Mac has none. Open Xcode > Settings > Accounts, sign in with the Apple ID of team L5774582ZK, and
+  run `scripts/install-iphone.sh` again. Until then the script builds the app without Home, says so, and Home does not
+  appear under Settings > This iPhone; a Bot that tries is told why.
+- "Open in KodeBots" (iPhone): when the share sheet cannot reach the Mac it says nothing was lost and offers a black
+  "Open in KodeBots" button. The app opens on that Bot's chat with your note in the message box and the files
+  attached, unsent. What was shared waits in the Keychain group only the app and its share sheet can read, for at most
+  an hour and up to 6 MB. The share sheet's "To:" row now opens the list of Bots with a search field.
+- "Open With" (Mac, the same idea): KodeBots is offered in Finder's Open With for any file, and a file dropped on its
+  Dock icon is taken too. The file is attached to the message you are writing in the chat on screen (the primary
+  Bot's when none is open), never sent by itself; up to 10 files of 20 MB each.
+- Timers and alarms are the phone's own kind on iOS 26 and later (`ios/BotClaw/Alarms.swift`, Apple's AlarmKit): they
+  ring like the Clock app's, also in silent mode or a Focus, and a timer counts down on the Lock Screen and in the
+  Dynamic Island with a Cancel button (`ios/Activity`). The phone asks once whether KodeBots may set alarms. If you
+  say no, or the phone refuses, a timer is set the old way, as a KodeBots notification, and the Bot is told which
+  kind it got. Listing and cancelling cover both kinds.
+- The draft card was redrawn after the real one (see DESIGN.md, eighth pass), on the Mac and the iPhone.
+- An email address in a message is no longer tinted like an @mention.
+- Speed, measured (`scripts/speed-check.ts`: a headless Chrome against the built interface on the test copy, with a
+  6,000-item chat; run it again after any change to the chat):
+
+  | | before | after |
+  |---|---|---|
+  | Slowest frame while scrolling up through the long chat | 83 to 100 ms | 17 ms |
+  | Frames over 20 ms in that scroll (of 240) | 1 to 3 | 0 |
+  | The message you are reading, when earlier ones arrive | redrawn (every message was) | stays, moves 0 to 1 point |
+  | App's own work when earlier messages arrive | 80 to 107 ms | 33 ms |
+  | The interface's script, as sent through the phone door | 606 kB | 181 kB |
+  | A chat's newest 300 messages, as sent | 119 kB | 11 kB |
+  | Opening the 6,000-item chat (click to messages on screen) | 67 ms | 67 ms |
+  | Opening an ordinary chat | 38 ms | 38 ms |
+  | One key in the message box (the app's own work) | 0.9 ms | 0.9 ms |
+
+  The cause of the scroll catch: the list of messages was built as pairs (time stamp, message), which React matches
+  by position, so adding earlier messages at the top drew every message again. It is one flat keyed list now, earlier
+  messages arrive 100 at a time and are drawn in slices between frames. The server compresses the interface's files
+  and any long answer for whoever asks for that, which is what a phone or another Mac away from home waits for.
+  Left alone on purpose: the script is one 592 kB file; the parts that could load later are about 110 kB of it, worth
+  a few milliseconds at start against a visible wait the first time Settings or a panel opens.
+`phone_home` is a new tool, so every Bot starts a new conversation once more ("The app's tools were updated").
+Apple Home, the share sheet and "Open in KodeBots" are iPhone only: HomeKit is not offered to an ordinary Mac app
+(only to an iPad app run on a Mac), and the Mac has Open With instead of a share sheet.
+Tested on the test copy: typechecks; the security check, with a new check that a lock, a garage door and the alarm
+never carry "always allow" while a lamp does. On the iPhone simulator, in a build with Home: the Read card, iOS's own
+"Allow KodeBots to access your Home data?", and the answer for a phone with no home set up; the Unlock card with no
+"always allow" and the line "This one asks every time."; sharing a link from Safari and a 4.1 MB photo from Photos
+with the Mac unreachable, then "Open in KodeBots": the app opened on the chosen Bot with the link in the box, and
+with the photo attached, and sending it worked; picking another Bot from the list in "To:". The redrawn draft card
+on the Mac (both themes) and on the simulator; an edited subject arrived as edited. "Open With" in the real Mac app
+(a test build pointed at the test copy): a file opened with the app while it was starting, and another while it was
+running, were both attached. The speed figures above.
+Timers on the simulator: the simulator cannot show Apple's "allow alarms" question (its own log: the timer service
+lacks the right to put up the alert), so it refused, and the timer was set as a notification and listed: the fallback
+works. The real alarm, its countdown and its Cancel button have not run anywhere yet; the first timer a Bot sets on
+the real iPhone is their first test.
+Not tested: Apple Home with any real accessory (the simulator has none, and the phone's copy is built without Home
+until Xcode has an account), so listing, changing, the range checks and the lock path beyond the card are unproven;
+anything on the real iPhone beyond installing and starting the app; a real model; a Dock drop (the same code path as
+Open With, not tried); speed on the iPhone (nothing in the iPhone app changed for speed this round, though it gets the
+smaller answers too) and in the Mac app's own web view (the figures are from Chrome).
+Still different from Grok Bot: there is no Live Activity for dictation or a voice chat; no link-preview cards; no connector card in a chat; no "Save Draft" on a
+draft card.
+
 Built (December 12, Grok Bot features, round 4):
 - Draft cards, on the Mac and the iPhone: when a Bot is about to send an email or a message through a connected app,
   the card shows who it goes to, the subject and the text, and you can change the subject, recipients and text before
@@ -251,10 +322,10 @@ Different from Grok Bot, on purpose or by limit:
 - A send still goes without a draft card when you saved "always allow" for that tool or Auto Review allows it. That
   is how approvals already work here; routines that post by themselves depend on it.
 - Reading the phone's calendar, contacts or position asks first too, like changing them.
-- Timers and alarms are KodeBots notifications, not entries in the Clock app, and a Bot cannot control Apple Home.
+- Timers and alarms were KodeBots notifications. (Real ones, and Apple Home, came in round 5.)
 - The Live Activity follows a Bot's work, not dictation or a voice chat: both stop when you leave the app here, so
   there would be nothing to show.
-- "Open in KodeBots" for a file from another app is not built; sharing the file to a Bot is.
+- "Open in KodeBots" for a file from another app came in round 5.
 
 Built (December 12, Grok Bot features, round 3), in the Mac interface and the iPhone app alike unless marked:
 - A Library for each Bot (`server/library.ts`): the Pages, pictures, files and links it made, newest first, with

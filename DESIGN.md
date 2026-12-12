@@ -234,3 +234,35 @@ None of these four was seen in the real app: xAI's docs describe them in words o
 - Live Activity: the Bot's dot in its colour with the phase's sign on it (a Bot that is black is drawn white so it
   shows on the island), the Bot's name, the phase in muted text, and a running clock while it works; the same row on
   the Lock Screen and in the opened island. Compact: the dot left, the sign right, orange when it needs you.
+
+## Eighth pass (2026-12-12): the App Store screenshots, and what follows them now
+
+Seen this time, in the built-in browser: the six screenshots on Grok Bot's App Store page
+(apps.apple.com/app/id6794501026), and xAI's docs pages for mobile, chat and collaboration, and approvals. This
+corrects the seventh pass: the draft card was not seen then; it has been seen now.
+- Screenshot 5, an email draft: a white card; a small app icon and the app's name ("Mail") at the top left; the
+  subject in bold; "From" and "To" rows with grey labels and hairlines between them; the text plain, with no field
+  border; at the bottom "Manage Rules" at the left, and at the right "Save Draft" as plain text and "Send" as a black
+  pill. The docs add the words "Needs approval", a menu entry "Disable drafts for Bot", and Send / Discard.
+- Screenshot 3: a connector card (icon, name with a blue tick, "Connected", a black "Manage" pill) and a question card
+  with choices lettered A, B, C. Screenshot 4: link previews as a row of cards (picture, bold title, two lines of
+  text, the site's icon and name) and an "Approved." bubble. Screenshot 6: a file card (document icon, name, size).
+  Screenshots 1 and 2: the welcome screen and a chat.
+
+What follows it now, on the Mac and the iPhone alike:
+- Draft card: the app's glyph and name at the top left, "Needs approval" at the top right in muted text; the subject
+  in bold as a field with no border; To and Channel as rows with grey labels and hairlines; the text with no border,
+  growing with its content; at the bottom "Discard" as plain text and "Send" (or "Send with my edits") as the black
+  pill. On the Mac "Stop drafting" sits at the bottom left where theirs has "Manage Rules". We have no "Save Draft":
+  a Bot's connector either sends or it does not, and Discard is the way out. The glyph is a blue envelope or speech
+  bubble, not the connected app's own icon.
+- The question card (lettered choices) and the file card (icon, name, size) already had the shape the screenshots show.
+
+Still not seen in the real app, so still ours: the share sheet, the Live Activity, the This iPhone and Apple Home
+screens, the timer's countdown (an orange timer sign, the label, the time left and a Cancel capsule; the ringing
+screen is iOS's own), and "Open in Grok Bot". The share sheet follows the docs' words more closely now: the primary Bot starts in
+"To:", a tap opens the list of Bots with a search field, "Add a note" below, and when sending fails a black
+"Open in KodeBots" button finishes it in the app.
+Not built from what was seen: the connector card with "Connected" and "Manage" in a chat, and link-preview cards
+(the app never loads anything a message links to; see the fifth pass).
+

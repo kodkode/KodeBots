@@ -508,6 +508,19 @@ console.log("-- Bot behaviour (mock model)");
             && (await phone("POST", "/m/api/phone-requests/none/claim", token, {})).status === 410 && (await phone("POST", "/m/api/phone-requests/none", token, { ok: true, text: "made up" })).status === 410,
             `${web.map((r) => r.status)} ${open.status}`);
         }
+        // Apple Home: a lock, a garage door or the alarm asks every single time; a lamp may be given "always allow".
+        {
+          const home = async (setting: string, value: string) => {
+            await say(a, `use phone_home {"action":"set","id":"11111111-2222-3333-4444-555555555555","name":"Check","setting":"${setting}","value":"${value}"}`); await wait(2500);
+            const card = (await items(a)).find((i) => i.kind === "approval" && i.data.status === "pending");
+            await answer(a, "deny"); await wait(1500);
+            return card;
+          };
+          const lock = await home("lock", "unlocked"), door = await home("door", "open"), alarm = await home("security", "off"), lamp = await home("power", "on");
+          check("unlocking a door, opening a garage door or switching the alarm through Apple Home can never be given always-allow",
+            [lock, door, alarm].every((c) => !!c && !c.data.rule) && lamp?.data.rule?.kind === "phone" && lamp?.data.rule?.pattern === "home:change",
+            JSON.stringify([lock, door, alarm, lamp].map((c) => c?.data.rule ?? null)));
+        }
         await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();
         check("a message from a phone is marked as such", sent?.data.via === "iPhone");

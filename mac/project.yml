@@ -29,6 +29,13 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: app.botclaw.mac.link
             CFBundleURLSchemes: [kodebots]
+        # Any file can be opened with KodeBots (Open With in Finder, or dropped on the Dock icon): it is attached to
+        # the message being written. "Alternate" keeps KodeBots from becoming the default app for anything.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: File to give to a Bot
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.data]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.botclaw.mac

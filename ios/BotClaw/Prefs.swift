@@ -16,15 +16,35 @@ enum Drafts {
 /// finds them as its draft when it opens.
 enum Prefill {
     static let arrived = Notification.Name("kodebots.prefill")
-    @MainActor static func put(_ text: String, into botId: String, quote: Bool = false) {
-        let words = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
+    /// `add`: put the words after what is already being written (what you shared yourself), where a link's words
+    /// would be dropped.
+    @MainActor static func put(_ text: String, into botId: String, quote: Bool = false, add: Bool = false) {
+        let words = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(add ? 20_000 : 4000))
         guard !words.isEmpty else { return }
         let key = Drafts.key(bot: botId), had = Drafts.load(key)
         let line = quote ? words.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n") + "\n\n" : words
-        let now = quote ? (had.isEmpty ? line : had + (had.hasSuffix("\n") ? "" : "\n") + line) : (had.isEmpty ? line : had)
+        let now = quote ? (had.isEmpty ? line : had + (had.hasSuffix("\n") ? "" : "\n") + line) : (had.isEmpty ? line : add ? had + "\n\n" + line : had)
         Drafts.save(key, now)
         NotificationCenter.default.post(name: arrived, object: nil, userInfo: ["botId": botId, "text": now])
     }
+}
+
+/// "Open in KodeBots" from the share sheet: what the sheet could not send itself arrives here. The words go into
+/// the Bot's message field and the files wait to be attached by its chat. Nothing is sent for you.
+enum Handoffs {
+    static let arrived = Notification.Name("kodebots.handoff")
+    @MainActor private static var waiting: [String: [ShareKit.Handoff.File]] = [:]
+    @MainActor static func take() {
+        guard let handoff = ShareKit.takeHandoff() else { return }
+        let known = BotShelf.all
+        guard let bot = known.first(where: { $0.id == handoff.bot }) ?? BotShelf.primary else { return }
+        Prefill.put(handoff.text, into: bot.id, add: true)
+        if !handoff.files.isEmpty { waiting[bot.id, default: []] += handoff.files }
+        Push.shared.open = .chat(bot.id)
+        NotificationCenter.default.post(name: arrived, object: nil, userInfo: ["botId": bot.id])
+    }
+    /// The files waiting for this Bot's chat, handed over once.
+    @MainActor static func files(for botId: String) -> [ShareKit.Handoff.File] { waiting.removeValue(forKey: botId) ?? [] }
 }
 
 /// How voice chat sounds and listens, chosen in the voice bar. The same choices as on the Mac.

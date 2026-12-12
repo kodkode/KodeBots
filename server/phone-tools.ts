@@ -1,4 +1,5 @@
-// Tools that use the apps on the user's own iPhone: Calendar, Reminders, Contacts, where the phone is, and timers.
+// Tools that use the apps on the user's own iPhone: Calendar, Reminders, Contacts, where the phone is, timers,
+// and Apple Home.
 // The Mac cannot reach into a phone, so a call here waits for a paired iPhone that has KodeBots open: the phone is
 // told a request is waiting, fetches it, does the work with the phone's own permission, and sends back the result.
 // Rules: only in the user's own chat with a Bot (not a routine, a group or another Bot's request), and always
@@ -9,15 +10,21 @@ import { DENIED, EXPIRED, tool, type Ctx } from "./tool-types.ts";
 const when = (what: string) => z.string().max(40).optional().describe(`${what}, in the phone's local time, like 2026-12-14T15:00 (or 2026-12-14 for a whole day)`);
 
 export const NOT_HERE = "The phone's apps can be used only when the person asks in this Bot's own chat: not from a routine, a group chat or another Bot's request.";
-async function onPhone(ctx: Ctx, app: string, action: string, changes: boolean, title: string, summary: string, args: Record<string, unknown>): Promise<string> {
+async function onPhone(ctx: Ctx, app: string, action: string, changes: boolean, title: string, summary: string, args: Record<string, unknown>, everyTime = false): Promise<string> {
   // Said before the card, so nobody is asked to approve something that will not happen.
   if (ctx.origin !== "chat" || ctx.inGroup) throw new Error(NOT_HERE);
-  const decision = await ctx.approve({ title, summary, rule: { kind: "phone", pattern: `${app}:${changes ? "change" : "read"}` } });
+  // `everyTime`: a card on each use. No saved "always allow" covers it and Auto Review cannot wave it through.
+  const decision = await ctx.approve(everyTime ? { title, summary, review: false } : { title, summary, rule: { kind: "phone", pattern: `${app}:${changes ? "change" : "read"}` } });
   if (decision === "deny") throw new Error(DENIED);
   if (decision === "expired") throw new Error(EXPIRED);
   return ctx.phone({ app, action, args });
 }
 const lines = (o: Record<string, unknown>) => Object.entries(o).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${k}: ${v}`).join("\n") || "(no details)";
+
+/** What can be set on an Apple Home accessory. The phone maps each name to exactly one kind of HomeKit setting. */
+const HOME_SETTINGS = ["power", "brightness", "hue", "saturation", "color_temperature", "speed", "position", "temperature", "mode", "lock", "door", "security"] as const;
+/** These let someone into the house or switch off its alarm, so they get a card on every use. */
+export const HOME_GUARDED = new Set<string>(["lock", "door", "security"]);
 
 export const PHONE_TOOLS = [
   tool({
@@ -92,9 +99,11 @@ export const PHONE_TOOLS = [
     name: "phone_timer",
     description:
       "Set a timer or a one-time alarm on the person's iPhone, or list and cancel the ones you set. timer: `minutes` from " +
-      "now, up to 24 hours. alarm: the next time the phone's clock shows `time` (HH:MM, 24-hour). It arrives as a KodeBots " +
-      "notification with a sound, not as an alarm in the Clock app, so it does not ring through silent mode or a Focus: " +
-      "say so when you confirm. Works only when they ask in this chat with KodeBots open on the phone.",
+      "now, up to 24 hours. alarm: the next time the phone's clock shows `time` (HH:MM, 24-hour). On a recent iPhone " +
+      "(iOS 26 or later) it rings like the phone's own alarm, also in silent mode, and a timer counts down on the Lock " +
+      "Screen; on an older one it is a KodeBots notification with a sound that silent mode or a Focus can hide. The " +
+      "phone's answer says which: pass that on when you confirm. Works only when they ask in this chat with KodeBots " +
+      "open on the phone.",
     input: z.object({
       action: z.enum(["timer", "alarm", "list", "cancel"]),
       minutes: z.number().min(0.1).max(1440).optional().describe("timer: how long"),
@@ -109,6 +118,36 @@ export const PHONE_TOOLS = [
       if (action === "alarm" && !i.time) throw new Error("Give the alarm's time as HH:MM.");
       const title = action === "timer" ? "start a timer on your iPhone" : action === "alarm" ? "set an alarm on your iPhone" : action === "list" ? "list the timers and alarms it set on your iPhone" : "cancel a timer or alarm on your iPhone";
       return onPhone(ctx, "timer", action, action !== "list", title, action === "list" ? "The ones KodeBots set" : action === "cancel" && !i.id ? "All the ones KodeBots set" : lines(args), args);
+    },
+  }),
+  tool({
+    name: "phone_home",
+    description:
+      "Read or change the person's Apple Home accessories through their iPhone: lights, plugs, fans, blinds, thermostats, " +
+      "locks, garage doors and security systems. list: every accessory with its `id`, room, and the settings it has with " +
+      "their values now. set: change one setting of one accessory; give the `id` and `name` exactly as list showed them. " +
+      "Settings and values: power on|off; brightness 0-100; hue 0-360; saturation 0-100; color_temperature (mired); " +
+      "speed 0-100 (fan); position 0-100 (blind, 100 is fully open); temperature (target, in Celsius); " +
+      "mode off|heat|cool|auto (thermostat); lock locked|unlocked; door open|closed (garage); security home|away|night|off. " +
+      "A lock, a garage door and a security system ask the person every time. " +
+      "Works only when they ask in this chat with KodeBots open on the phone.",
+    input: z.object({
+      action: z.enum(["list", "set"]),
+      id: z.string().max(80).optional().describe("set: the accessory's id from list"),
+      name: z.string().max(200).optional().describe("set: the accessory's name as list showed it; the phone refuses if it does not match the id"),
+      setting: z.enum(HOME_SETTINGS).optional().describe("set: which setting"),
+      value: z.string().max(40).optional().describe("set: the new value, as text"),
+      room: z.string().max(120).optional().describe("list: only this room"),
+    }),
+    summarize: (i) => (i.action === "list" ? `list${i.room ? " · " + i.room : ""}` : `${i.name ?? "?"} · ${i.setting} ${i.value}`),
+    run: async (i, ctx) => {
+      if (i.action === "list") return onPhone(ctx, "home", "list", false, "read your Apple Home accessories", i.room ? `Accessories in ${i.room}, with what each is set to` : "Every accessory, with what each is set to", { room: i.room });
+      if (!i.id || !i.name?.trim() || !i.setting || !i.value?.trim()) throw new Error("To change an accessory give its id and name from list, the setting and the new value.");
+      const value = i.value.trim().toLowerCase(), guarded = HOME_GUARDED.has(i.setting);
+      const words: Record<string, string> = { lock: value === "unlocked" ? "unlock" : "lock", door: value === "open" ? "open" : "close", security: value === "off" ? "turn off" : "set" };
+      const title = i.setting === "lock" ? `${words.lock} “${i.name}” in Apple Home` : i.setting === "door" ? `${words.door} “${i.name}” in Apple Home`
+        : i.setting === "security" ? `${words.security} the security system “${i.name}” in Apple Home` : `change “${i.name}” in Apple Home`;
+      return onPhone(ctx, "home", "set", true, title, `Accessory: ${i.name}\n${i.setting.replace("_", " ")}: ${value}`, { id: i.id, name: i.name.trim(), setting: i.setting, value }, guarded);
     },
   }),
 ];

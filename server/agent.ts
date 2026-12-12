@@ -229,7 +229,7 @@ function approver(bot: BotRow, convId: string, tool: string, origin: string, sig
     const item = addItem(bot.id, null, "approval", {
       tool, title: req.title, summary: req.summary, rule: req.rule, status: "pending", origin,
       reason: review?.reason, warning: review?.warning ? WARNINGS[review.warning] : undefined,
-      draft: req.draft,
+      draft: req.draft, app: req.draft ? req.app : undefined,
     }, "");
     let timer: NodeJS.Timeout | undefined;
     const decision = await new Promise<Decision>((resolve) => {

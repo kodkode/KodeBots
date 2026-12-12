@@ -61,6 +61,7 @@ export function Avatar({ bot, size = 32, still }: { bot: Pick<Bot, "id" | "name"
 }
 
 const ICONS: Record<string, ReactNode> = {
+  mail: <><rect x="3.5" y="5.5" width="17" height="13" rx="2" /><path d="m4.5 7.5 7.5 5.5 7.5-5.5" /></>,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   play: <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none" />,

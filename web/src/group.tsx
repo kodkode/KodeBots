@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, upload, type Bot, type GroupChat, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Menu, Modal, timeLabel, useAutoGrow, type MenuItem } from "./ui.tsx";
-import { FindBar, ItemView, StepGroup, prefilled, useAsked, useFocusItem, useStickToBottom, withSteps, type Prefill } from "./chat.tsx";
+import { FindBar, ItemView, StepGroup, prefilled, takeFiles, useAsked, useFocusItem, useStickToBottom, withSteps, type Prefill } from "./chat.tsx";
 
 export function NewGroup({ state, onClose, onCreated }: { state: State; onClose: () => void; onCreated: (id: string) => void }) {
   const [name, setName] = useState("");
@@ -66,7 +66,7 @@ const GroupTranscript = memo(function GroupTranscript({ items, members, byId, on
   let lastTs = 0, lastSpeaker = "";
   return (
     <>
-      {entries.map((e) => {
+      {entries.flatMap((e) => {
         const item = "item" in e ? e.item : e.steps[0];
         const stamp = item.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + item.id}>{timeLabel(item.ts)}</div> : null;
         lastTs = "item" in e ? item.ts : e.steps[e.steps.length - 1].ts;
@@ -181,6 +181,9 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
       setUploading((n) => n - 1);
     }
   }, [group.id, onError]);
+  const takeWaiting = useCallback(() => { const files = takeFiles(group.id); if (files.length) void addFiles(files); }, [group.id, addFiles]);
+  useAsked("attach", takeWaiting);
+  useEffect(takeWaiting, [takeWaiting]);
   useEffect(() => {
     const main = input.current?.closest("main");
     if (!main) return;

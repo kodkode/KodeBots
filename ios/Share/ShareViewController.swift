@@ -11,6 +11,7 @@ final class ShareViewController: UIViewController {
         super.viewDidLoad()
         model.finish = { [weak self] in self?.extensionContext?.completeRequest(returningItems: nil) }
         model.cancel = { [weak self] in self?.extensionContext?.cancelRequest(withError: NSError(domain: "app.botclaw.ios.share", code: 0)) }
+        model.openApp = { [weak self] url in self?.openApp(url) ?? false }
         let host = UIHostingController(rootView: ShareView(model: model))
         addChild(host)
         host.view.frame = view.bounds
@@ -20,6 +21,23 @@ final class ShareViewController: UIViewController {
         let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
         Task { await model.read(items) }
     }
+
+    /// A share sheet has no blessed way to open its own app, so the request goes up the responder chain to the
+    /// application object of the app we were shared from. When that does not work the sheet says to open KodeBots
+    /// by hand: what was shared is waiting there either way.
+    private func openApp(_ url: URL) -> Bool {
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
+        var responder: UIResponder? = self
+        while let now = responder {
+            if now is UIApplication, now.responds(to: selector), let method = now.method(for: selector) {
+                typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
+                unsafeBitCast(method, to: Open.self)(now, selector, url as NSURL, NSDictionary(), nil)
+                return true
+            }
+            responder = now.next
+        }
+        return false
+    }
 }
 
 /// One thing being shared: a file (with its bytes) or a piece of text (words or a link).
@@ -27,7 +45,7 @@ struct SharedFile: Identifiable { let id = UUID(); let name: String; let data: D
 
 @MainActor
 final class ShareModel: ObservableObject {
-    enum Phase: Equatable { case reading, ready, sending, sent, failed(String) }
+    enum Phase: Equatable { case reading, ready, sending, sent, failed(String), handedOver(String) }
     @Published var phase = Phase.reading
     @Published var bots: [ShareKit.Entry] = []
     @Published var to = ""
@@ -37,6 +55,7 @@ final class ShareModel: ObservableObject {
     @Published var skipped: [String] = []
     var finish: () -> Void = {}
     var cancel: () -> Void = {}
+    var openApp: (URL) -> Bool = { _ in false }
     private var kit = ShareKit.load()
     static let limit = 20_000_000   // the Mac takes files up to this size
 
@@ -105,6 +124,28 @@ final class ShareModel: ObservableObject {
         }
     }
 
+    /// "Open in KodeBots": leave what was shared for the app and open it on that Bot's chat, where the words are in
+    /// the message field and the files attached, ready to send from there.
+    func openInApp() {
+        guard !to.isEmpty else { return }
+        let words = [note.trimmingCharacters(in: .whitespacesAndNewlines), text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        var room = ShareKit.handoffLimit, kept: [ShareKit.Handoff.File] = [], left: [String] = []
+        for file in files {
+            if file.data.count <= room { kept.append(.init(name: file.name, data: file.data)); room -= file.data.count } else { left.append(file.name) }
+        }
+        guard ShareKit.leave(.init(bot: to, text: words, files: kept, made: Date().timeIntervalSince1970)) else {
+            phase = .failed("This could not be handed to KodeBots.")
+            return
+        }
+        let name = bots.first { $0.id == to }?.name.trimmingCharacters(in: .whitespaces) ?? "the Bot"
+        let tooBig = left.isEmpty ? "" : " Too large to hand over, attach there: \(left.joined(separator: ", "))."
+        if let url = URL(string: "kodebots://app/v1/chat?id=\(to)"), openApp(url) {
+            if left.isEmpty { finish() } else { phase = .handedOver("It is in \(name)'s chat in KodeBots.\(tooBig)") }
+        } else {
+            phase = .handedOver("Open KodeBots: it is waiting in \(name)'s chat.\(tooBig)")
+        }
+    }
+
     private static func item(_ provider: NSItemProvider, _ type: UTType) async -> NSSecureCoding? {
         await withCheckedContinuation { c in
             provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { value, _ in c.resume(returning: value) }
@@ -134,6 +175,9 @@ final class ShareModel: ObservableObject {
 struct ShareView: View {
     @ObservedObject var model: ShareModel
     @FocusState private var writing: Bool
+    @FocusState private var searching: Bool
+    @State private var picking = false
+    @State private var search = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -142,8 +186,12 @@ struct ShareView: View {
                 Spacer()
                 Text("KodeBots").font(.headline)
                 Spacer()
-                Button { Task { await model.send() } } label: { Text("Send").fontWeight(.semibold) }
-                    .disabled(!canSend)
+                if case .handedOver = model.phase {
+                    Button { model.finish() } label: { Text("Done").fontWeight(.semibold) }
+                } else {
+                    Button { Task { await model.send() } } label: { Text("Send").fontWeight(.semibold) }
+                        .disabled(!canSend)
+                }
             }
             .padding(.horizontal, 18).padding(.vertical, 14)
             Divider()
@@ -165,6 +213,8 @@ struct ShareView: View {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green)
             Text("Sent").font(.headline).padding(.top, 8)
             Spacer()
+        } else if case .handedOver(let detail) = model.phase {
+            message("Handed to KodeBots", detail)
         } else if model.nothing {
             message("Nothing here can be sent to a Bot.", model.skipped.first ?? "KodeBots takes photos, files, links and text.")
         } else if model.bots.isEmpty {
@@ -172,15 +222,42 @@ struct ShareView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("To:").foregroundStyle(.secondary)
-                        Picker("To", selection: $model.to) {
-                            ForEach(model.bots) { Text($0.name.trimmingCharacters(in: .whitespaces)).tag($0.id) }
+                    // The primary Bot starts in "To:"; tap it for the list of Bots, with a search above it.
+                    VStack(spacing: 0) {
+                        Button { withAnimation(.easeOut(duration: 0.18)) { picking.toggle(); search = "" } } label: {
+                            HStack(spacing: 6) {
+                                Text("To:").foregroundStyle(.secondary)
+                                Text(model.bots.first { $0.id == model.to }?.name.trimmingCharacters(in: .whitespaces) ?? "Choose a Bot").foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(picking ? 180 : 0))
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 13).contentShape(Rectangle())
                         }
-                        .pickerStyle(.menu).tint(.primary)
-                        Spacer()
+                        .buttonStyle(.plain)
+                        if picking {
+                            Divider()
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                                TextField("Search", text: $search).autocorrectionDisabled().textInputAutocapitalization(.never).focused($searching)
+                            }
+                            .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 10)
+                            .contentShape(Rectangle()).onTapGesture { searching = true }
+                            let shown = model.bots.filter { search.trimmingCharacters(in: .whitespaces).isEmpty || $0.name.localizedCaseInsensitiveContains(search.trimmingCharacters(in: .whitespaces)) }
+                            ForEach(shown) { bot in
+                                Divider().padding(.leading, 14)
+                                Button { model.to = bot.id; withAnimation(.easeOut(duration: 0.18)) { picking = false } } label: {
+                                    HStack {
+                                        Text(bot.name.trimmingCharacters(in: .whitespaces)).foregroundStyle(.primary)
+                                        Spacer()
+                                        if bot.id == model.to { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) }
+                                    }
+                                    .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if shown.isEmpty { Text("No Bot with that name.").font(.subheadline).foregroundStyle(.secondary).padding(12) }
+                        }
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 6)
                     .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 10) {
@@ -211,7 +288,12 @@ struct ShareView: View {
                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                     if case .failed(let why) = model.phase {
-                        Text("\(why) Nothing was lost: try again, or open KodeBots and send it from there.").font(.footnote).foregroundStyle(.red)
+                        Text("\(why) Nothing was lost: try again, or finish in the app.").font(.footnote).foregroundStyle(.red)
+                        Button { model.openInApp() } label: {
+                            Text("Open in KodeBots").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 13)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Color(.systemBackground))
+                        .background(Color.primary, in: Capsule())
                     }
                     if model.phase == .sending { HStack(spacing: 8) { ProgressView(); Text("Sending to your Mac…").font(.footnote).foregroundStyle(.secondary) } }
                 }

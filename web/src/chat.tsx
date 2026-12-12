@@ -8,7 +8,7 @@ import { clearComments, commentsAsText, editComment, removeComment, restoreComme
 
 const TOOL_LABEL: Record<string, string> = {
   phone_calendar: "Used the iPhone's calendar", phone_reminders: "Used the iPhone's reminders", phone_contacts: "Looked in the iPhone's contacts",
-  phone_location: "Read where the iPhone is", phone_timer: "Used a timer on the iPhone",
+  phone_location: "Read where the iPhone is", phone_timer: "Used a timer on the iPhone", phone_home: "Used Apple Home",
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
   remember: "Saved to memory", save_skill: "Saved a skill", list_skills: "Listed skills", read_skill: "Loaded a skill",
   create_routine: "Created a routine", browser_open: "Opened a page", browser_read: "Read the page", browser_click: "Clicked",
@@ -80,8 +80,22 @@ export const ask = {
    *  text goes in only if the box is empty. */
   prefill: (text: string, o: { chat?: string; quote?: boolean } = {}) => window.dispatchEvent(new CustomEvent("botclaw-prefill", { detail: { text, ...o } })),
   members: () => window.dispatchEvent(new CustomEvent("botclaw-members")),
+  /** Attach files to the message being written in the open chat (a file opened with the Mac app). */
+  attach: (files: File[], chat?: string) => {
+    waitingFiles = { files, chat, at: Date.now() };
+    window.dispatchEvent(new CustomEvent("botclaw-attach", { detail: { chat } }));
+  },
 };
-export function useAsked<T = undefined>(name: "find" | "prefill" | "members", then: (detail: T) => void) {
+// Files on their way to a message box. They wait here for a moment when the chat is not on screen yet (the app
+// was opened with a file and is still loading), and whichever message box they are for takes them once.
+let waitingFiles: { files: File[]; chat?: string; at: number } | null = null;
+export function takeFiles(chat: string): File[] {
+  const w = waitingFiles;
+  if (!w || (w.chat && w.chat !== chat)) return [];
+  waitingFiles = null;
+  return Date.now() - w.at < 20_000 ? w.files : [];
+}
+export function useAsked<T = undefined>(name: "find" | "prefill" | "members" | "attach", then: (detail: T) => void) {
   const ref = useRef(then); ref.current = then;
   useEffect(() => {
     const on = (e: Event) => ref.current((e as CustomEvent).detail);
@@ -167,7 +181,7 @@ export function useFocusItem(scroller: React.RefObject<HTMLDivElement | null>, s
 
 // Tint @mentions in plain message text.
 function withMentions(text: string) {
-  return text.split(/(@[\w-]+)/g).map((part, i) => (/^@[\w-]+$/.test(part) ? <span key={i} className="mention">{part}</span> : part));
+  return text.split(/((?<![\w.])@[\w-]+)/g).map((part, i) => (/^@[\w-]+$/.test(part) ? <span key={i} className="mention">{part}</span> : part));
 }
 
 export const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏", "👎"];
@@ -447,12 +461,22 @@ function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void
       .catch((e) => { onError(e.message); setBusy(false); });
   };
   const set = (key: string, v: string) => setValues((cur) => ({ ...cur, [key]: v }));
+  // Laid out as Grok Bot's draft card: the app it goes out through, the subject in bold, one line per recipient
+  // field with a rule under it, the message as plain text, and Send at the bottom right.
+  const heading = fields.find((f) => !f.long && (f.key === "subject" || f.key === "title"));
+  const app = String(d.app ?? "").trim() || cap(d.title);
   return (
     <div className="card approval draft">
-      <div className="card-label">Draft · needs your OK{d.origin !== "chat" ? " · started without you, expires in 30 minutes" : ""}</div>
-      <div className="card-title">{cap(d.title)}</div>
+      <div className="draft-head">
+        <span className="draft-app" aria-hidden="true"><Icon name={heading ? "mail" : "chat"} size={11} /></span>
+        <span className="draft-app-name">{app}</span>
+        <span className="draft-state">Needs approval{d.origin !== "chat" ? " · started without you, expires in 30 minutes" : ""}</span>
+      </div>
+      {heading && (heading.editable
+        ? <input className="draft-subject" value={values[heading.key]} disabled={busy} onChange={(e) => set(heading.key, e.target.value)} aria-label={heading.label} placeholder={heading.label} />
+        : <div className="draft-subject">{heading.value}</div>)}
       <div className="draft-fields">
-        {fields.filter((f) => !f.long).map((f) => (
+        {fields.filter((f) => !f.long && f !== heading).map((f) => (
           <label className="draft-line" key={f.key}>
             <span>{f.label}</span>
             {f.editable ? <input value={values[f.key]} disabled={busy} onChange={(e) => set(f.key, e.target.value)} aria-label={f.label} /> : <span className="draft-fixed">{f.value}</span>}
@@ -461,15 +485,17 @@ function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void
         {fields.filter((f) => f.long).map((f, _i, all) => (<Fragment key={f.key}>
           {all.length > 1 && <span className="muted small">{f.label}</span>}
           <textarea className="draft-body" value={values[f.key]} disabled={busy} aria-label={f.label}
-            rows={Math.min(14, Math.max(3, values[f.key].split("\n").length + 1))} onChange={(e) => set(f.key, e.target.value)} />
+            rows={Math.min(14, Math.max(2, values[f.key].split("\n").length))} onChange={(e) => set(f.key, e.target.value)} />
         </Fragment>))}
       </div>
       {d.reason && <div className="card-reason">{d.reason}</div>}
       {d.warning && <div className="card-warning">{d.warning}</div>}
-      <div className="row">
+      <div className="draft-foot">
+        {d.rule && !door.limited && <button className="link" disabled={busy} title="Send this, and let this Bot use this tool without a draft from now on"
+          onClick={() => { if (confirm("Send this, and from now on let this Bot use this tool without showing you a draft first?")) decide("always"); }}>Stop drafting</button>}
+        <span className="grow" />
+        <button className="link" disabled={busy} onClick={() => decide("deny")}>Discard</button>
         <button className="primary" disabled={busy} onClick={() => decide("once")}>{edited ? "Send with my edits" : "Send"}</button>
-        <button disabled={busy} onClick={() => decide("deny")}>Discard</button>
-        {d.rule && !door.limited && <button className="link small" disabled={busy} onClick={() => { if (confirm("Send this, and from now on let this Bot use this tool without showing you a draft first?")) decide("always"); }}>Stop drafting for this tool</button>}
       </div>
     </div>
   );
@@ -740,7 +766,9 @@ const Transcript = memo(function Transcript({ bot, items, onError, openPages, on
   let lastTs = 0;
   return (
     <>
-      {entries.map((e) => {
+      {/* One flat list, every row with its own key: a list of pairs would be matched by position, and adding
+          earlier messages at the top would then draw every message again. */}
+      {entries.flatMap((e) => {
         const first = "item" in e ? e.item : e.steps[0];
         const stamp = first.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + first.id}>{timeLabel(first.ts)}</div> : null;
         lastTs = "item" in e ? e.item.ts : e.steps[e.steps.length - 1].ts;
@@ -755,7 +783,7 @@ const Transcript = memo(function Transcript({ bot, items, onError, openPages, on
 export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, focus, onFocused, loadEarlier, loadAll }: {
   bot: Bot; detail: Detail; state: State;
   panel: PanelTab | null; setPanel: (p: PanelTab | null) => void; onError: (m: string) => void; refresh: () => Promise<void>;
-  focus?: string | null; onFocused?: () => void; loadEarlier: () => Promise<void>; loadAll: () => Promise<void>;
+  focus?: string | null; onFocused?: () => void; loadEarlier: () => Promise<boolean>; loadAll: () => Promise<void>;
 }) {
   // The message the next one answers, if any.
   const [replyTo, setReplyTo] = useState<Item | null>(null);
@@ -772,14 +800,15 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
   const firstId = detail.items[0]?.id;
   useLayoutEffect(() => {
     const el = scroller.current, a = anchor.current;
-    if (el && a) { el.scrollTop = a.top + (el.scrollHeight - a.height); anchor.current = null; }
+    if (el && a) { el.scrollTop += el.scrollHeight - a.height; anchor.current = null; }
   }, [firstId]);
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (el.scrollTop < 400 && detail.more && !anchor.current) {
       anchor.current = { height: el.scrollHeight, top: el.scrollTop };
-      void loadEarlier().catch(() => {}).finally(() => { setTimeout(() => { anchor.current = null; }, 0); });
+      // The mark stays until the earlier messages are on screen (the effect above), or goes now if none are coming.
+      void loadEarlier().then((coming) => { if (!coming) anchor.current = null; }, () => { anchor.current = null; });
     }
   };
 
@@ -888,6 +917,9 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
       setUploading((n) => n - 1);
     }
   }, [bot.id, onError]);
+  const takeWaiting = useCallback(() => { const files = takeFiles(bot.id); if (files.length) void addFiles(files); }, [bot.id, addFiles]);
+  useAsked("attach", takeWaiting);
+  useEffect(takeWaiting, [takeWaiting]);
   // Files dropped anywhere on this chat are attached.
   useEffect(() => {
     const main = input.current?.closest("main");

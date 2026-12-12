@@ -6,10 +6,10 @@ import UIKit
 import UserNotifications
 
 /// What a Bot may use on this iPhone when you ask it to in its chat: the calendar, reminders, contacts, where the
-/// phone is, and timers. The Mac passes the request on (after you approved it in the chat); this does the work with
+/// phone is, timers, and Apple Home (see HomeApp.swift). The Mac passes the request on (after you approved it in the chat); this does the work with
 /// the phone's own permission and sends back plain text. Nothing here runs unless the app is open in front of you.
 enum PhoneApp: String, CaseIterable, Identifiable {
-    case calendar, reminders, contacts, location, timer
+    case calendar, reminders, contacts, location, timer, home
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -18,6 +18,7 @@ enum PhoneApp: String, CaseIterable, Identifiable {
         case .contacts: return "Contacts"
         case .location: return "Location"
         case .timer: return "Timers and alarms"
+        case .home: return "Home"
         }
     }
     var hint: String {
@@ -26,7 +27,10 @@ enum PhoneApp: String, CaseIterable, Identifiable {
         case .reminders: return "Read your reminders, and add, change, check off or delete them."
         case .contacts: return "Look someone up by name, or list your contacts. Read only."
         case .location: return "Read where this iPhone is right now, as a position."
-        case .timer: return "A timer or one-time alarm, as a KodeBots notification with a sound. Not a Clock alarm: it does not ring through silent mode."
+        case .timer:
+            if #available(iOS 26.0, *) { return "A timer or one-time alarm that rings like the phone's own, also in silent mode; a timer counts down on the Lock Screen. With alarms off for KodeBots, a notification instead." }
+            return "A timer or one-time alarm, as a KodeBots notification with a sound. Not a Clock alarm: it does not ring through silent mode."
+        case .home: return "Read your Apple Home accessories and change them: lights, fans, blinds, thermostats. A lock, garage door or security system asks you every time."
         }
     }
     var symbol: String {
@@ -36,8 +40,13 @@ enum PhoneApp: String, CaseIterable, Identifiable {
         case .contacts: return "person.crop.circle"
         case .location: return "location"
         case .timer: return "timer"
+        case .home: return "house"
         }
     }
+    /// Apple Home is in this copy of the app only when it was built with Apple's Home permission (see project.yml).
+    static let homeBuilt = (Bundle.main.object(forInfoDictionaryKey: "KodeBotsHome") as? String) == "YES"
+    /// The apps this copy can offer, in the order they are listed under This iPhone.
+    static var offered: [PhoneApp] { allCases.filter { $0 != .home || homeBuilt } }
 }
 
 enum PhoneAccess { case allowed, notAsked, denied }
@@ -52,8 +61,9 @@ struct PhoneAsk: Decodable, Sendable {
         var allDay: Bool?, location: String?, notes: String?, calendar: String?
         var due: String?, list: String?, includeCompleted: Bool?
         var query: String?, minutes: Double?, time: String?, label: String?
+        var name: String?, setting: String?, value: String?, room: String?
         enum CodingKeys: String, CodingKey {
-            case from, to, id, title, start, end, location, notes, calendar, due, list, query, minutes, time, label
+            case from, to, id, title, start, end, location, notes, calendar, due, list, query, minutes, time, label, name, setting, value, room
             case allDay = "all_day", includeCompleted = "include_completed"
         }
     }
@@ -95,11 +105,17 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
             default: return .denied
             }
         case .timer:
+            // Either kind will do: the phone's own alarms (iOS 26 and later), or a notification.
+            if #available(iOS 26.0, *) {
+                let real = RealAlarms.access()
+                if real != .denied { return real }
+            }
             switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
             case .authorized, .provisional, .ephemeral: return .allowed
             case .notDetermined: return .notAsked
             default: return .denied
             }
+        case .home: return await HomeApp.shared.access()
         }
     }
     private static func eventAccess(_ status: EKAuthorizationStatus) -> PhoneAccess {
@@ -123,7 +139,10 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
                 locationAnswer = c
                 locator.requestWhenInUseAuthorization()
             }
-        case .timer: _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        case .timer:
+            if #available(iOS 26.0, *), RealAlarms.access() == .notAsked, await RealAlarms.allow() == .allowed { return .allowed }
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        case .home: return await HomeApp.shared.allow()
         }
         return await access(app)
     }
@@ -137,6 +156,9 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
 
     func run(_ ask: PhoneAsk) async -> (ok: Bool, text: String) {
         guard let app = PhoneApp(rawValue: ask.app) else { return (false, "This version of KodeBots on the iPhone cannot use that app.") }
+        if app == .home, !PhoneApp.homeBuilt {
+            return (false, "KodeBots on this iPhone was installed without Apple Home, so it cannot read or change accessories. Tell the person: Apple Home is added when the app is installed from a Mac whose Xcode is signed in with their Apple ID.")
+        }
         do {
             try await need(app)
             switch app {
@@ -145,6 +167,7 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
             case .contacts: return (true, try await contacts(ask.action, ask.args))
             case .location: return (true, try await whereAmI())
             case .timer: return (true, try await timer(ask.action, ask.args))
+            case .home: return (true, try await HomeApp.shared.run(ask.action, ask.args))
             }
         } catch let failure as PhoneFailure {
             return (false, failure.text)
@@ -434,6 +457,14 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
     // MARK: Timers and alarms
 
     private func timer(_ action: String, _ a: PhoneAsk.Args) async throws -> String {
+        // iOS 26 and later: the phone's own kind of timer and alarm (Alarms.swift). Before that, or when the phone
+        // will not let KodeBots set those, a notification. Listing and cancelling cover both kinds.
+        var real: String?
+        if #available(iOS 26.0, *), RealAlarms.access() == .allowed {
+            do { real = try await RealAlarms.run(action, a) }
+            catch is RealAlarms.Refused { real = nil }
+            if let real, action == "timer" || action == "alarm" || (action == "cancel" && RealAlarms.isId(a.id)) { return real }
+        }
         let center = UNUserNotificationCenter.current()
         let clock = DateFormatter()
         clock.locale = Locale(identifier: "en_US_POSIX")
@@ -470,11 +501,11 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
             return "\(action == "timer" ? "Timer started" : "Alarm set"): it goes off \(clock.string(from: fires)) (the phone's time). id: \(id). It arrives as a KodeBots notification with a sound, not as a Clock alarm, so it does not ring through silent mode or a Focus."
         case "list":
             let waiting = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(Self.timerPrefix) }
-            if waiting.isEmpty { return "No timers or alarms set from KodeBots are waiting." }
-            return waiting.map { r in
+            if waiting.isEmpty { return real ?? "No timers or alarms set from KodeBots are waiting." }
+            return ((real.map { $0.hasPrefix("No ") ? [] : [$0] } ?? []) + waiting.map { r in
                 let fires = (r.content.userInfo["fires"] as? Double).map { clock.string(from: Date(timeIntervalSince1970: $0)) } ?? "?"
-                return "id: \(r.identifier) | \(r.content.userInfo["what"] as? String ?? "timer") | goes off \(fires) | \(r.content.body)"
-            }.joined(separator: "\n")
+                return "id: \(r.identifier) | \(r.content.userInfo["what"] as? String ?? "timer") | goes off \(fires) | \(r.content.body) | as a notification"
+            }).joined(separator: "\n")
         case "cancel":
             let waiting = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(Self.timerPrefix) }
             if let id = a.id, !id.isEmpty {
@@ -483,12 +514,13 @@ final class PhoneApps: NSObject, CLLocationManagerDelegate {
                 return "Cancelled \(id)."
             }
             center.removePendingNotificationRequests(withIdentifiers: waiting)
+            if let real, real != "Nothing was waiting." { return waiting.isEmpty ? real : "\(real) And \(waiting.count) set as notifications." }
             return waiting.isEmpty ? "Nothing was waiting." : "Cancelled \(waiting.count)."
         default:
             throw PhoneFailure(text: "Timers cannot do “\(action)”.")
         }
     }
-    private static func length(_ minutes: Double) -> String {
+    static func length(_ minutes: Double) -> String {
         if minutes < 1 { return "\(Int((minutes * 60).rounded())) seconds" }
         let whole = Int(minutes.rounded())
         return whole >= 60 ? "\(whole / 60) h \(whole % 60) min" : "\(whole) min"
@@ -505,7 +537,7 @@ struct ThisPhonePage: View {
                 Text("A Bot can use these when you ask it to in its own chat, while KodeBots is open on this iPhone. It asks for your OK in the chat each time, unless you chose “Always allow” on the Mac.")
                     .font(.small).foregroundStyle(Theme.muted).padding(.horizontal, 4)
                 VStack(spacing: 0) {
-                    ForEach(PhoneApp.allCases) { app in
+                    ForEach(PhoneApp.offered) { app in
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: app.symbol).font(.system(size: 17)).foregroundStyle(Theme.text).frame(width: 26).padding(.top, 2)
                             VStack(alignment: .leading, spacing: 3) {
@@ -527,7 +559,7 @@ struct ThisPhonePage: View {
                             }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 12)
-                        if app != PhoneApp.allCases.last { Hairline().padding(.leading, 52) }
+                        if app != PhoneApp.offered.last { Hairline().padding(.leading, 52) }
                     }
                 }
                 .card(padding: 0)
@@ -536,6 +568,6 @@ struct ThisPhonePage: View {
         .onChange(of: scenePhase) { if scenePhase == .active { Task { await load() } } }   // back from the phone's Settings
     }
     private func load() async {
-        for app in PhoneApp.allCases { access[app] = await PhoneApps.shared.access(app) }
+        for app in PhoneApp.offered { access[app] = await PhoneApps.shared.access(app) }
     }
 }

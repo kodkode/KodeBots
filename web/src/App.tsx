@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, localLook, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Menu, type MenuItem } from "./ui.tsx";
 import { Chat, ask } from "./chat.tsx";
@@ -28,6 +28,8 @@ function notify(bot: Bot, body: string) {
 }
 
 const PAGE = 300;
+// Earlier messages arrive in smaller parts than a chat opens with.
+const EARLIER = 100;
 const sameItem = (a: Item, b: Item) => a.ts === b.ts && a.kind === b.kind && JSON.stringify(a.data) === JSON.stringify(b.data);
 /** A freshly fetched chat laid over the one on screen: unchanged messages stay the very same objects (so they are
  *  not drawn again), earlier messages already paged in stay, and so does anything newer that arrived meanwhile. */
@@ -89,7 +91,7 @@ export function App() {
   const [renaming, setRenaming] = useState<string | null>(null);
   // Chats you have been in, for Back and Forward, and the one before this for Ctrl+Tab.
   const trail = useRef<{ list: string[]; at: number; moving: boolean }>({ list: [], at: -1, moving: false });
-  const actions = useRef<{ go: (key: string) => void; order: () => string[]; here: () => string; prompt: (id: string | null, text: string) => void; limited: boolean } | null>(null);
+  const actions = useRef<{ go: (key: string) => void; order: () => string[]; here: () => string; prompt: (id: string | null, text: string) => void; files: (list: File[]) => void; limited: boolean } | null>(null);
   const [compact, setCompact] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -114,13 +116,19 @@ export function App() {
     if (selectedRef.current === id) setDetail((prev) => mergeDetail(prev, d));
   }, []);
   const loadingEarlier = useRef(false);
+  // Answers true when earlier messages are on their way to the screen. They are drawn as a transition: reading
+  // their Markdown is the slow part (about 2 ms a message), and this way it is done in slices between frames
+  // instead of holding one frame back, so scrolling does not catch.
   const loadEarlier = useCallback(async () => {
     const d = detailRef.current, first = d?.items[0];
-    if (!d || !first || !d.more || loadingEarlier.current) return;
+    if (!d || !first || !d.more || loadingEarlier.current) return false;
     loadingEarlier.current = true;
     try {
-      const older = await api<Detail>("GET", `/api/bots/${d.bot.id}?limit=${PAGE}&before=${first.ts}&beforeId=${encodeURIComponent(first.id)}`);
-      setDetail((cur) => (cur && cur.bot.id === d.bot.id && cur.items[0]?.id === first.id ? { ...cur, items: [...older.items, ...cur.items], more: older.more } : cur));
+      const older = await api<Detail>("GET", `/api/bots/${d.bot.id}?limit=${EARLIER}&before=${first.ts}&beforeId=${encodeURIComponent(first.id)}`);
+      const now = detailRef.current;
+      if (!now || now.bot.id !== d.bot.id || now.items[0]?.id !== first.id || !older.items.length) return false;
+      startTransition(() => setDetail((cur) => (cur && cur.bot.id === d.bot.id && cur.items[0]?.id === first.id ? { ...cur, items: [...older.items, ...cur.items], more: older.more } : cur)));
+      return true;
     } finally { loadingEarlier.current = false; }
   }, []);
   const refresh = useCallback(async () => {
@@ -272,6 +280,21 @@ export function App() {
     (window as any).kodebotsPrompt = (id: string | null, text: string) => actions.current?.prompt(id || null, String(text ?? ""));
     return () => { delete (window as any).kodebotsPrompt; };
   }, []);
+  const heldFiles = useRef<File[] | null>(null);
+  // The Mac app hands over files opened with it (Open With, or dropped on its Dock icon): they are attached to the
+  // message being written in the chat on screen, or in the primary Bot's when no chat is open. Nothing is sent.
+  useEffect(() => {
+    (window as any).kodebotsFiles = (list: { name: string; type?: string; data: string }[]) => {
+      const files = (Array.isArray(list) ? list : []).slice(0, 10).map((f) => {
+        const raw = atob(String(f.data ?? "")), bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        return new File([bytes], String(f.name || "file").slice(0, 200), { type: String(f.type ?? "") });
+      });
+      // Handed over before the Bots are known (the app was opened with a file): kept until they are.
+      if (files.length) { if (actions.current) actions.current.files(files); else heldFiles.current = files; }
+    };
+    return () => { delete (window as any).kodebotsFiles; };
+  }, []);
   const here = today ? "today" : groupId ? `g:${groupId}` : selected ? `b:${selected}` : "";
   useEffect(() => {
     const t = trail.current;
@@ -282,6 +305,10 @@ export function App() {
     t.at = t.list.length - 1;
   }, [here]);
   const ready = !!state;
+  useEffect(() => {
+    const files = heldFiles.current;
+    if (ready && files) { heldFiles.current = null; actions.current?.files(files); }
+  }, [ready]);
   useEffect(() => {
     const m = /^#\/prompt\?(.*)$/.exec(location.hash);
     if (!ready || !m) return;
@@ -335,8 +362,16 @@ export function App() {
     setModal(null); openBot(target.id);
     setTimeout(() => ask.prefill(text, { chat: target.id }), 80);
   };
+  const attachFiles = (files: File[]) => {
+    setModal(null);
+    if (groupId || (selected && !today && state.bots.some((b) => b.id === selected))) return ask.attach(files);
+    const target = state.bots.find((b) => b.is_primary) ?? state.bots[0];
+    if (!target) return;
+    openBot(target.id);
+    setTimeout(() => ask.attach(files, target.id), 120);
+  };
   actions.current = {
-    go, here: () => here, prompt: promptBot, limited: !!state.limited,
+    go, here: () => here, prompt: promptBot, files: attachFiles, limited: !!state.limited,
     order: () => [...groups.pinned.map((b) => `b:${b.id}`), ...state.groups.map((g) => `g:${g.id}`), ...groups.loose.map((b) => `b:${b.id}`), ...groups.sections.flatMap((x) => x.bots.map((b) => `b:${b.id}`))],
   };
   const waitingCount = state.bots.filter((b) => b.attention).length;

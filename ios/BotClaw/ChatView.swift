@@ -3,7 +3,7 @@ import AVFoundation
 
 private let toolLabels: [String: String] = [
     "phone_calendar": "Used the iPhone's calendar", "phone_reminders": "Used the iPhone's reminders", "phone_contacts": "Looked in the iPhone's contacts",
-    "phone_location": "Read where the iPhone is", "phone_timer": "Used a timer on the iPhone",
+    "phone_location": "Read where the iPhone is", "phone_timer": "Used a timer on the iPhone", "phone_home": "Used Apple Home",
     "shell": "Ran a command", "read_file": "Read a file", "write_file": "Wrote a file", "list_dir": "Looked in a folder",
     "remember": "Saved to memory", "save_skill": "Saved a skill", "list_skills": "Listed skills", "read_skill": "Loaded a skill",
     "create_routine": "Created a routine", "browser_open": "Opened a page", "browser_read": "Read the page", "browser_click": "Clicked",
@@ -177,6 +177,11 @@ struct ChatView: View {
             .onReceive(NotificationCenter.default.publisher(for: Prefill.arrived)) { note in
                 if note.userInfo?["botId"] as? String == botId, let text = note.userInfo?["text"] as? String { draft = text }
             }
+            // Files that "Open in KodeBots" brought from the share sheet are attached here, ready to send.
+            .onReceive(NotificationCenter.default.publisher(for: Handoffs.arrived)) { note in
+                if note.userInfo?["botId"] as? String == botId { Task { await attachHandedOver() } }
+            }
+            .task { await attachHandedOver() }
             if voiceOn, let bot {
                 VoiceBar(voice: voice, bot: bot) { hangUp() }
             } else {
@@ -288,6 +293,13 @@ extension ChatView {
         // The call becomes a card in the chat: how long it was and what was said. Nothing is added if nothing was.
         let started = callStarted
         Task { await model.endCall(botId, started: started) }
+    }
+
+    private func attachHandedOver() async {
+        for file in Handoffs.files(for: botId) {
+            let thumb = UIImage(data: file.data)?.preparingThumbnail(of: CGSize(width: 160, height: 160))
+            await attach(file.name, file.data, thumb)
+        }
     }
 
     /// Send one photo or file to the Mac now, so it is ready when the message goes out.
@@ -567,7 +579,7 @@ struct ApprovalCard: View {
                 Button("Deny") { Task { await model.decide(item.id, allow: false) } }.buttonStyle(PillButtonStyle())
             }
             .padding(.top, 2)
-            Text("To always allow this, answer on the Mac.").font(.tiny).foregroundStyle(Theme.faint)
+            Text(item.canAlways ? "To always allow this, answer on the Mac." : "This one asks every time.").font(.tiny).foregroundStyle(Theme.faint)
         }
         .chatCard()
     }

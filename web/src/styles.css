@@ -137,7 +137,9 @@ input[role="switch"]:checked::after { transform: translateX(14px); background: #
 .spacer { flex: 1; display: flex; }
 .spacer.right { justify-content: flex-end; gap: 6px; }
 .chat header .title { border: 0; display: flex; align-items: center; gap: 8px; padding: 5px 12px; font-weight: 550; }
-.transcript { flex: 1; overflow-y: auto; padding: 8px 20px 20px; }
+/* The app keeps the reading position itself when earlier messages are added (Safari has no scroll anchoring, so
+   the browser's own is switched off to make both behave the same). */
+.transcript { flex: 1; overflow-y: auto; padding: 8px 20px 20px; overflow-anchor: none; }
 .column { max-width: 740px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
 .first { text-align: center; display: grid; justify-items: center; gap: 10px; padding: 12vh 30px 0; }
 .first p { max-width: 420px; }
@@ -720,9 +722,23 @@ button.as-text { border: 0; background: none; padding: 0; text-align: left; font
 .panel-body .row button.active { background: var(--surface); border-color: var(--text); }
 
 /* A draft of an outgoing message, inside the approval card. */
-.draft-fields { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 10px; }
-.draft-line { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
-.draft-line > span:first-child { flex: none; width: 62px; color: var(--muted); }
+/* After Grok Bot's draft card (its App Store listing, seen 2026-12-12): a white card with the app's name on top,
+   the subject in bold, one line per field with a rule under it, the message as plain text, Send bottom right. */
+.card.draft { background: var(--bg); border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04); padding: 12px 14px 10px; gap: 6px; }
+.draft-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+.draft-app { flex: none; width: 18px; height: 18px; border-radius: 5px; background: #2f7cf6; color: #fff; display: grid; place-items: center; }
+.draft-app-name { font-weight: 500; }
+.draft-state { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
+.draft-subject { font-weight: 600; font-size: 14.5px; margin-top: 4px; }
+.card.draft input, .card.draft textarea { border: 0; background: none; padding: 0; border-radius: 0; outline: none; box-shadow: none; font: inherit; color: inherit; }
+.card.draft input.draft-subject { width: 100%; font-weight: 600; font-size: 14.5px; }
+.draft-fields { display: flex; flex-direction: column; }
+.draft-line { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.draft-line > span:first-child { flex: none; color: var(--muted); }
 .draft-line input { flex: 1; min-width: 0; }
 .draft-fixed { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.draft-body { width: 100%; resize: vertical; line-height: 1.5; font: inherit; }
+.draft-body { width: 100%; resize: none; line-height: 1.5; margin-top: 9px; field-sizing: content; }
+.draft-foot { display: flex; align-items: center; gap: 14px; margin-top: 4px; font-size: 13px; }
+.draft-foot .grow { flex: 1; }
+.draft-foot button.link { font-size: 13px; }
+.draft-foot button.primary { border-radius: 999px; padding: 5px 14px; font-size: 13px; }

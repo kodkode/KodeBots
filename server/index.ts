@@ -1,6 +1,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { ROOT } from "./db.ts";
 import { bus } from "./agent.ts";
 import { applyPhoneAccess, attachHooks, attachInterface, attachPhoneApi, attachShared } from "./mobile.ts";
@@ -35,7 +36,8 @@ const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
   ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon", ".woff2": "font/woff2", ".json": "application/json",
 };
-const built = new Map<string, { type: string; body: Buffer }>();
+const built = new Map<string, { type: string; body: Buffer; packed?: Buffer }>();
+const PACKS = new Set([".html", ".js", ".css", ".svg", ".json"]);
 if (!DEV) {
   const dist = path.join(ROOT, "web", "dist");
   if (!fs.existsSync(path.join(dist, "index.html"))) throw new Error("web/dist is missing. Run `npm start` (it builds the interface first).");
@@ -43,7 +45,11 @@ if (!DEV) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) walk(full);
-      else built.set("/" + path.relative(dist, full).split(path.sep).join("/"), { type: TYPES[path.extname(e.name)] ?? "application/octet-stream", body: fs.readFileSync(full) });
+      else {
+        // Scripts and styles are also kept compressed (about a third of the size), for whoever asks for that.
+        const body = fs.readFileSync(full), ext = path.extname(e.name);
+        built.set("/" + path.relative(dist, full).split(path.sep).join("/"), { type: TYPES[ext] ?? "application/octet-stream", body, packed: PACKS.has(ext) && body.length > 1024 ? zlib.gzipSync(body, { level: 9 }) : undefined });
+      }
     }
   };
   walk(dist);
@@ -53,7 +59,8 @@ if (!DEV) {
 function serveBuilt(pathname: string, res: http.ServerResponse, door = false) {
   const file = built.get(pathname) ?? built.get("/index.html")!;
   const cache = pathname.startsWith("/assets/") ? `${door ? "private" : "public"}, max-age=31536000, immutable` : door ? "private, no-cache" : "no-cache";
-  res.writeHead(200, { "content-type": file.type, "cache-control": cache }).end(file.body);
+  const packed = file.packed && /\bgzip\b/.test(String(res.req?.headers["accept-encoding"] ?? "")) ? file.packed : null;
+  res.writeHead(200, { "content-type": file.type, "cache-control": cache, ...(file.packed ? { vary: "accept-encoding" } : {}), ...(packed ? { "content-encoding": "gzip" } : {}) }).end(packed ?? file.body);
 }
 
 const server = http.createServer(async (req, res) => {

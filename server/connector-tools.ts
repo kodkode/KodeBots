@@ -87,7 +87,7 @@ export const CONNECTOR_TOOLS = [
         title: `use ${c.name}: ${i.tool}`,
         summary: JSON.stringify(i.arguments, null, 2),
         rule: { kind: "connector", pattern: `${c.id}:${i.tool}` },
-        draft: draftOf(i.tool, i.arguments),
+        draft: draftOf(i.tool, i.arguments), app: c.name,
       };
       const decision = await ctx.approve(request);
       if (decision === "deny") throw new Error(DENIED);

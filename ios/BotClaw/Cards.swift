@@ -201,6 +201,9 @@ struct CallCard: View {
 
 /// An email or chat message a Bot prepared: read it, change the subject or the text if needed, then Send or Discard.
 /// Nothing goes out until Send; what you changed is what is sent, and the Bot is told.
+///
+/// Laid out as Grok Bot's draft card (its App Store listing, seen 2026-12-12): the app it goes out through on top,
+/// the subject in bold, one line per field with a rule under it, the message as plain text, Send at the bottom right.
 struct DraftCard: View {
     @EnvironmentObject private var model: AppModel
     let item: ChatItem
@@ -208,58 +211,71 @@ struct DraftCard: View {
     @State private var busy = false
 
     private func value(_ f: DraftField) -> String { values[f.key] ?? f.value }
+    private func binding(_ f: DraftField) -> Binding<String> { Binding(get: { value(f) }, set: { values[f.key] = $0 }) }
     private var edited: Bool { item.draft.contains { $0.editable && value($0) != $0.value } }
 
     var body: some View {
         let title = item.title ?? ""
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.origin == "chat" ? "Draft · needs your OK" : "Draft · started without you").font(.tiny).foregroundStyle(Theme.muted)
-                Text(title.prefix(1).uppercased() + title.dropFirst()).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text)
+        let heading = item.draft.first { !$0.long && ($0.key == "subject" || $0.key == "title") }
+        let app = (item.app ?? "").trimmingCharacters(in: .whitespaces)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: heading != nil ? "envelope.fill" : "bubble.left.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 18, height: 18).background(Color(red: 0.18, green: 0.49, blue: 0.96), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                Text(app.isEmpty ? title.prefix(1).uppercased() + title.dropFirst() : app).font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(item.origin == "chat" ? "Needs approval" : "Needs approval · started without you").font(.tiny).foregroundStyle(Theme.muted).lineLimit(1)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(item.draft.filter { !$0.long }) { f in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(f.label).font(.small).foregroundStyle(Theme.muted).frame(width: 58, alignment: .leading)
-                        if f.editable {
-                            TextField(f.label, text: Binding(get: { value(f) }, set: { values[f.key] = $0 }))
-                                .font(.reading).foregroundStyle(Theme.text)
-                                .textInputAutocapitalization(f.key == "subject" || f.key == "title" ? .sentences : .never)
-                                .autocorrectionDisabled(f.key != "subject" && f.key != "title")
-                        } else {
-                            Text(f.value).font(.reading).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
-                        }
+            if let heading {
+                Group {
+                    if heading.editable {
+                        TextField(heading.label, text: binding(heading), axis: .vertical).lineLimit(1...3).textInputAutocapitalization(.sentences)
+                    } else {
+                        Text(heading.value).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Hairline()
                 }
-                let bodies = item.draft.filter { $0.long }
-                ForEach(bodies) { f in
-                    if bodies.count > 1 { Text(f.label).font(.tiny).foregroundStyle(Theme.muted) }
-                    TextField(f.label, text: Binding(get: { value(f) }, set: { values[f.key] = $0 }), axis: .vertical)
-                        .lineLimit(3...12).font(.reading).foregroundStyle(Theme.text)
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.side, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
+                .font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text).padding(.top, 12).padding(.bottom, 4)
             }
-            .disabled(busy)
-            if let reason = item.reason, !reason.isEmpty { Text(reason).font(.small).foregroundStyle(Theme.muted) }
+            ForEach(item.draft.filter { !$0.long && $0.id != heading?.id }) { f in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(f.label).font(.small).foregroundStyle(Theme.muted)
+                    if f.editable {
+                        TextField(f.label, text: binding(f)).font(.small).foregroundStyle(Theme.text)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    } else {
+                        Text(f.value).font(.small).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.vertical, 9)
+                Hairline()
+            }
+            let bodies = item.draft.filter { $0.long }
+            ForEach(bodies) { f in
+                if bodies.count > 1 { Text(f.label).font(.tiny).foregroundStyle(Theme.muted).padding(.top, 10) }
+                TextField(f.label, text: binding(f), axis: .vertical)
+                    .lineLimit(2...14).font(.small).foregroundStyle(Theme.text)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, bodies.count > 1 ? 3 : 11)
+            }
+            if let reason = item.reason, !reason.isEmpty { Text(reason).font(.tiny).foregroundStyle(Theme.muted).padding(.top, 10) }
             if let warning = item.warning, !warning.isEmpty {
                 Text(warning).font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.warn)
                     .padding(.horizontal, 10).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.warnBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Theme.warnBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous)).padding(.top, 10)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 16) {
+                Spacer(minLength: 0)
+                Button("Discard") { busy = true; Task { await model.decide(item.id, allow: false); busy = false } }
+                    .font(.small).foregroundStyle(Theme.muted).buttonStyle(.plain)
                 Button(edited ? "Send with my edits" : "Send") {
                     busy = true; Haptics.tap()
                     let edits = Dictionary(uniqueKeysWithValues: item.draft.filter { $0.editable }.map { ($0.key, value($0)) })
                     Task { await model.decide(item.id, allow: true, edits: edits); busy = false }
                 }
                 .buttonStyle(PillButtonStyle(kind: .primary))
-                Button("Discard") { busy = true; Task { await model.decide(item.id, allow: false); busy = false } }.buttonStyle(PillButtonStyle())
             }
-            .disabled(busy).padding(.top, 2)
-            Text("To stop drafting for this tool, answer on the Mac.").font(.tiny).foregroundStyle(Theme.faint)
+            .padding(.top, 14)
         }
-        .chatCard()
+        .disabled(busy)
+        .chatCard(padding: 14)
     }
 }

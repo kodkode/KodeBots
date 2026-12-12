@@ -31,8 +31,12 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>KodeBotsHome</key>
+	<string>$(KODEBOTS_HOME)</string>
 	<key>KodeBotsSharedKeychain</key>
 	<string>$(AppIdentifierPrefix)app.botclaw.shared</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>A Bot can set a timer or an alarm for you, after you allow it in the chat.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -46,6 +50,8 @@
 	<string>Lets a Bot look someone up in your contacts when you ask it to in its chat. It never changes them.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Used to check it is you before a Bot is deleted, given more access or sent a login.</string>
+	<key>NSHomeKitUsageDescription</key>
+	<string>Lets a Bot read your Apple Home accessories and change them when you ask it to in its chat.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>KodeBots connects to the KodeBots app on your Mac over your local network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
