@@ -114,6 +114,8 @@ export const CARD_TOOLS = [
       if (r.builtin) return "That routine is kept by the app (the daily check-in); the person changes it under the Bot's details.";
       const schedule = r.kind === "schedule" && i.schedule ? i.schedule : (JSON.parse(r.schedule) as Schedule);
       const enabled = i.paused === undefined ? !!r.enabled : !i.paused;
+      // A watch that paused itself starts clean when it is switched back on (as in the routine form).
+      if (r.kind === "watch" && enabled && !r.enabled) run("UPDATE routines SET watch_state = json_remove(watch_state, '$.error', '$.churn') WHERE id = ?", r.id);
       run("UPDATE routines SET name = ?, prompt = ?, schedule = ?, enabled = ?, next_run = ? WHERE id = ?",
         i.name ?? r.name, i.prompt ?? r.prompt, JSON.stringify(schedule), enabled ? 1 : 0,
         r.kind === "schedule" && enabled ? nextRun(schedule, Date.now(), zoneFor(ctx.bot.timezone)) : null, r.id);

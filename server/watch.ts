@@ -172,7 +172,8 @@ const BREAKS = new Set(["p", "div", "br", "li", "ul", "ol", "tr", "table", "h1",
  * opened is never closed, the rest of the page is dropped.
  */
 function visible(html: string): string {
-  const out: string[] = [], lower = html.toLowerCase();
+  // Only A to Z are lowered: toLowerCase() can change a string's length (İ), and the positions must stay the page's.
+  const out: string[] = [], lower = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
   let i = 0;
   while (i < html.length) {
     const lt = html.indexOf("<", i);
@@ -275,16 +276,20 @@ async function check(r: Row) {
     // The routine may have been paused, changed or deleted while this looked.
     const cur = current(r.id, w);
     if (!cur) return;
+    // A line is restless when a line of its shape was there last time and none of that shape is left as it was:
+    // the old one turned into this one (a clock). In a list, the older orders of that shape are still there.
     const shapes = new Set(state.shapes ?? []);
-    const numbersOnly = news.length > 0 && !!state.shapes && news.every((l) => shapes.has(shape(l)));
+    const stayed = new Set(lines.filter((l) => old.has(mark(l))).map(shape));
+    const numbersOnly = news.length > 0 && !!state.shapes && news.every((l) => { const s = shape(l); return shapes.has(s) && !stayed.has(s); });
     // Up by one for a check whose only news was a changed number, down by one for a quiet check, back to zero
     // for real news. A page read twice across the tick of its clock looks quiet once; that must not start it over.
     const churn = numbersOnly ? (state.churn ?? 0) + 1 : news.length ? 0 : Math.max(0, (state.churn ?? 0) - 1);
     const seen = { lines: lines.map(mark), shapes: lines.map(shape), checked: now };
     if (churn >= CHURN_LIMIT) {
       run("UPDATE routines SET enabled = 0 WHERE id = ?", r.id);
-      const conv = get<{ id: string }>("SELECT id FROM conversations WHERE bot_id = ? ORDER BY created DESC, rowid DESC LIMIT 1", r.bot_id);
-      addItem(r.bot_id, conv?.id ?? null, "divider", { text: `The routine “${r.name}” paused itself: a number on what it watches changes at every check. Open the routine to see what to do.` });
+      // Into the Bot's own chat, never a group's.
+      const conv = get<{ id: string }>("SELECT id FROM conversations WHERE bot_id = ? AND group_id = '' ORDER BY created DESC, rowid DESC LIMIT 1", r.bot_id);
+      addItem(r.bot_id, conv?.id ?? null, "divider", { text: `The routine “${r.name}” paused itself: a number on what it watches changes at every check. Open the routine to see what to do.` }, "");
       return save({ ...seen, changed: state.changed, churn, error: RESTLESS });
     }
     save({ ...seen, changed: news.length ? now : state.changed, churn });

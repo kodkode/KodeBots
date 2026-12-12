@@ -281,10 +281,12 @@ Built (December 13, Grok Bot features, round 9):
   - Many pages show something different on every load (a counter, a greeting). When a check finds new lines on a
     page it looks a second time a few seconds later, and only lines that are there both times count.
   - A clock, a view counter or "5 minutes ago" changes at every check, and every check would start a paid run
-    with nobody watching. So the Mac also remembers each line with its numbers blanked. When the only news, a few
-    checks running, is a changed number, the watch pauses itself, says why on the routine and leaves a line in the
-    Bot's chat. A price that changes now and then is not caught by this: the quiet checks in between undo it.
-    Switching the routine back on starts the count again.
+    with nobody watching. So the Mac also remembers each line with its numbers blanked. A new line counts as
+    restless when a line like it, apart from the numbers, was there last time and none like it is left as it was:
+    the old line turned into the new one. When that is the only news a few checks running, the watch pauses
+    itself, says why on the routine and leaves a line in the Bot's own chat. A list is not caught by this (order
+    1043 arrives and orders 1041 and 1042 are still there), nor a price that changes now and then (the quiet
+    checks in between undo it). Switching the routine back on, in either app or by the Bot, starts the count again.
   - Nothing is checked while the day's spending cap is reached, so a change found then is not lost; it is found
     at the first check after the cap lifts.
   - An app's tool that describes itself as changing things there cannot be watched (most apps say nothing about
@@ -321,9 +323,15 @@ a test-only host name, `BOTCLAW_WATCH_TEST`, under which a watch's minutes pass 
 - Found in review and fixed before release: the first version reduced a page with patterns that took minutes on
   a page of 200,000 unclosed comment openers, which would have frozen every Bot (measured: no answer in 3 minutes;
   now 3 ms, and 0 to 45 ms for nine other hostile shapes of up to 2 MB).
-- A page with a clock line that changed every 10 seconds: two or three runs, then the watch paused itself with
-  the reason on the routine (Mac and iPhone) and a line in the chat. Switched back on with a filter that the clock
+- A page with a clock line that changed every 10 seconds: a few runs (two to five; this fast clock was often
+  caught mid-tick by the second look, which a real page's minute clock rarely is), then the watch paused itself
+  with the reason on the routine (Mac and iPhone) and a line in the chat. Switched back on with a filter that the clock
   line does not match: no more runs. A price changed four times with quiet checks between: four runs, not paused.
+- A list that got one new order at each of five checks in a row, as a page and through the stand-in app: a run
+  for each, and not paused (the first version of this guard would have paused it; found in review).
+- Without the test switch, as the live app runs: the test host was refused ("No site was found at …"), 14
+  minutes was refused, and a real public page set to 15 minutes was checked again 919 seconds after the first
+  look, with no run and no error.
 - With the day's cap reached and a new mail in the stand-in app: no check and no run for 30 seconds; with the cap
   lifted, one run with that mail.
 - A tool of the stand-in app marked as changing things: refused as a watch, although the Bot was always allowed
@@ -333,7 +341,7 @@ a test-only host name, `BOTCLAW_WATCH_TEST`, under which a watch's minutes pass 
 - The security check passed in full with two new cases: no watch on this Mac or the home network or more often
   than 15 minutes; a phone cannot set up or retarget an app watch, only slow it down; what a watch saw is never
   sent to an app.
-Not tested in round 9: a real 15-minute wait (the test host shortens it), a real connected app such as Gmail,
+Not tested in round 9: a real connected app such as Gmail,
 a real model acting on what was found, and the form in the real Mac app window (it was the same page in the
 test browser).
 Different from Grok Bot, or not built: there you ask the Bot in chat and it sets the watch up; here you set it up
