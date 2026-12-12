@@ -223,6 +223,14 @@ Built (December 12, Grok Bot features, round 5):
   Dynamic Island with a Cancel button (`ios/Activity`). The phone asks once whether KodeBots may set alarms. If you
   say no, or the phone refuses, a timer is set the old way, as a KodeBots notification, and the Bot is told which
   kind it got. Listing and cancelling cover both kinds.
+- A connected app's card in the chat (`connector_card`, `server/card-tools.ts`), on the Mac and the iPhone: the
+  app's name, a blue tick and "Connected" when it is connected and this Bot may use it, and a black pill. On the Mac
+  the pill opens Connect apps; on the iPhone "Manage" opens the Bot's page, where its apps are switched on and off
+  (connecting a new app stays on the Mac). The card reads the app's state when you look at it, not when it was sent.
+- Link previews (`server/seen.ts`), on the Mac and the iPhone: when a Bot's answer links to a page its own browser
+  opened, a card sits under the answer with the picture the browser took, the page's title, its own line about
+  itself, and the site. The apps still load nothing from a link: a card exists only for a page the Bot already
+  opened, and is drawn from what the Mac kept then (the newest 120 pages per Bot, under `data/seen`).
 - The draft card was redrawn after the real one (see DESIGN.md, eighth pass), on the Mac and the iPhone.
 - An email address in a message is no longer tinted like an @mention.
 - Speed, measured (`scripts/speed-check.ts`: a headless Chrome against the built interface on the test copy, with a
@@ -258,6 +266,10 @@ with the photo attached, and sending it worked; picking another Bot from the lis
 on the Mac (both themes) and on the simulator; an edited subject arrived as edited. "Open With" in the real Mac app
 (a test build pointed at the test copy): a file opened with the app while it was starting, and another while it was
 running, were both attached. The speed figures above.
+The connected app's card and the link card were tried on the Mac page and on the simulator with the test model
+("card Mailer", "card Gmail", "browse https://example.com"): the cards drew, Manage opened Connect apps on the Mac and
+the Bot's page on the iPhone, and the link card showed the picture, the title and the site. No real model has called
+`connector_card` yet.
 Timers on the simulator: the simulator cannot show Apple's "allow alarms" question (its own log: the timer service
 lacks the right to put up the alert), so it refused, and the timer was set as a notification and listed: the fallback
 works. The real alarm, its countdown and its Cancel button have not run anywhere yet; the first timer a Bot sets on
@@ -267,8 +279,10 @@ until Xcode has an account), so listing, changing, the range checks and the lock
 anything on the real iPhone beyond installing and starting the app; a real model; a Dock drop (the same code path as
 Open With, not tried); speed on the iPhone (nothing in the iPhone app changed for speed this round, though it gets the
 smaller answers too) and in the Mac app's own web view (the figures are from Chrome).
-Still different from Grok Bot: there is no Live Activity for dictation or a voice chat; no link-preview cards; no connector card in a chat; no "Save Draft" on a
-draft card.
+Still different from Grok Bot: there is no Live Activity for dictation or a voice chat; no "Save Draft" on a draft
+card; a link card appears only for a page the Bot's own browser opened (theirs appear for any link), and its picture
+is the Bot's own view of the page, not the page's chosen picture; the connected app's card shows a plug sign, not
+the app's own icon.
 
 Built (December 12, Grok Bot features, round 4):
 - Draft cards, on the Mac and the iPhone: when a Bot is about to send an email or a message through a connected app,

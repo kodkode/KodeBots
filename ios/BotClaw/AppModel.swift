@@ -269,6 +269,14 @@ final class AppModel: ObservableObject {
     }
 
     /// The latest picture of what a Bot's browser shows, or nil when there is none.
+    /// The picture on a link card: a page a Bot's browser opened, as it looked then. Kept once loaded.
+    func loadSeen(_ botId: String, _ name: String) async {
+        let key = "seen:\(botId)/\(name)"
+        guard pictures[key] == nil, let client, let data = try? await client.bytes("/m/api/bots/\(botId)/seen/\(name).jpg"),
+              let picture = UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 708, height: 443)) else { return }
+        pictures[key] = picture
+    }
+
     func browserShot(_ botId: String) async -> UIImage? {
         guard let client, let data = try? await client.bytes("/m/api/bots/\(botId)/browser/shot") else { return nil }
         return UIImage(data: data)

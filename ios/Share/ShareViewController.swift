@@ -133,6 +133,11 @@ final class ShareModel: ObservableObject {
         for file in files {
             if file.data.count <= room { kept.append(.init(name: file.name, data: file.data)); room -= file.data.count } else { left.append(file.name) }
         }
+        // Nothing fits: say so here, where the share still is, instead of opening the app with empty hands.
+        if kept.isEmpty && words.isEmpty {
+            phase = .failed("\(left.joined(separator: ", ")) is too large to hand over to the app. Nothing was lost: send it again when your Mac can be reached.")
+            return
+        }
         guard ShareKit.leave(.init(bot: to, text: words, files: kept, made: Date().timeIntervalSince1970)) else {
             phase = .failed("This could not be handed to KodeBots.")
             return

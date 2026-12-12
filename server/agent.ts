@@ -1,3 +1,4 @@
+import { linksIn } from "./seen.ts";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { all, db, get, getKey, getSetting, hasRule, run, uid } from "./db.ts";
@@ -478,7 +479,8 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
       if (res.text) {
         // Workspace images the reply names are shown with it, unless a step in this turn already showed them.
         const pics = picturesIn(res.text, { skip: shown });
-        addItem(botId, conv.id, "assistant", pics.length ? { text: res.text, pics } : { text: res.text });
+        const links = linksIn(botId, res.text); // pages it opened itself, shown as cards
+        addItem(botId, conv.id, "assistant", { text: res.text, ...(pics.length ? { pics } : {}), ...(links.length ? { links } : {}) });
         result.text = res.text;
       }
       if (res.note) addItem(botId, conv.id, "divider", { text: res.note });

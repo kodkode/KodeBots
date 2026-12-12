@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { Page } from "playwright-core";
 import { hasRule } from "./db.ts";
-import { capture, fillLogin, isCrash, isSecretField, pageFor, resolvePublic, snapshot, takePopup } from "./browser.ts";
+import { capture, fillLogin, isCrash, isSecretField, pageFor, resolvePublic, screenshot, snapshot, takePopup } from "./browser.ts";
+import { rememberPage } from "./seen.ts";
 import { loginsFor, rememberTransient, saveLogin, siteOf } from "./vault.ts";
 import { DENIED, EXPIRED, tool, type Ctx } from "./tool-types.ts";
 
@@ -55,7 +56,17 @@ async function settle(ctx: Ctx, page: Page, note = ""): Promise<string> {
     throw e;
   }
   await capture(ctx.bot.id);
+  await notePage(ctx.bot.id, page).catch(() => {});
   return (await snapshot(page)) + note;
+}
+
+/** Keeps what a link to this page would be shown with: its title, its own line about itself, and the picture just taken. */
+async function notePage(botId: string, page: Page) {
+  const info = await page.evaluate(() => {
+    const meta = (n: string) => document.querySelector(`meta[property="${n}"], meta[name="${n}"]`)?.getAttribute("content") ?? "";
+    return { title: meta("og:title") || document.title, about: meta("og:description") || meta("description"), site: meta("og:site_name") };
+  });
+  rememberPage(botId, { url: page.url(), title: String(info.title ?? ""), about: String(info.about ?? ""), site: String(info.site ?? "") }, screenshot(botId));
 }
 
 async function current(ctx: Ctx): Promise<{ page: Page; host: string }> {

@@ -85,6 +85,7 @@ export function mockAdapter(): ProviderAdapter {
           : /^send (\S+)/i.test(ask) ? { name: "send_file", input: { path: /^send (\S+)/i.exec(ask)![1], note: "The file you asked for." } }
           : /^write (\S+) (.+)/i.test(ask) ? { name: "write_file", input: { path: /^write (\S+) (.+)/i.exec(ask)![1], content: /^write (\S+) (.+)/i.exec(ask)![2] } }
           : /^use (phone_\w+) ?(.*)/i.test(ask) ? { name: /^use (phone_\w+)/i.exec(ask)![1], input: JSON.parse(/^use phone_\w+ ?(.*)/i.exec(ask)![1] || "{}") }
+          : /^card (.+)/i.test(ask) ? { name: "connector_card", input: { app: /^card (.+)/i.exec(ask)![1] } }
           : /^connectors$/i.test(ask) ? { name: "connector_list_tools", input: {} }
           : /^tools (.+)/i.test(ask) ? { name: "connector_list_tools", input: { connector: /^tools (.+)/i.exec(ask)![1] } }
           : /^call (\S+) (\S+) ?(.*)/i.test(ask) ? (() => {
@@ -106,11 +107,13 @@ export function mockAdapter(): ProviderAdapter {
       }
 
       const results = last.results ?? [];
+      // After "browse <address>": name the page, so the link card under the answer can be tried.
+      const opened = /^browse (https?:\/\/\S+)/i.exec(history.map((h) => (h.role === "user" ? (h.text ?? "") : "")).filter(Boolean).pop()?.trim().split("\n").pop() ?? "")?.[1] ?? "";
       const failed = results.filter((r) => r.isError).length;
       const text = await say(
         failed
           ? `Done, but ${failed} of ${results.length} steps did not run. Nothing else was changed.`
-          : `Done. ${results.length} step${results.length === 1 ? "" : "s"} ran without errors.`,
+          : `Done. ${results.length} step${results.length === 1 ? "" : "s"} ran without errors.` + (opened ? ` The page is ${opened}` : ""),
       );
       return { raw: [{ role: "assistant", text }], text, toolCalls: [], stop: "end", usage: { input: 120, output: 30, cached: 0 } };
     },

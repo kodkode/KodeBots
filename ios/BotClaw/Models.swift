@@ -126,6 +126,8 @@ struct ChatItem: Identifiable, Hashable {
     var files: [String] = []
     /// Workspace images this step saved or this reply names; the chat shows them.
     var pics: [String] = []
+    /// Links in an answer to pages the Bot itself opened, shown as preview cards under it.
+    var links: [LinkPreview] = []
     /// The person's reaction on this message ("👍"), if any.
     var reaction: String?
     /// A voice memo: its text is spoken in the Mac's natural voice when played.
@@ -140,6 +142,8 @@ struct ChatItem: Identifiable, Hashable {
     var prompt: String?
     var scheduleText: String?
     var why: String?
+    /// A connected app's card: the connector's id on the Mac (empty when no app by that name is connected).
+    var connector: String?
     /// A file card: where the file is in the workspace, its size, and a line about it.
     var path: String?
     var size: Double?
@@ -154,6 +158,22 @@ struct ChatItem: Identifiable, Hashable {
     var edited = false
     /// An approval that "Always allow" (on the Mac) could cover. Some never can: unlocking a door asks every time.
     var canAlways = false
+}
+
+/// A page a Bot's browser opened, as a link to it is shown: the title, the page's own line, the site, and a picture's name.
+struct LinkPreview: Decodable, Hashable, Identifiable {
+    let url: String
+    let title: String
+    let about: String
+    let site: String
+    let shot: String
+    var id: String { url }
+    enum CodingKeys: String, CodingKey { case url, title, about, site, shot }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = try c.decode(String.self, forKey: .url)
+        title = c.text(.title); about = c.text(.about); site = c.text(.site); shot = c.text(.shot)
+    }
 }
 
 /// One field of a draft a Bot prepared (an email or chat message): shown in the approval card, some of them editable.
@@ -184,7 +204,7 @@ extension ChatItem: Decodable {
     }
     enum DataKeys: String, CodingKey {
         case text, origin, routineName, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
-        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule
+        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -203,11 +223,12 @@ extension ChatItem: Decodable {
         outputTruncated = d.flag(.outputTruncated)
         files = (try? d.decode([String].self, forKey: .files)) ?? []
         pics = (try? d.decode([String].self, forKey: .pics)) ?? []
+        links = (try? d.decode(LenientList<LinkPreview>.self, forKey: .links))?.values ?? []
         reaction = string(.reaction)
         voice = d.flag(.voice)
         replyTo = try? d.decode(ReplyQuote.self, forKey: .replyTo)
         options = (try? d.decode([String].self, forKey: .options)) ?? []
-        answer = string(.answer); name = string(.name); prompt = string(.prompt); scheduleText = string(.scheduleText); why = string(.why)
+        answer = string(.answer); name = string(.name); prompt = string(.prompt); scheduleText = string(.scheduleText); why = string(.why); connector = string(.connector)
         path = string(.path); note = string(.note)
         size = try? d.decode(Double.self, forKey: .size)
         seconds = try? d.decode(Double.self, forKey: .seconds)

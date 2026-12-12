@@ -108,6 +108,98 @@ struct SuggestedCard: View {
 }
 
 /// A file a Bot hands you: its name and size, and a tap opens it. A picture shows as a picture.
+/// Links in an answer to pages the Bot itself opened, as a row of cards (as in Grok Bot): the picture its browser
+/// took, the title, the page's own line about itself, and the site. The phone loads nothing from the link.
+struct LinkStrip: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.openURL) private var openURL
+    let links: [LinkPreview]
+    let botId: String
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(links) { link in
+                    Button { if let url = URL(string: link.url) { openURL(url) } } label: { card(link) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Link: \(link.title), \(link.site). Opens in the browser.")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func card(_ link: LinkPreview) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !link.shot.isEmpty {
+                Group {
+                    if let picture = model.pictures["seen:\(botId)/\(link.shot)"] {
+                        Image(uiImage: picture).resizable().scaledToFill()
+                    } else {
+                        Theme.side
+                    }
+                }
+                .frame(width: 236, height: 124, alignment: .top).clipped()
+                .task { await model.loadSeen(botId, link.shot) }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(link.title).font(.system(.footnote, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
+                if !link.about.isEmpty { Text(link.about).font(.tiny).foregroundStyle(Theme.muted).lineLimit(2).multilineTextAlignment(.leading) }
+                HStack(spacing: 4) {
+                    Image(systemName: "globe").font(.system(size: 10, weight: .medium))
+                    Text(link.site).font(.tiny).lineLimit(1)
+                }
+                .foregroundStyle(Theme.muted).padding(.top, 1)
+            }
+            .padding(.horizontal, 12).padding(.top, link.shot.isEmpty ? 10 : 4).padding(.bottom, 10)
+        }
+        .frame(width: 236, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.trim.opacity(0.5), lineWidth: 0.5))
+    }
+}
+
+/// A connected app in the chat, as in Grok Bot: its sign, its name with a blue tick, its state, and a black pill.
+/// Apps are connected on the Mac; from here "Manage" opens the Bot's page, where its apps are switched on and off.
+struct ConnectorCard: View {
+    @EnvironmentObject private var model: AppModel
+    let item: ChatItem
+
+    var body: some View {
+        let app = model.connectors.first { $0.id == item.connector }
+        let may = model.extras[item.botId]?.connectorIds
+        let bot = model.bots.first { $0.id == item.botId }?.name.trimmingCharacters(in: .whitespaces) ?? "This Bot"
+        let ok = app?.state == "connected" && may?.contains(app?.id ?? "") == true
+        let words: String = {
+            guard let app else { return "Not connected. Apps are connected on the Mac." }
+            if app.state == "needs-sign-in" { return "Needs sign-in, on the Mac" }
+            if app.state == "error" { return "Could not connect" }
+            if let may, !may.contains(app.id) { return "Added · \(bot) may not use it yet" }
+            return app.state == "connected" ? "Connected" : "Added · connects when it is used"
+        }()
+        HStack(spacing: 12) {
+            Image(systemName: "powerplug").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.text)
+                .frame(width: 44, height: 44).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(app?.name ?? item.name ?? "App").font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    if ok { Image(systemName: "checkmark.seal.fill").font(.system(size: 13)).foregroundStyle(.blue).accessibilityLabel("Connected") }
+                }
+                Text(words).font(.small).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                if let note = item.note, !note.isEmpty { Text(note).font(.tiny).foregroundStyle(Theme.muted) }
+            }
+            Spacer(minLength: 4)
+            if app != nil {
+                NavigationLink(value: Route.details(item.botId)) { Text("Manage") }
+                    .buttonStyle(PillButtonStyle(kind: .primary))
+            }
+        }
+        .chatCard(padding: 12)
+        .task { if model.extras[item.botId] == nil { await model.reloadDetails(item.botId) } }
+    }
+}
+
 struct FileCard: View {
     let item: ChatItem
 

@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
@@ -12,7 +12,7 @@ const TOOL_LABEL: Record<string, string> = {
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
   remember: "Saved to memory", save_skill: "Saved a skill", list_skills: "Listed skills", read_skill: "Loaded a skill",
   create_routine: "Created a routine", browser_open: "Opened a page", browser_read: "Read the page", browser_click: "Clicked",
-  browser_type: "Typed", browser_sign_in: "Signed in", browser_key: "Pressed a key", browser_back: "Went back", connector_list_tools: "Checked a connector",
+  browser_type: "Typed", browser_sign_in: "Signed in", browser_key: "Pressed a key", browser_back: "Went back", connector_list_tools: "Checked a connector", connector_card: "Showed an app's card",
   connector_call: "Used a connector", message_bot: "Messaged a Bot", page_save: "Wrote a Page", page_read: "Read a Page",
   ask_user: "Asked you", suggest_routine: "Suggested a routine", send_file: "Sent a file", list_routines: "Looked at its routines",
   update_routine: "Changed a routine", set_notifications: "Changed its notifications",
@@ -80,6 +80,8 @@ export const ask = {
    *  text goes in only if the box is empty. */
   prefill: (text: string, o: { chat?: string; quote?: boolean } = {}) => window.dispatchEvent(new CustomEvent("botclaw-prefill", { detail: { text, ...o } })),
   members: () => window.dispatchEvent(new CustomEvent("botclaw-members")),
+  /** Open Connect apps (a connected app's card in a chat). */
+  apps: () => window.dispatchEvent(new CustomEvent("botclaw-apps")),
   /** Attach files to the message being written in the open chat (a file opened with the Mac app). */
   attach: (files: File[], chat?: string) => {
     waitingFiles = { files, chat, at: Date.now() };
@@ -297,7 +299,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
         </div>
       );
     case "assistant":
-      return <><div className={"msg bot" + (d.reaction ? " reacted" : "") + (d.voice ? " memo" : "")} data-item={item.id}>{bar}{d.voice && <VoiceMemo text={d.text} />}<Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}</>;
+      return <><div className={"msg bot" + (d.reaction ? " reacted" : "") + (d.voice ? " memo" : "")} data-item={item.id}>{bar}{d.voice && <VoiceMemo text={d.text} />}<Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}{d.links?.length > 0 && <LinkCards links={d.links} bot={item.bot_id} />}</>;
     case "handoff":
       return (
         <div className={"msg bot handoff" + (d.reaction ? " reacted" : "")} data-item={item.id}>
@@ -359,6 +361,8 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
       return isImageName(d.path)
         ? <div data-item={item.id}>{d.note && <div className="msg bot">{d.note}</div>}<Pictures paths={[d.path]} /></div>
         : <div className="filecards sent" data-item={item.id}><FileCard path={d.path} name={d.name} size={d.size} note={d.note} /></div>;
+    case "connector":
+      return <ConnectorCard item={item} bot={bot} />;
     case "call":
       return <CallCard item={item} bot={bot} />;
     case "divider":
@@ -368,6 +372,59 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
     default:
       return null;
   }
+}
+
+// The connected apps as the app knows them now, for cards in a chat (App.tsx keeps this current).
+let liveApps: { connectors: State["connectors"]; given: Record<string, string[]> } = { connectors: [], given: {} };
+const appWatchers = new Set<() => void>();
+export function setLiveApps(connectors: State["connectors"], bot?: { id: string; connectorIds: string[] }) {
+  const given = bot ? { ...liveApps.given, [bot.id]: bot.connectorIds } : liveApps.given;
+  if (connectors === liveApps.connectors && given[bot?.id ?? ""] === liveApps.given[bot?.id ?? ""]) return;
+  liveApps = { connectors, given };
+  appWatchers.forEach((f) => f());
+}
+const watchApps = (f: () => void) => { appWatchers.add(f); return () => { appWatchers.delete(f); }; };
+
+/** A connected app in the chat: its name, whether it is connected and whether this Bot may use it, and Manage. */
+function ConnectorCard({ item, bot }: { item: Item; bot: Bot }) {
+  const apps = useSyncExternalStore(watchApps, () => liveApps);
+  const d = item.data;
+  const c = apps.connectors.find((x) => x.id === d.connector);
+  const may = apps.given[bot.id];   // not known for every Bot of a group chat: then the card does not say
+  const state = c?.status?.state;
+  const [words, tone] = !c ? ["Not connected", ""] : state === "needs-sign-in" ? ["Needs sign-in", "warn"] : state === "error" ? ["Could not connect", "bad"]
+    : may && !may.includes(c.id) ? [`Added · ${bot.name.trim()} may not use it yet`, ""]
+    : state === "connected" ? ["Connected", may ? "ok" : ""] : ["Added · connects when it is used", ""];
+  return (
+    <div className="card appcard" data-item={item.id}>
+      <span className="appcard-icon"><Icon name="plug" size={17} /></span>
+      <span className="appcard-text">
+        <span className="appcard-name">{c?.name ?? String(d.name ?? "App")}{tone === "ok" && <span className="appcard-tick" aria-label="Connected"><Icon name="check" size={9} /></span>}</span>
+        <span className={"appcard-state " + tone}>{words}</span>
+        {d.note && <span className="muted small">{d.note}</span>}
+      </span>
+      {door.limited
+        ? <span className="muted small">On the Mac</span>
+        : <button className="primary appcard-go" onClick={() => ask.apps()}>{c ? "Manage" : "Connect"}</button>}
+    </div>
+  );
+}
+
+/** Links in an answer to pages the Bot itself opened, as a row of cards: the picture its browser took, the title,
+ *  the page's own line about itself, and the site. Nothing is loaded from the link here. */
+function LinkCards({ links, bot }: { links: { url: string; title: string; about: string; site: string; shot: string }[]; bot: string }) {
+  return (
+    <div className="linkcards">
+      {links.map((l) => (
+        <a className="linkcard" key={l.url} href={l.url} target="_blank" rel="noreferrer noopener" title={l.url}>
+          {l.shot && <img className="linkcard-pic" src={`/api/bots/${bot}/seen/${l.shot}.jpg`} alt="" loading="lazy" decoding="async" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
+          <span className="linkcard-title">{l.title}</span>
+          {l.about && <span className="linkcard-about">{l.about}</span>}
+          <span className="linkcard-site"><Icon name="link" size={12} />{l.site}</span>
+        </a>
+      ))}
+    </div>
+  );
 }
 
 /** A file in the chat: its name and size, opened by a click. */

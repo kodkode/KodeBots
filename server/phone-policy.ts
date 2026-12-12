@@ -31,6 +31,7 @@ export const PHONE_ALLOW = new Set([
   "secureForms.answer", // type a login for a Bot's sign-in form. Saving it to the vault is refused: the vault stays on the Mac.
   "files.get",          // read-only look at the Bots' workspace: folder listings and the start of a text file. Hidden files and Library are left out.
   "files.image",        // an image from the workspace, for a chat or the file viewer; hidden files and Library are left out
+  "bots.seen.shot",     // the picture on a link card: a page a Bot's browser opened, as it looked then
   "bots.browser.shot",  // the latest picture of what a Bot's browser shows
   "usage",              // how many tokens the Bots used, read-only
   "search",             // finds messages and Pages by their words; the phone could read all of them already

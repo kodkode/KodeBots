@@ -263,6 +263,11 @@ screens, the timer's countdown (an orange timer sign, the label, the time left a
 screen is iOS's own), and "Open in Grok Bot". The share sheet follows the docs' words more closely now: the primary Bot starts in
 "To:", a tap opens the list of Bots with a search field, "Add a note" below, and when sending fails a black
 "Open in KodeBots" button finishes it in the app.
-Not built from what was seen: the connector card with "Connected" and "Manage" in a chat, and link-preview cards
-(the app never loads anything a message links to; see the fifth pass).
+Built from what was seen, later the same day, on the Mac and the iPhone:
+- The connected app's card: a sign in a rounded square at the left, the app's name in semibold with a blue tick, a
+  muted line under it ("Connected"), and a black pill at the right ("Manage"; "Connect" on the Mac when no such app
+  is connected). Ours shows a plug sign where theirs shows the app's own icon.
+- Link previews: a row of cards under the answer, each with a picture on top, a bold title, up to two muted lines,
+  and the site's name with a small sign. Ours exist only for pages the Bot's own browser opened, and the picture is
+  the browser's own view of the page (the app still never loads anything a message links to; see the fifth pass).
 

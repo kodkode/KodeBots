@@ -1,3 +1,4 @@
+import { forgetAllPages, forgetPages, seenShot } from "./seen.ts";
 import zlib from "node:zlib";
 import http from "node:http";
 import fs from "node:fs";
@@ -376,6 +377,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     run("DELETE FROM routine_runs WHERE routine_id IN (SELECT id FROM routines WHERE bot_id = ?)", m[1]);
     for (const t of ["items", "memory", "rules", "routines", "bot_connectors", "pages", "inbox", "usage", "group_members"]) run(`DELETE FROM ${t} WHERE bot_id = ?`, m[1]);
     fs.rmSync(path.join(AVATARS, m[1]), { force: true });
+    forgetPages(m[1]);
     run("DELETE FROM history WHERE conv_id IN (SELECT id FROM conversations WHERE bot_id = ?)", m[1]);
     run("DELETE FROM conversations WHERE bot_id = ?", m[1]);
     run("DELETE FROM bots WHERE id = ?", m[1]);
@@ -672,6 +674,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     await shutdownBrowser();
     fs.rmSync(path.join(DATA_DIR, "browser-profile"), { recursive: true, force: true });
     fs.rmSync(path.join(DATA_DIR, "browser-cookies.json"), { force: true });
+    forgetAllPages(); // pictures of pages seen while signed in
     return {};
   }],
   ["bots.stop", "POST", /^\/api\/bots\/([\w-]+)\/stop$/, (m) => { stopBot(m[1]); return {}; }],
@@ -976,6 +979,11 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const only = url.searchParams.get("only") === "he" ? "he" : url.searchParams.get("only") === "en" ? "en" : "";
     try { return await transcribe(wav, hint, only); }
     catch { throw new HttpError(503, "The Mac could not turn that speech into text."); }
+  }],
+  ["bots.seen.shot", "GET", /^\/api\/bots\/([\w-]+)\/seen\/([a-f0-9]{16})\.jpg$/, (m): Raw => {
+    const raw = seenShot(m[1], m[2]);
+    if (!raw) throw new HttpError(404, "no picture");
+    return { raw, type: "image/jpeg", cache: "private, max-age=86400" };
   }],
   ["bots.browser.shot", "GET", /^\/api\/bots\/([\w-]+)\/browser\/shot$/, (m): Raw => {
     const raw = screenshot(m[1]);

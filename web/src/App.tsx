@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, localLook, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Menu, type MenuItem } from "./ui.tsx";
-import { Chat, ask } from "./chat.tsx";
+import { Chat, ask, setLiveApps } from "./chat.tsx";
 import { RightPanel, type PanelTab } from "./panels.tsx";
 import { Connectors } from "./connectors.tsx";
 import { NewBot, Palette, PrimaryIntro, SettingsDialog, Shortcuts, applySpellcheck, type Found } from "./dialogs.tsx";
@@ -238,6 +238,13 @@ export function App() {
 
   // Keyboard shortcuts, the same set as Grok Bot. A browser tab keeps some for itself (⌘N, ⌘L, ⌘1–9); the Mac
   // app has them all. ⌘D (dictate) lives with the message box.
+  // A connected app's card in a chat reads the apps as they are now, and its button opens Connect apps.
+  useEffect(() => { if (state) setLiveApps(state.connectors, detail ? { id: detail.bot.id, connectorIds: detail.connectorIds } : undefined); }, [state?.connectors, detail?.bot.id, detail?.connectorIds]);
+  useEffect(() => {
+    const open = () => { if (!door.limited) setModal("connectors"); };
+    window.addEventListener("botclaw-apps", open);
+    return () => window.removeEventListener("botclaw-apps", open);
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const a = actions.current;

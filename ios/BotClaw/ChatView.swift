@@ -3,7 +3,7 @@ import AVFoundation
 
 private let toolLabels: [String: String] = [
     "phone_calendar": "Used the iPhone's calendar", "phone_reminders": "Used the iPhone's reminders", "phone_contacts": "Looked in the iPhone's contacts",
-    "phone_location": "Read where the iPhone is", "phone_timer": "Used a timer on the iPhone", "phone_home": "Used Apple Home",
+    "phone_location": "Read where the iPhone is", "phone_timer": "Used a timer on the iPhone", "phone_home": "Used Apple Home", "connector_card": "Showed an app's card",
     "shell": "Ran a command", "read_file": "Read a file", "write_file": "Wrote a file", "list_dir": "Looked in a folder",
     "remember": "Saved to memory", "save_skill": "Saved a skill", "list_skills": "Listed skills", "read_skill": "Loaded a skill",
     "create_routine": "Created a routine", "browser_open": "Opened a page", "browser_read": "Read the page", "browser_click": "Clicked",
@@ -506,6 +506,7 @@ struct ItemRow: View {
                 }
             }
             if !item.pics.isEmpty { PictureStrip(paths: item.pics) }
+            if !item.links.isEmpty { LinkStrip(links: item.links, botId: item.botId) }
         case "handoff":
             Bubble(mine: false, item: item) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -531,6 +532,7 @@ struct ItemRow: View {
         case "question": QuestionCard(item: item)
         case "suggestion": SuggestedCard(item: item)
         case "file": FileCard(item: item)
+        case "connector": ConnectorCard(item: item)
         case "call": CallCard(item: item, bot: bot)
         case "secure_form":
             if item.status == "pending" { SecureFormCard(item: item) } else {

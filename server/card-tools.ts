@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { connectorsFor } from "./connectors.ts";
 import { all, get, run, zoneFor } from "./db.ts";
 import { resolveInWorkspace, workspaceRoot } from "./sandbox.ts";
 import { describeSchedule, nextRun, scheduleSchema, type Schedule } from "./schedule.ts";
@@ -41,6 +42,29 @@ export const CARD_TOOLS = [
     run: async (i, ctx) => {
       ctx.post("suggestion", { name: i.name, prompt: i.prompt, schedule: i.schedule, scheduleText: describeSchedule(i.schedule, zoneFor(ctx.bot.timezone)), why: i.why, status: "pending" });
       return "Suggested. The card is in the chat; it becomes a routine only if the person chooses Add. Do not create it yourself.";
+    },
+  }),
+  tool({
+    name: "connector_card",
+    description:
+      "Put a card for one connected app (a connector) into the chat: its name, whether it is connected and whether " +
+      "you may use it, with a Manage button for the person. Use it when they ask whether an app is connected, ask " +
+      "you to connect or manage one, or when you need an app you do not have. You cannot connect an app or give " +
+      "yourself one: only the person can, and the card is how they get there.",
+    input: z.object({
+      app: z.string().trim().min(1).max(80).describe("The app's name, as connector_list_tools shows it or as the person said it"),
+      note: z.string().trim().max(200).default("").describe("Optional: one line on why you are showing it"),
+    }),
+    summarize: (i) => i.app,
+    run: async (i, ctx) => {
+      const want = i.app.toLowerCase();
+      const mine = connectorsFor(ctx.bot.id);
+      const known = all<{ id: string; name: string }>("SELECT id, name FROM connectors ORDER BY name");
+      const hit = known.find((c) => c.name.toLowerCase() === want) ?? known.find((c) => c.name.toLowerCase().includes(want) || want.includes(c.name.toLowerCase()));
+      // The card reads the app's state as it is when looked at, so it stays right after the person changes it.
+      ctx.post("connector", { connector: hit?.id ?? "", name: hit?.name ?? i.app, note: i.note });
+      if (hit && mine.some((c) => c.id === hit.id)) return `The card for ${hit.name} is in the chat. You may use this app.`;
+      return `The card for ${hit?.name ?? i.app} is in the chat. You cannot use this app now: the person decides whether to connect it and let you use it. Do not ask again in this turn.`;
     },
   }),
   tool({
