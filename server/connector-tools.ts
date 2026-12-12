@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { callTool, connectorsFor, listTools, type ConnectorRow } from "./connectors.ts";
-import { DENIED, EXPIRED, tool, type Ctx } from "./tool-types.ts";
+import { DENIED, EXPIRED, tool, type ApprovalRequest, type Ctx, type DraftField } from "./tool-types.ts";
 
 // Two fixed tools reach every connector, so the tool list the model sees never changes when the user
 // adds or removes one. A Bot can only use connectors the user ticked for it; both tools enforce that.
@@ -14,6 +14,33 @@ function find(ctx: Ctx, name: string): ConnectorRow {
       : "No connectors are enabled for this Bot. The user can add them under Connectors and tick them in Details.");
   }
   return c;
+}
+
+// An outgoing message (an email, a Slack or chat message) is shown as a draft the user can edit before it goes.
+// Recognised by the tool's name and by its arguments holding a message body.
+// A tool that only saves a draft at the provider is left as a plain card: nothing goes out, so "Send" would mislead.
+const SENDS = /(^|[_\-.])(send|reply|forward|post)([_\-.]|$)|sendmessage|postmessage|send_?mail|send_?email/i;
+const BODY_KEYS = ["body", "text", "message", "content", "html", "htmlBody", "html_body", "markdown", "markdown_text", "comment"];
+const LINE_KEYS: [string, string][] = [
+  ["to", "To"], ["recipient", "To"], ["recipients", "To"], ["cc", "Cc"], ["bcc", "Bcc"], ["channel", "Channel"],
+  ["channel_id", "Channel"], ["thread_ts", "Thread"], ["subject", "Subject"], ["title", "Title"],
+];
+export function draftOf(toolName: string, args: Record<string, unknown>): DraftField[] | undefined {
+  if (!SENDS.test(toolName)) return undefined;
+  if (/draft/i.test(toolName) && !/send/i.test(toolName)) return undefined;
+  // Every body the call carries is shown (an email can have a plain and an HTML one): editing one and sending
+  // the other unread would defeat the card.
+  const bodyKeys = BODY_KEYS.filter((k) => typeof args[k] === "string" && (args[k] as string).trim());
+  if (!bodyKeys.length) return undefined;
+  const fields: DraftField[] = [];
+  for (const [key, label] of LINE_KEYS) {
+    const v = args[key];
+    if (typeof v === "string" && v.trim()) fields.push({ key, label, value: v, long: false, editable: key === "subject" || key === "title" || key === "to" || key === "cc" || key === "bcc" });
+    // A list of addresses is shown but not edited here: the user can ask the Bot to change who gets it.
+    else if (Array.isArray(v) && v.length && v.every((x) => typeof x === "string")) fields.push({ key, label, value: v.join(", "), long: false, editable: false });
+  }
+  for (const k of bodyKeys) fields.push({ key: k, label: bodyKeys.length === 1 ? "Message" : /html/i.test(k) ? "Message (HTML)" : `Message (${k})`, value: args[k] as string, long: true, editable: true });
+  return fields;
 }
 
 export const CONNECTOR_TOOLS = [
@@ -56,14 +83,19 @@ export const CONNECTOR_TOOLS = [
     summarize: (i) => `${i.connector} · ${i.tool}`,
     run: async (i, ctx) => {
       const c = find(ctx, i.connector);
-      const decision = await ctx.approve({
+      const request: ApprovalRequest = {
         title: `use ${c.name}: ${i.tool}`,
         summary: JSON.stringify(i.arguments, null, 2),
         rule: { kind: "connector", pattern: `${c.id}:${i.tool}` },
-      });
+        draft: draftOf(i.tool, i.arguments),
+      };
+      const decision = await ctx.approve(request);
       if (decision === "deny") throw new Error(DENIED);
       if (decision === "expired") throw new Error(EXPIRED);
-      return callTool(c, i.tool, i.arguments, ctx.signal);
+      // What the user changed in the draft is what gets sent, and the Bot is told so it knows what went out.
+      const edits = request.edits;
+      const result = await callTool(c, i.tool, edits ? { ...i.arguments, ...edits } : i.arguments, ctx.signal);
+      return edits ? `[The user edited the draft before sending. Sent with these fields changed: ${JSON.stringify(edits).slice(0, 4000)}]\n${result}` : result;
     },
   }),
 ];

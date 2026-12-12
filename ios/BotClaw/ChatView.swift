@@ -13,6 +13,16 @@ private let toolLabels: [String: String] = [
 ]
 private let decided: [String: String] = ["once": "Allowed", "always": "Always allowed", "deny": "Denied", "expired": "Expired", "stopped": "Stopped", "auto": "Auto-approved"]
 
+/// How an answered approval reads; a draft of an outgoing message was sent or discarded, not allowed or denied.
+private func decidedLabel(_ item: ChatItem) -> String {
+    let status = item.status ?? ""
+    if !item.draft.isEmpty {
+        if status == "once" || status == "always" { return item.edited ? "Sent with your edits" : "Sent" }
+        if status == "deny" { return "Discarded" }
+    }
+    return decided[status] ?? status
+}
+
 /// A Bot's working steps (thinking, tool calls, approvals already decided) come in runs between messages. A run
 /// of two or more shows as one "N steps" line, as on the Mac. A pending card is never a step.
 func isStep(_ item: ChatItem) -> Bool {
@@ -496,9 +506,9 @@ struct ItemRow: View {
                      detail: item.summary, failed: item.status == "error", body: item.output, cut: item.outputTruncated)
             if !item.pics.isEmpty { PictureStrip(paths: item.pics) }
         case "approval":
-            if item.status == "pending" { ApprovalCard(item: item) } else {
+            if item.status == "pending" { if item.draft.isEmpty { ApprovalCard(item: item) } else { DraftCard(item: item) } } else {
                 HStack(spacing: 5) {
-                    Text(decided[item.status ?? ""] ?? item.status ?? "")
+                    Text(decidedLabel(item))
                         .foregroundStyle(item.status == "deny" || item.status == "expired" ? Theme.danger : Theme.text)
                     Text("· \(item.title ?? toolLabels[item.tool ?? ""]?.lowercased() ?? item.tool ?? "")").foregroundStyle(Theme.muted).lineLimit(1)
                 }
@@ -616,7 +626,7 @@ struct StepsRow: View {
 
     private func label(_ item: ChatItem) -> String {
         if item.kind == "thinking" { return "Thought" }
-        if item.kind == "approval" { return decided[item.status ?? ""] ?? item.status ?? "" }
+        if item.kind == "approval" { return decidedLabel(item) }
         if item.status == "running" { return "Working" }
         if item.status == "error" { return "Did not finish" }
         return toolLabels[item.tool ?? ""] ?? item.tool ?? ""

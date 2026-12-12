@@ -682,10 +682,10 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   }],
 
   ["approvals.decide", "POST", /^\/api\/approvals\/([\w-]+)$/, async (m, req, _url, who) => {
-    const { decision } = parse(z.object({ decision: z.enum(["once", "always", "deny"]) }), await body(req));
+    const { decision, edits } = parse(z.object({ decision: z.enum(["once", "always", "deny"]), edits: z.record(z.string().max(60), z.string().max(100_000)).optional() }), await body(req));
     // A phone can allow once or deny. Saving an "always allow" rule stays on the Mac.
     if (who.via === "phone" && decision === "always") throw new HttpError(403, "To always allow this, answer in KodeBots on the Mac.");
-    if (!resolveApproval(m[1], decision)) throw new HttpError(410, "This approval is no longer waiting.");
+    if (!resolveApproval(m[1], decision, edits)) throw new HttpError(410, "This approval is no longer waiting.");
     return {};
   }],
   // What the user typed into a Secure Form. It goes to the waiting tool and nowhere else.

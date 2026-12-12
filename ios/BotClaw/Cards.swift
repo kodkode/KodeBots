@@ -198,3 +198,68 @@ struct CallCard: View {
         .chatCard(padding: 12)
     }
 }
+
+/// An email or chat message a Bot prepared: read it, change the subject or the text if needed, then Send or Discard.
+/// Nothing goes out until Send; what you changed is what is sent, and the Bot is told.
+struct DraftCard: View {
+    @EnvironmentObject private var model: AppModel
+    let item: ChatItem
+    @State private var values: [String: String] = [:]
+    @State private var busy = false
+
+    private func value(_ f: DraftField) -> String { values[f.key] ?? f.value }
+    private var edited: Bool { item.draft.contains { $0.editable && value($0) != $0.value } }
+
+    var body: some View {
+        let title = item.title ?? ""
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.origin == "chat" ? "Draft · needs your OK" : "Draft · started without you").font(.tiny).foregroundStyle(Theme.muted)
+                Text(title.prefix(1).uppercased() + title.dropFirst()).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(item.draft.filter { !$0.long }) { f in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(f.label).font(.small).foregroundStyle(Theme.muted).frame(width: 58, alignment: .leading)
+                        if f.editable {
+                            TextField(f.label, text: Binding(get: { value(f) }, set: { values[f.key] = $0 }))
+                                .font(.reading).foregroundStyle(Theme.text)
+                                .textInputAutocapitalization(f.key == "subject" || f.key == "title" ? .sentences : .never)
+                                .autocorrectionDisabled(f.key != "subject" && f.key != "title")
+                        } else {
+                            Text(f.value).font(.reading).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    Hairline()
+                }
+                let bodies = item.draft.filter { $0.long }
+                ForEach(bodies) { f in
+                    if bodies.count > 1 { Text(f.label).font(.tiny).foregroundStyle(Theme.muted) }
+                    TextField(f.label, text: Binding(get: { value(f) }, set: { values[f.key] = $0 }), axis: .vertical)
+                        .lineLimit(3...12).font(.reading).foregroundStyle(Theme.text)
+                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.side, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .disabled(busy)
+            if let reason = item.reason, !reason.isEmpty { Text(reason).font(.small).foregroundStyle(Theme.muted) }
+            if let warning = item.warning, !warning.isEmpty {
+                Text(warning).font(.system(.footnote, weight: .medium)).foregroundStyle(Theme.warn)
+                    .padding(.horizontal, 10).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.warnBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            HStack(spacing: 8) {
+                Button(edited ? "Send with my edits" : "Send") {
+                    busy = true; Haptics.tap()
+                    let edits = Dictionary(uniqueKeysWithValues: item.draft.filter { $0.editable }.map { ($0.key, value($0)) })
+                    Task { await model.decide(item.id, allow: true, edits: edits); busy = false }
+                }
+                .buttonStyle(PillButtonStyle(kind: .primary))
+                Button("Discard") { busy = true; Task { await model.decide(item.id, allow: false); busy = false } }.buttonStyle(PillButtonStyle())
+            }
+            .disabled(busy).padding(.top, 2)
+            Text("To stop drafting for this tool, answer on the Mac.").font(.tiny).foregroundStyle(Theme.faint)
+        }
+        .chatCard()
+    }
+}

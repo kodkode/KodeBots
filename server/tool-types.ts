@@ -9,7 +9,13 @@ export type BotRow = {
 
 // What a tool asks permission for. `rule`, when present, is what "Always allow" would save.
 // `review: false` keeps the request away from Auto Review: the user always sees the card.
-export type ApprovalRequest = { title: string; summary: string; rule?: { kind: string; pattern: string }; review?: boolean };
+// `draft` turns the card into an editable draft of an outgoing message: the user can change the fields marked
+// editable before choosing Send, and what they changed comes back in `edits` (set before `approve` resolves).
+export type DraftField = { key: string; label: string; value: string; long: boolean; editable: boolean };
+export type ApprovalRequest = {
+  title: string; summary: string; rule?: { kind: string; pattern: string }; review?: boolean;
+  draft?: DraftField[]; edits?: Record<string, string>;
+};
 export type Decision = "once" | "always" | "deny" | "expired";
 
 export type Ctx = {

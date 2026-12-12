@@ -154,11 +154,12 @@ export function newConversation(bot: BotRow, note?: string, group = groupOf(bot.
 
 // --- Approvals -----------------------------------------------------------------------------
 
-const pending = new Map<string, (d: Decision) => void>();
-export function resolveApproval(id: string, decision: Decision): boolean {
+const pending = new Map<string, (d: Decision, edits?: Record<string, string>) => void>();
+/** `edits` are the user's changes to a draft card's editable fields; anything else in them is ignored. */
+export function resolveApproval(id: string, decision: Decision, edits?: Record<string, string>): boolean {
   const fn = pending.get(id);
   if (!fn) return false;
-  fn(decision);
+  fn(decision, edits);
   return true;
 }
 
@@ -227,10 +228,23 @@ function approver(bot: BotRow, convId: string, tool: string, origin: string, sig
     const item = addItem(bot.id, null, "approval", {
       tool, title: req.title, summary: req.summary, rule: req.rule, status: "pending", origin,
       reason: review?.reason, warning: review?.warning ? WARNINGS[review.warning] : undefined,
+      draft: req.draft,
     }, "");
     let timer: NodeJS.Timeout | undefined;
     const decision = await new Promise<Decision>((resolve) => {
-      pending.set(item.id, resolve);
+      pending.set(item.id, (d, edits) => {
+        // Only fields the card offered for editing can change, and only while the answer is to send.
+        if (req.draft && edits && (d === "once" || d === "always")) {
+          const kept: Record<string, string> = {};
+          for (const f of req.draft) if (f.editable && typeof edits[f.key] === "string" && edits[f.key] !== f.value) kept[f.key] = edits[f.key].slice(0, 100_000);
+          if (Object.keys(kept).length) {
+            req.edits = kept;
+            item.data.draft = req.draft.map((f) => (f.key in kept ? { ...f, value: kept[f.key] } : f));
+            item.data.edited = true;
+          }
+        }
+        resolve(d);
+      });
       // Unattended runs must not wait forever, and must never be allowed by default.
       if (origin !== "chat") timer = setTimeout(() => resolve("expired"), 30 * 60_000);
       signal.addEventListener("abort", () => resolve("deny"), { once: true });

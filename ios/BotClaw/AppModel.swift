@@ -430,9 +430,12 @@ final class AppModel: ObservableObject {
         do { _ = try await client.send("POST", "/m/api/bots/\(botId)/stop", body: [:]) } catch { report(error) }
     }
 
-    func decide(_ itemId: String, allow: Bool) async {
+    /// `edits` are your changes to a draft's editable fields; they are sent only with "allow".
+    func decide(_ itemId: String, allow: Bool, edits: [String: String]? = nil) async {
         guard let client else { return }
-        do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: ["decision": allow ? "once" : "deny"]) } catch { report(error) }
+        var body: [String: Any] = ["decision": allow ? "once" : "deny"]
+        if allow, let edits, !edits.isEmpty { body["edits"] = edits }
+        do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: body) } catch { report(error) }
     }
 
     private func report(_ error: Error) {

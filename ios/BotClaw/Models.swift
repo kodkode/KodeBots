@@ -147,6 +147,19 @@ struct ChatItem: Identifiable, Hashable {
     /// A voice chat that ended: how long it was, and what was said.
     var seconds: Double?
     var lines: [CallLine] = []
+    /// An approval for an outgoing message carries its draft; `edited` says the user changed it before sending.
+    var draft: [DraftField] = []
+    var edited = false
+}
+
+/// One field of a draft a Bot prepared (an email or chat message): shown in the approval card, some of them editable.
+struct DraftField: Decodable, Hashable, Identifiable {
+    let key: String
+    let label: String
+    let value: String
+    let long: Bool
+    let editable: Bool
+    var id: String { key }
 }
 
 struct CallLine: Decodable, Hashable {
@@ -167,7 +180,7 @@ extension ChatItem: Decodable {
     }
     enum DataKeys: String, CodingKey {
         case text, origin, routineName, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
-        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines
+        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -195,6 +208,8 @@ extension ChatItem: Decodable {
         size = try? d.decode(Double.self, forKey: .size)
         seconds = try? d.decode(Double.self, forKey: .seconds)
         lines = (try? d.decode(LenientList<CallLine>.self, forKey: .lines))?.values ?? []
+        draft = (try? d.decode(LenientList<DraftField>.self, forKey: .draft))?.values ?? []
+        edited = d.flag(.edited)
     }
 }
 

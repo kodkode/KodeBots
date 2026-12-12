@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
@@ -15,6 +15,10 @@ const TOOL_LABEL: Record<string, string> = {
   ask_user: "Asked you", suggest_routine: "Suggested a routine", send_file: "Sent a file", list_routines: "Looked at its routines",
   update_routine: "Changed a routine", set_notifications: "Changed its notifications",
 };
+/** How an answered approval reads; a draft of an outgoing message was sent or discarded rather than allowed or denied. */
+const decidedLabel = (d: any): string =>
+  Array.isArray(d.draft) && (d.status === "once" || d.status === "always") ? (d.edited ? "Sent with your edits" : "Sent")
+    : Array.isArray(d.draft) && d.status === "deny" ? "Discarded" : DECIDED[d.status] ?? d.status;
 const DECIDED: Record<string, string> = { once: "Allowed", always: "Always allowed", deny: "Denied", expired: "Expired", stopped: "Stopped", auto: "Auto-approved" };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -34,7 +38,7 @@ export function withSteps(items: Item[]): Entry[] {
   return out.map((e) => ("steps" in e && e.steps.length === 1 ? { item: e.steps[0] } : e));
 }
 const stepLabel = (i: Item) =>
-  i.kind === "thinking" ? "Thought" : i.kind === "approval" ? DECIDED[i.data.status] ?? i.data.status
+  i.kind === "thinking" ? "Thought" : i.kind === "approval" ? decidedLabel(i.data)
     : i.data.status === "running" ? "Working" : i.data.status === "error" ? "Did not finish" : TOOL_LABEL[i.data.tool] ?? i.data.tool;
 
 type StepProps = { steps: Item[]; bot: Bot; onError: (m: string) => void; openPages: () => void };
@@ -306,12 +310,13 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
       if (d.status !== "pending") {
         return (
           <div className={"decided " + d.status}>
-            <span>{DECIDED[d.status] ?? d.status}</span> · {d.title}
+            <span>{decidedLabel(d)}</span> · {d.title}
             {d.status === "auto" && d.reason ? <span className="muted"> · {d.reason}</span> : null}
             <code>{String(d.summary).split("\n")[0].slice(0, 120)}</code>
           </div>
         );
       }
+      if (Array.isArray(d.draft)) return <DraftCard item={item} onError={onError} />;
       const decide = (decision: string) => api("POST", `/api/approvals/${item.id}`, { decision }).catch((e) => onError(e.message));
       return (
         <div className="card approval">
@@ -427,6 +432,47 @@ function CallCard({ item, bot }: { item: Item; bot: Bot }) {
 }
 
 // Asks for a login without the Bot seeing it: what is typed here goes to the app and straight into the page.
+/** An outgoing email or chat message a Bot prepared: read it, change it if needed, then Send or Discard. */
+type DraftField = { key: string; label: string; value: string; long: boolean; editable: boolean };
+function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void }) {
+  const d = item.data, fields = d.draft as DraftField[];
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, f.value])));
+  const [busy, setBusy] = useState(false);
+  const edited = fields.some((f) => f.editable && values[f.key] !== f.value);
+  const decide = (decision: string) => {
+    setBusy(true);
+    api("POST", `/api/approvals/${item.id}`, decision === "deny" ? { decision } : { decision, edits: Object.fromEntries(fields.filter((f) => f.editable).map((f) => [f.key, values[f.key]])) })
+      .catch((e) => { onError(e.message); setBusy(false); });
+  };
+  const set = (key: string, v: string) => setValues((cur) => ({ ...cur, [key]: v }));
+  return (
+    <div className="card approval draft">
+      <div className="card-label">Draft · needs your OK{d.origin !== "chat" ? " · started without you, expires in 30 minutes" : ""}</div>
+      <div className="card-title">{cap(d.title)}</div>
+      <div className="draft-fields">
+        {fields.filter((f) => !f.long).map((f) => (
+          <label className="draft-line" key={f.key}>
+            <span>{f.label}</span>
+            {f.editable ? <input value={values[f.key]} disabled={busy} onChange={(e) => set(f.key, e.target.value)} aria-label={f.label} /> : <span className="draft-fixed">{f.value}</span>}
+          </label>
+        ))}
+        {fields.filter((f) => f.long).map((f, _i, all) => (<Fragment key={f.key}>
+          {all.length > 1 && <span className="muted small">{f.label}</span>}
+          <textarea className="draft-body" value={values[f.key]} disabled={busy} aria-label={f.label}
+            rows={Math.min(14, Math.max(3, values[f.key].split("\n").length + 1))} onChange={(e) => set(f.key, e.target.value)} />
+        </Fragment>))}
+      </div>
+      {d.reason && <div className="card-reason">{d.reason}</div>}
+      {d.warning && <div className="card-warning">{d.warning}</div>}
+      <div className="row">
+        <button className="primary" disabled={busy} onClick={() => decide("once")}>{edited ? "Send with my edits" : "Send"}</button>
+        <button disabled={busy} onClick={() => decide("deny")}>Discard</button>
+        {d.rule && !door.limited && <button className="link small" disabled={busy} onClick={() => { if (confirm("Send this, and from now on let this Bot use this tool without showing you a draft first?")) decide("always"); }}>Stop drafting for this tool</button>}
+      </div>
+    </div>
+  );
+}
+
 function SecureForm({ item, onError }: { item: Item; onError: (m: string) => void }) {
   const d = item.data;
   // From another Mac a login can be typed for this one sign-in, but saving it to the vault stays on that Mac.

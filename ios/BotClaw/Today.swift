@@ -37,7 +37,7 @@ struct TodayView: View {
                                         who(bot(item.botId), item.ts)
                                     }
                                     .buttonStyle(.plain)
-                                    if item.kind == "secure_form" { SecureFormCard(item: item) } else { ApprovalCard(item: item) }
+                                    if item.kind == "secure_form" { SecureFormCard(item: item) } else if item.draft.isEmpty { ApprovalCard(item: item) } else { DraftCard(item: item) }
                                 }
                             }
                         }
