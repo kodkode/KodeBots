@@ -7,6 +7,7 @@ import { Connectors } from "./connectors.tsx";
 import { NewBot, Palette, PrimaryIntro, SettingsDialog, type Found } from "./dialogs.tsx";
 import { Today } from "./today.tsx";
 import { GroupView, NewGroup } from "./group.tsx";
+import { stream } from "./stream.ts";
 
 type ModalName = "new" | "new-primary" | "new-group" | "settings" | "connectors" | "palette" | "primary" | null;
 
@@ -23,6 +24,22 @@ function notify(bot: Bot, body: string) {
   if (!bot.notifications || typeof Notification === "undefined" || Notification.permission !== "granted") return;
   if (document.visibilityState === "visible" && document.hasFocus()) return;
   new Notification(bot.name.trim(), { body, tag: bot.id });
+}
+
+const PAGE = 300;
+const sameItem = (a: Item, b: Item) => a.ts === b.ts && a.kind === b.kind && JSON.stringify(a.data) === JSON.stringify(b.data);
+/** A freshly fetched chat laid over the one on screen: unchanged messages stay the very same objects (so they are
+ *  not drawn again), earlier messages already paged in stay, and so does anything newer that arrived meanwhile. */
+function mergeDetail(prev: Detail | null, next: Detail): Detail {
+  if (!prev || prev.bot.id !== next.bot.id || !next.items.length) return next;
+  const old = new Map(prev.items.map((i) => [i.id, i]));
+  const ids = new Set(next.items.map((i) => i.id));
+  const items = next.items.map((i) => { const o = old.get(i.id); return o && sameItem(o, i) ? o : i; });
+  const at = prev.items.findIndex((i) => i.id === items[0].id);
+  const earlier = at >= 0 ? prev.items.slice(0, at) : prev.items.filter((i) => i.ts < items[0].ts);
+  const lastTs = items[items.length - 1].ts;
+  const newer = prev.items.filter((i) => !ids.has(i.id) && i.ts > lastTs);
+  return { ...next, items: [...earlier, ...items, ...newer], more: earlier.length ? prev.more : next.more };
 }
 
 export function App() {
@@ -53,7 +70,6 @@ export function App() {
     loadGroup(groupId).catch(() => setGroupId(null));
     api("POST", `/api/groups/${groupId}/read`, {}).then(() => loadState()).catch(() => {});
   }, [groupId, loadGroup]); // eslint-disable-line
-  const [stream, setStream] = useState({ text: "", thinking: "", activity: "" });
   const [modal, setModal] = useState<ModalName>(null);
   const [panel, setPanel] = useState<PanelTab | null>(null);
   const [tick, setTick] = useState(0);
@@ -66,6 +82,8 @@ export function App() {
   selectedRef.current = selected;
   const stateRef = useRef(state);
   stateRef.current = state;
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
 
   const loadState = useCallback(async () => {
     const s = await api<State>("GET", "/api/state");
@@ -74,9 +92,21 @@ export function App() {
     setState(s);
     setSelected((cur) => (cur && s.bots.some((b) => b.id === cur) ? cur : (s.bots.find((b) => b.is_primary) ?? s.bots[0])?.id ?? null));
   }, []);
-  const loadDetail = useCallback(async (id: string) => {
-    const d = await api<Detail>("GET", `/api/bots/${id}`);
-    if (selectedRef.current === id) setDetail(d);
+  // A chat opens on its newest part; earlier messages are fetched as you scroll up to them (or all at once, to
+  // jump to a search result). What is already on screen is kept as it is, so a refresh redraws only what changed.
+  const loadDetail = useCallback(async (id: string, all = false) => {
+    const d = await api<Detail>("GET", `/api/bots/${id}${all ? "" : `?limit=${PAGE}`}`);
+    if (selectedRef.current === id) setDetail((prev) => mergeDetail(prev, d));
+  }, []);
+  const loadingEarlier = useRef(false);
+  const loadEarlier = useCallback(async () => {
+    const d = detailRef.current, first = d?.items[0];
+    if (!d || !first || !d.more || loadingEarlier.current) return;
+    loadingEarlier.current = true;
+    try {
+      const older = await api<Detail>("GET", `/api/bots/${d.bot.id}?limit=${PAGE}&before=${first.ts}&beforeId=${encodeURIComponent(first.id)}`);
+      setDetail((cur) => (cur && cur.bot.id === d.bot.id && cur.items[0]?.id === first.id ? { ...cur, items: [...older.items, ...cur.items], more: older.more } : cur));
+    } finally { loadingEarlier.current = false; }
   }, []);
   const refresh = useCallback(async () => {
     await loadState();
@@ -86,7 +116,7 @@ export function App() {
   useEffect(() => { loadState().catch((e) => setError(e.message)); }, [loadState]);
   useEffect(() => {
     setDetail(null);
-    setStream({ text: "", thinking: "", activity: "" });
+    stream.reset();
     if (!selected) return;
     localStorage.setItem("botclaw.selected", selected);
     loadDetail(selected).catch((e) => setError(e.message));
@@ -130,16 +160,16 @@ export function App() {
       if (e.type === "status") {
         soon();
         if (mine && !e.running) {
-          setStream({ text: "", thinking: "", activity: "" });
+          stream.reset();
           loadDetail(e.botId).catch(() => {});
           api("POST", `/api/bots/${e.botId}/read`, {}).catch(() => {});
         }
         if (e.finished && bot) notify(bot, e.groupId ? "Replied in a group chat." : "Finished.");
       } else if (e.type === "activity" && mine) {
-        setStream((s) => ({ ...s, activity: e.text }));
+        stream.activity(e.text);
       } else if (e.type === "delta" && mine) {
-        if (e.kind === "clear") setStream((s) => ({ ...s, text: "", thinking: "" }));
-        else setStream((s) => ({ ...s, [e.kind]: s[e.kind as "text" | "thinking"] + e.text }));
+        if (e.kind === "clear") stream.clearText();
+        else stream.add(e.kind, e.text);
       } else if (e.type === "browser" && (mine || e.botId === "*")) {
         setTick((t) => t + 1);
         if (selectedRef.current) loadDetail(selectedRef.current).catch(() => {});
@@ -211,7 +241,11 @@ export function App() {
   if (!state) return <div className="empty">{error || "Loading…"}</div>;
   const group = today ? null : state.groups.find((g) => g.id === groupId) ?? null;
   const bot = group || today ? null : state.bots.find((b) => b.id === selected) ?? null;
-  const openBot = (id: string, itemId?: string) => { setGroupId(null); setToday(false); setSelected(id); setFocus(itemId ?? null); };
+  const openBot = (id: string, itemId?: string) => {
+    setGroupId(null); setToday(false); setSelected(id); setFocus(itemId ?? null);
+    // A found message may be further back than the part of the chat that is loaded.
+    if (itemId && !(detail?.bot.id === id && detail.items.some((i) => i.id === itemId))) { selectedRef.current = id; loadDetail(id, true).catch(() => {}); }
+  };
   const openPage = (botId: string, pageId: string) => { openBot(botId); setPageTarget(pageId); setPanel("pages"); };
   const onFound = (f: Found) => {
     setModal(null);
@@ -332,7 +366,7 @@ export function App() {
         <GroupView key={group.id} group={group} items={groupItems} state={state} onError={setError} refresh={refresh} onDeleted={() => { setGroupId(null); void loadState(); }}
           focus={focus} onFocused={() => setFocus(null)} />
       ) : bot && detail?.bot.id === bot.id ? (
-        <Chat key={bot.id} bot={bot} detail={detail} state={state} stream={stream} panel={panel} setPanel={setPanel} onError={setError} refresh={refresh}
+        <Chat key={bot.id} bot={bot} detail={detail} state={state} loadEarlier={loadEarlier} panel={panel} setPanel={setPanel} onError={setError} refresh={refresh}
           focus={focus} onFocused={() => setFocus(null)} />
       ) : (
         <main className="empty">

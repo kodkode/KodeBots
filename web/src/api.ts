@@ -41,7 +41,7 @@ const LOOK = "botclaw.look";
 export function localLook(): Partial<Settings> { try { return JSON.parse(localStorage.getItem(LOOK) ?? "{}"); } catch { return {}; } }
 export function saveLocalLook(p: Partial<Settings>) { try { localStorage.setItem(LOOK, JSON.stringify({ ...localLook(), ...p })); } catch { /* not kept */ } }
 export type Detail = {
-  bot: Bot; items: Item[]; memory: { id: string; text: string }[];
+  bot: Bot; items: Item[]; /** Earlier messages exist that are not loaded yet. */ more?: boolean; memory: { id: string; text: string }[];
   rules: { id: string; kind: string; pattern: string }[]; routines: Routine[];
   browser: { open: boolean; url: string; headed: boolean; hasShot: boolean; recording: { botId: string; steps: number; started: number } | null };
   connectorIds: string[]; pages: { id: string; title: string; updated: number; shared?: number }[];

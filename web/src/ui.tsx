@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { memo, useState, useEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chartSvg, readChart } from "./chart.ts";
@@ -161,11 +161,11 @@ export function Toggle({ checked, onChange, label, hint }: { checked: boolean; o
 // Bot-written Markdown (GitHub flavour, so tables work), rendered without anything that makes the browser fetch an address by itself.
 // A remote image is a request to whatever address the Bot wrote, with whatever it put in that address,
 // so images are shown as a link the user can choose to open instead.
-export function Md({ children, filters }: { children: string; /** In a Page: a long table gets a filter box. */ filters?: boolean }) {
+export const Md = memo(function Md({ children, filters }: { children: string; /** In a Page: a long table gets a filter box. */ filters?: boolean }) {
   // The same components every time, so a table's filter keeps what was typed while the Page refreshes.
   const components = useMemo(() => mdComponents(!!filters), [filters]);
   return <Markdown remarkPlugins={PLUGINS} components={components}>{children}</Markdown>;
-}
+});
 const PLUGINS = [remarkGfm];
 function mdComponents(filters: boolean): Components {
   return {

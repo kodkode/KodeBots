@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Pictures, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
 import { MicListener, ReplyReader, Speaker, languageOf, transcribe, voiceAudio } from "./voice.ts";
+import { useStream } from "./stream.ts";
 
 const TOOL_LABEL: Record<string, string> = {
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
@@ -33,7 +34,11 @@ const stepLabel = (i: Item) =>
   i.kind === "thinking" ? "Thought" : i.kind === "approval" ? DECIDED[i.data.status] ?? i.data.status
     : i.data.status === "running" ? "Working" : i.data.status === "error" ? "Did not finish" : TOOL_LABEL[i.data.tool] ?? i.data.tool;
 
-export function StepGroup({ steps, bot, onError, openPages }: { steps: Item[]; bot: Bot; onError: (m: string) => void; openPages: () => void }) {
+type StepProps = { steps: Item[]; bot: Bot; onError: (m: string) => void; openPages: () => void };
+/** Drawn again only when one of its steps changed: the list of steps is rebuilt whenever any message arrives. */
+export const StepGroup = memo(StepGroupView, (a, b) => a.bot.id === b.bot.id && a.onError === b.onError && a.openPages === b.openPages
+  && a.steps.length === b.steps.length && a.steps.every((st, i) => st === b.steps[i]));
+function StepGroupView({ steps, bot, onError, openPages }: StepProps) {
   const [open, setOpen] = useState(false);
   const counts = new Map<string, number>();
   for (const st of steps) { const l = stepLabel(st); counts.set(l, (counts.get(l) ?? 0) + 1); }
@@ -158,11 +163,15 @@ function Quote({ to }: { to: { id: string; who: string; text: string } }) {
   return <button className="quote" onClick={show}><strong>{to.who}</strong><span>{to.text}</span></button>;
 }
 
-export function ItemView({ item, bot, onError, openPages, actions, onReply }: {
+type ItemProps = {
   item: Item; bot: Bot; onError: (m: string) => void; openPages: () => void;
   /** Show the react bar (and Reply, with onReply) on chat messages. */
   actions?: boolean; onReply?: (item: Item) => void;
-}) {
+};
+/** A message is drawn again only when it changed itself, not when another arrives or the Bot's status moves. */
+export const ItemView = memo(ItemViewInner, (a, b) => a.item === b.item && a.bot.id === b.bot.id && a.actions === b.actions
+  && a.onError === b.onError && a.openPages === b.openPages && a.onReply === b.onReply);
+function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: ItemProps) {
   const d = item.data;
   const bar = actions ? <Actions item={item} onReply={onReply} onError={onError} /> : null;
   switch (item.kind) {
@@ -274,7 +283,8 @@ function SecureForm({ item, onError }: { item: Item; onError: (m: string) => voi
 // ordinary message marked as spoken, so everything stays in the transcript and the Bot answers briefly. The reply is
 // read aloud a sentence at a time while it is still being written. Speech never answers an approval card: the Bot
 // says it is waiting and the card is answered on screen.
-function VoiceChat({ bot, detail, writing: written, onClose, onError }: { bot: Bot; detail: Detail; writing: string; onClose: () => void; onError: (m: string) => void }) {
+function VoiceChat({ bot, detail, onClose, onError }: { bot: Bot; detail: Detail; onClose: () => void; onError: (m: string) => void }) {
+  const written = useStream().text;
   const [phase, setPhase] = useState<"listening" | "thinking" | "speaking" | "waiting-ok">("listening");
   const [muted, setMuted] = useState(false);
   const [heard, setHeard] = useState("");
@@ -444,31 +454,140 @@ function VoiceChat({ bot, detail, writing: written, onClose, onError }: { bot: B
 type Attachment = { path: string; name: string; image: boolean };
 type Suggestion = { kind: string; name: string; insert: string; hint: string };
 
-export function Chat({ bot, detail, state, stream, panel, setPanel, onError, refresh, focus, onFocused }: {
-  bot: Bot; detail: Detail; state: State; stream: { text: string; thinking: string; activity: string };
+/** Keeps a conversation at its newest message while you are at the bottom, whatever makes it taller: a new
+ *  message, a reply being written, a picture that has just loaded. Scrolling up lets go; scrolling back takes hold. */
+export function useStickToBottom(scroller: React.RefObject<HTMLDivElement | null>, stick: React.MutableRefObject<boolean>) {
+  useLayoutEffect(() => {
+    const el = scroller.current, column = el?.firstElementChild;
+    if (!el || !column) return;
+    const down = () => { if (stick.current) el.scrollTop = el.scrollHeight; };
+    down();
+    const watch = new ResizeObserver(down);
+    watch.observe(column);
+    return () => watch.disconnect();
+  }, [scroller, stick]);
+}
+
+/** What the Bot is writing right now, and the line that says what it is doing. Only this part of the screen is
+ *  redrawn as the reply arrives (see stream.ts). */
+function Writing({ bot, waiting }: { bot: Bot; waiting: boolean }) {
+  const s = useStream();
+  return (
+    <>
+      {s.text && <div className="msg bot"><Md>{s.text}</Md></div>}
+      {bot.running && !s.text && !waiting && (
+        <div className="activity"><span className="bob"><Avatar bot={bot} size={22} /></span><span>{s.activity || "Working"}</span>{s.thinking && <span className="activity-detail">{s.thinking.slice(-120)}</span>}</div>
+      )}
+    </>
+  );
+}
+
+/** The messages of a Bot's own chat. Typing in the message box does not redraw it. */
+const Transcript = memo(function Transcript({ bot, items, onError, openPages, onReply }: {
+  bot: Bot; items: Item[]; onError: (m: string) => void; openPages: () => void; onReply: (item: Item) => void;
+}) {
+  const entries = useMemo(() => withSteps(items), [items]);
+  let lastTs = 0;
+  return (
+    <>
+      {entries.map((e) => {
+        const first = "item" in e ? e.item : e.steps[0];
+        const stamp = first.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + first.id}>{timeLabel(first.ts)}</div> : null;
+        lastTs = "item" in e ? e.item.ts : e.steps[e.steps.length - 1].ts;
+        return [stamp, "item" in e
+          ? <ItemView key={e.item.id} item={e.item} bot={bot} onError={onError} openPages={openPages} actions onReply={onReply} />
+          : <StepGroup key={"steps" + first.id} steps={e.steps} bot={bot} onError={onError} openPages={openPages} />];
+      })}
+    </>
+  );
+}, (a, b) => a.items === b.items && a.bot.id === b.bot.id && a.onError === b.onError && a.openPages === b.openPages && a.onReply === b.onReply);
+
+export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, focus, onFocused, loadEarlier }: {
+  bot: Bot; detail: Detail; state: State;
   panel: PanelTab | null; setPanel: (p: PanelTab | null) => void; onError: (m: string) => void; refresh: () => Promise<void>;
-  focus?: string | null; onFocused?: () => void;
+  focus?: string | null; onFocused?: () => void; loadEarlier: () => Promise<void>;
+}) {
+  // The message the next one answers, if any.
+  const [replyTo, setReplyTo] = useState<Item | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const stick = useRef(true);
+  useStickToBottom(scroller, stick);
+  useFocusItem(scroller, stick, focus, detail.items.length, onFocused);
+
+  // Earlier messages are fetched when you scroll near the top. The message you were looking at stays where it was.
+  const anchor = useRef<{ height: number; top: number } | null>(null);
+  const firstId = detail.items[0]?.id;
+  useLayoutEffect(() => {
+    const el = scroller.current, a = anchor.current;
+    if (el && a) { el.scrollTop = a.top + (el.scrollHeight - a.height); anchor.current = null; }
+  }, [firstId]);
+  const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (el.scrollTop < 400 && detail.more && !anchor.current) {
+      anchor.current = { height: el.scrollHeight, top: el.scrollTop };
+      void loadEarlier().catch(() => {}).finally(() => { setTimeout(() => { anchor.current = null; }, 0); });
+    }
+  };
+
+  const openPages = useCallback(() => setPanel("pages"), [setPanel]);
+  const onReply = useCallback((it: Item) => { setReplyTo(it); input.current?.focus(); }, []);
+  const waiting = useMemo(() => detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending"), [detail.items]);
+
+  return (
+    // In light mode your messages take this Bot's colour (see .chat.solo in the styles).
+    <main className="chat solo" style={{ ["--bubble-bot" as any]: bot.color, ["--on-bubble-bot" as any]: onColor(bot.color) }}>
+      <header>
+        <span className="spacer" />
+        <button className="title" onClick={() => setPanel(panel === "details" ? null : "details")} title="Bot details">
+          <Avatar bot={bot} size={22} /><span>{bot.name.trim()}</span>
+        </button>
+        <span className="spacer right">
+          <button className="pill" disabled={bot.running} onClick={() => api("POST", `/api/bots/${bot.id}/reset`, {}).then(refresh).catch((e) => onError(e.message))} title="Start a fresh conversation; memory carries over">New chat</button>
+          <button className={"pill" + (panel === "pages" ? " on" : "")} onClick={() => setPanel(panel === "pages" ? null : "pages")}>Pages{detail.pages.length ? ` ${detail.pages.length}` : ""}</button>
+          <button className={"round" + (panel === "computer" ? " on" : "")} onClick={() => setPanel(panel === "computer" ? null : "computer")} aria-label="Computer" title="Computer"><Icon name="monitor" /></button>
+        </span>
+      </header>
+
+      <div className="transcript" ref={scroller} onScroll={onScroll}>
+        <div className="column">
+          {detail.items.length === 0 && (
+            <div className="first">
+              <Avatar bot={bot} size={64} />
+              <h2>{bot.name.trim()}</h2>
+              <p className="muted">Give {bot.name.trim()} one job in your first message: what you want back, where to look, and when to check with you. Ask it to remember how you like the work done.</p>
+            </div>
+          )}
+          {detail.more && <div className="divider earlier">Earlier messages…</div>}
+          <Transcript bot={bot} items={detail.items} onError={onError} openPages={openPages} onReply={onReply} />
+          <Writing bot={bot} waiting={waiting} />
+          {bot.queued > 0 && <div className="divider">{bot.queued} message{bot.queued === 1 ? "" : "s"} waiting for {bot.name.trim()} to finish</div>}
+        </div>
+      </div>
+
+      <Composer bot={bot} detail={detail} state={state} input={input} replyTo={replyTo} setReplyTo={setReplyTo}
+        onError={onError} refresh={refresh} onSent={() => { stick.current = true; }} />
+    </main>
+  );
+}
+
+/** The message box of a Bot's chat: what you type, files, @ suggestions, dictation and voice chat. It is its own
+ *  piece so that typing redraws the box and nothing else. Files can be dropped anywhere on the chat. */
+function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, refresh, onSent }: {
+  bot: Bot; detail: Detail; state: State; input: React.RefObject<HTMLTextAreaElement | null>;
+  replyTo: Item | null; setReplyTo: (i: Item | null) => void; onError: (m: string) => void; refresh: () => Promise<void>; onSent: () => void;
 }) {
   const [draft, setDraft] = useState(() => sessionStorage.getItem(`draft.${bot.id}`) ?? "");
   const [files, setFiles] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(0);
   const [mention, setMention] = useState<{ query: string; index: number } | null>(null);
   const [listening, setListening] = useState(false);
-  // The message the next one answers, if any.
-  const [replyTo, setReplyTo] = useState<Item | null>(null);
   const [voice, setVoice] = useState(false);
-  const scroller = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const stick = useRef(true);
   const recog = useRef<any>(null);
 
   useEffect(() => { sessionStorage.setItem(`draft.${bot.id}`, draft); }, [draft, bot.id]);
-  useEffect(() => {
-    const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [detail.items, stream]);
-  useFocusItem(scroller, stick, focus, detail.items.length, onFocused);
   useAutoGrow(input, draft);
   useEffect(() => () => recog.current?.stop(), []);
 
@@ -497,8 +616,9 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(before.length, before.length); });
   };
 
-  const addFiles = async (list: File[]) => {
-    for (const f of list.slice(0, 10 - files.length)) {
+  const filesRef = useRef(files); filesRef.current = files;
+  const addFiles = useCallback(async (list: File[]) => {
+    for (const f of list.slice(0, MAX_FILES - filesRef.current.length)) {
       setUploading((n) => n + 1);
       try {
         const r = await upload(`/api/bots/${bot.id}/upload?name=${encodeURIComponent(f.name || "pasted.png")}`, f);
@@ -506,7 +626,16 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
       } catch (e: any) { onError(e.message); }
       setUploading((n) => n - 1);
     }
-  };
+  }, [bot.id, onError]);
+  // Files dropped anywhere on this chat are attached.
+  useEffect(() => {
+    const main = input.current?.closest("main");
+    if (!main) return;
+    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
+    const drop = (e: DragEvent) => { if (e.dataTransfer?.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]); } };
+    main.addEventListener("dragover", over); main.addEventListener("drop", drop);
+    return () => { main.removeEventListener("dragover", over); main.removeEventListener("drop", drop); };
+  }, [addFiles, input]);
 
   const send = async () => {
     const text = draft.trim();
@@ -514,7 +643,7 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
     if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
     const sent = files, answering = replyTo;
     setDraft(""); setFiles([]); setMention(null); setReplyTo(null);
-    stick.current = true;
+    onSent();
     try { await api("POST", `/api/bots/${bot.id}/messages`, { text, files: sent.map((f) => f.path), replyTo: answering?.id }); await refresh(); }
     catch (e: any) { setDraft(text); setFiles(sent); setReplyTo(answering); onError(e.message); }
   };
@@ -539,102 +668,57 @@ export function Chat({ bot, detail, state, stream, panel, setPanel, onError, ref
     return () => window.removeEventListener("keydown", onKey);
   }, [Speech]);
 
-  const waiting = detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending");
   const hasText = !!draft.trim() || files.length > 0;
-  let lastTs = 0;
-
   return (
-    // In light mode your messages take this Bot's colour (see .chat.solo in the styles).
-    <main className="chat solo" style={{ ["--bubble-bot" as any]: bot.color, ["--on-bubble-bot" as any]: onColor(bot.color) }}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
-      onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]); } }}>
-      <header>
-        <span className="spacer" />
-        <button className="title" onClick={() => setPanel(panel === "details" ? null : "details")} title="Bot details">
-          <Avatar bot={bot} size={22} /><span>{bot.name.trim()}</span>
-        </button>
-        <span className="spacer right">
-          <button className="pill" disabled={bot.running} onClick={() => api("POST", `/api/bots/${bot.id}/reset`, {}).then(refresh).catch((e) => onError(e.message))} title="Start a fresh conversation; memory carries over">New chat</button>
-          <button className={"pill" + (panel === "pages" ? " on" : "")} onClick={() => setPanel(panel === "pages" ? null : "pages")}>Pages{detail.pages.length ? ` ${detail.pages.length}` : ""}</button>
-          <button className={"round" + (panel === "computer" ? " on" : "")} onClick={() => setPanel(panel === "computer" ? null : "computer")} aria-label="Computer" title="Computer"><Icon name="monitor" /></button>
-        </span>
-      </header>
-
-      <div className="transcript" ref={scroller}
-        onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
-        <div className="column">
-          {detail.items.length === 0 && (
-            <div className="first">
-              <Avatar bot={bot} size={64} />
-              <h2>{bot.name.trim()}</h2>
-              <p className="muted">Give {bot.name.trim()} one job in your first message: what you want back, where to look, and when to check with you. Ask it to remember how you like the work done.</p>
-            </div>
-          )}
-          {withSteps(detail.items).map((e) => {
-            const first = "item" in e ? e.item : e.steps[0];
-            const stamp = first.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + first.id}>{timeLabel(first.ts)}</div> : null;
-            lastTs = "item" in e ? e.item.ts : e.steps[e.steps.length - 1].ts;
-            return [stamp, "item" in e
-              ? <ItemView key={e.item.id} item={e.item} bot={bot} onError={onError} openPages={() => setPanel("pages")} actions onReply={(it) => { setReplyTo(it); input.current?.focus(); }} />
-              : <StepGroup key={"steps" + first.id} steps={e.steps} bot={bot} onError={onError} openPages={() => setPanel("pages")} />];
-          })}
-          {stream.text && <div className="msg bot"><Md>{stream.text}</Md></div>}
-          {bot.running && !stream.text && !waiting && (
-            <div className="activity"><span className="bob"><Avatar bot={bot} size={22} /></span><span>{stream.activity || "Working"}</span>{stream.thinking && <span className="activity-detail">{stream.thinking.slice(-120)}</span>}</div>
-          )}
-          {bot.queued > 0 && <div className="divider">{bot.queued} message{bot.queued === 1 ? "" : "s"} waiting for {bot.name.trim()} to finish</div>}
+    <footer>
+      <div className="composer-wrap">
+        {mention && suggestions.length > 0 && (
+          <div className="suggest" role="listbox">
+            {suggestions.map((s, i) => (
+              <button key={s.kind + s.name} role="option" aria-selected={i === mention.index} className={i === mention.index ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); pick(s); }}>
+                <span className="suggest-kind">{s.kind}</span><span>{s.name}</span><span className="muted suggest-hint">{s.hint}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {(files.length > 0 || uploading > 0) && (
+          <div className="chips attach">
+            {files.map((f) => <span className="chip" key={f.path}><Icon name="file" size={12} />{f.name}<button className="chip-x" onClick={() => setFiles(files.filter((x) => x !== f))} aria-label={`Remove ${f.name}`}><Icon name="x" size={11} /></button></span>)}
+            {uploading > 0 && <span className="chip muted">Uploading…</span>}
+          </div>
+        )}
+        {voice && <VoiceChat bot={bot} detail={detail} onClose={() => setVoice(false)} onError={onError} />}
+        {replyTo && (
+          <div className="replying">
+            <Icon name="reply" size={13} />
+            <span className="replying-text"><strong>Replying to {replyTo.kind === "user" ? "yourself" : bot.name.trim()}</strong> {String(replyTo.data.text ?? "").replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").slice(0, 120)}</span>
+            <button className="chip-x" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><Icon name="x" size={11} /></button>
+          </div>
+        )}
+        <div className="composer">
+          <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
+          <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
+          <textarea ref={input} value={draft} rows={1} placeholder={`Message ${bot.name.trim()}`}
+            onChange={(e) => onDraft(e.target.value, e.target.selectionStart)}
+            onPaste={(e) => { const imgs = [...e.clipboardData.files]; if (imgs.length) { e.preventDefault(); void addFiles(imgs); } }}
+            onKeyDown={(e) => {
+              if (mention && suggestions.length) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMention({ ...mention, index: (mention.index + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length }); return; }
+                if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[mention.index]); return; }
+                if (e.key === "Escape") { setMention(null); return; }
+              }
+              if (e.key === "Escape" && replyTo) { setReplyTo(null); return; }
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+            }} />
+          {Speech && <button className={"round" + (listening ? " live" : "")} onClick={dictate} aria-label={listening ? "Stop voice input" : "Start voice input"} title="Voice input (⌘D)"><Icon name="mic" /></button>}
+          {bot.running && !hasText
+            ? <button className="round solid" onClick={() => api("POST", `/api/bots/${bot.id}/stop`, {}).catch((e) => onError(e.message))} aria-label="Stop" title="Stop"><Icon name="stop" /></button>
+            : hasText || !Speech || voice
+              ? <button className="round solid" disabled={!hasText || uploading > 0} onClick={send} aria-label="Send" title={bot.running ? "Send (waits until the Bot is free)" : "Send"}><Icon name="send" /></button>
+              : <button className="round solid" onClick={() => { recog.current?.stop(); voiceAudio(); setVoice(true); }} aria-label="Start voice chat" title="Start voice chat"><Icon name="wave" /></button>}
         </div>
       </div>
-
-      <footer>
-        <div className="composer-wrap">
-          {mention && suggestions.length > 0 && (
-            <div className="suggest" role="listbox">
-              {suggestions.map((s, i) => (
-                <button key={s.kind + s.name} role="option" aria-selected={i === mention.index} className={i === mention.index ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); pick(s); }}>
-                  <span className="suggest-kind">{s.kind}</span><span>{s.name}</span><span className="muted suggest-hint">{s.hint}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {(files.length > 0 || uploading > 0) && (
-            <div className="chips attach">
-              {files.map((f) => <span className="chip" key={f.path}><Icon name="file" size={12} />{f.name}<button className="chip-x" onClick={() => setFiles(files.filter((x) => x !== f))} aria-label={`Remove ${f.name}`}><Icon name="x" size={11} /></button></span>)}
-              {uploading > 0 && <span className="chip muted">Uploading…</span>}
-            </div>
-          )}
-          {voice && <VoiceChat bot={bot} detail={detail} writing={stream.text} onClose={() => setVoice(false)} onError={onError} />}
-          {replyTo && (
-            <div className="replying">
-              <Icon name="reply" size={13} />
-              <span className="replying-text"><strong>Replying to {replyTo.kind === "user" ? "yourself" : bot.name.trim()}</strong> {String(replyTo.data.text ?? "").replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").slice(0, 120)}</span>
-              <button className="chip-x" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><Icon name="x" size={11} /></button>
-            </div>
-          )}
-          <div className="composer">
-            <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
-            <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
-            <textarea ref={input} value={draft} rows={1} placeholder={`Message ${bot.name.trim()}`}
-              onChange={(e) => onDraft(e.target.value, e.target.selectionStart)}
-              onPaste={(e) => { const imgs = [...e.clipboardData.files]; if (imgs.length) { e.preventDefault(); void addFiles(imgs); } }}
-              onKeyDown={(e) => {
-                if (mention && suggestions.length) {
-                  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMention({ ...mention, index: (mention.index + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length }); return; }
-                  if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[mention.index]); return; }
-                  if (e.key === "Escape") { setMention(null); return; }
-                }
-                if (e.key === "Escape" && replyTo) { setReplyTo(null); return; }
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
-              }} />
-            {Speech && <button className={"round" + (listening ? " live" : "")} onClick={dictate} aria-label={listening ? "Stop voice input" : "Start voice input"} title="Voice input (⌘D)"><Icon name="mic" /></button>}
-            {bot.running && !hasText
-              ? <button className="round solid" onClick={() => api("POST", `/api/bots/${bot.id}/stop`, {}).catch((e) => onError(e.message))} aria-label="Stop" title="Stop"><Icon name="stop" /></button>
-              : hasText || !Speech || voice
-                ? <button className="round solid" disabled={!hasText || uploading > 0} onClick={send} aria-label="Send" title={bot.running ? "Send (waits until the Bot is free)" : "Send"}><Icon name="send" /></button>
-                : <button className="round solid" onClick={() => { recog.current?.stop(); voiceAudio(); setVoice(true); }} aria-label="Start voice chat" title="Start voice chat"><Icon name="wave" /></button>}
-          </div>
-        </div>
-      </footer>
-    </main>
+    </footer>
   );
 }
+const MAX_FILES = 10;
