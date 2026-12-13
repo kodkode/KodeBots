@@ -302,18 +302,40 @@ private struct TableBlock: View {
 }
 
 /// A chart a Bot drew in Markdown as a ```chart block: bar, line or pie, the same spec the Mac draws (web/src/chart.ts).
-/// A button on a Page: it runs one routine of the Bot that owns the Page, after you confirm.
+/// A button on a Page, after you confirm: it runs one routine of the Bot that owns the Page, or makes one call in a
+/// connected app (then `connector` and `tool` are set and `routine` is empty). The same block the Mac reads, see
+/// web/src/page-button.ts; the server runs only what the Page really holds.
 struct PageButtonSpec: Hashable, Identifiable {
     let label: String
     let routine: String
-    var id: String { routine + "\u{1}" + label }
+    var connector = ""
+    var tool = ""
+    /// The call's arguments as JSON, laid out to be read: what the question shows, and what is sent back.
+    var arguments = "{}"
+    var id: String { routine + "\u{1}" + connector + "\u{1}" + tool + "\u{1}" + arguments + "\u{1}" + label }
+    var isCall: Bool { routine.isEmpty }
+
+    /// The most a call's arguments may be, as compact JSON (MAX_CALL on the Mac).
+    static let maxCall = 1000
 
     static func read(_ json: String) -> PageButtonSpec? {
-        guard let data = json.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let routine = (object["routine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !routine.isEmpty else { return nil }
-        let label = (object["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return PageButtonSpec(label: String((label.isEmpty ? "Run \(routine)" : label).prefix(60)), routine: String(routine.prefix(120)))
+        guard let data = json.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        func text(_ key: String, _ max: Int) -> String { String(((object[key] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(max)) }
+        let label = text("label", 60), routine = text("routine", 120)
+        if !routine.isEmpty { return PageButtonSpec(label: label.isEmpty ? "Run \(routine)" : label, routine: routine) }
+        let connector = text("connector", 200), tool = text("tool", 200)
+        guard !connector.isEmpty, !tool.isEmpty else { return nil }
+        let args: [String: Any]
+        if let given = object["arguments"] { guard let dict = given as? [String: Any] else { return nil }; args = dict } else { args = [:] }
+        guard let compact = try? JSONSerialization.data(withJSONObject: args, options: [.withoutEscapingSlashes]),
+              (String(data: compact, encoding: .utf8) ?? "").utf16.count <= maxCall,
+              let pretty = try? JSONSerialization.data(withJSONObject: args, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+              let shown = String(data: pretty, encoding: .utf8) else { return nil }
+        return PageButtonSpec(label: label.isEmpty ? "\(tool) in \(connector)" : label, routine: "", connector: connector, tool: tool, arguments: shown)
     }
+
+    /// The arguments as the object to send.
+    var argumentsObject: [String: Any] { (try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any]) ?? [:] }
 }
 
 struct ChartSpec: Decodable {

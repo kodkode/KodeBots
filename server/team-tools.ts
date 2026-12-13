@@ -63,7 +63,12 @@ export const TEAM_TOOLS = [
       "the first series). Tables with more than six rows get a filter box, so trackers can be one long table. A Page can " +
       "hold buttons that run one of your routines when the user presses them and confirms: a fenced code block with the " +
       "language `button` and JSON like {\"label\":\"Run the weekly digest\",\"routine\":\"Weekly pipeline digest\"} " +
-      "(the routine's exact name; create the routine first). Add a button only when the user asks for one.",
+      "(the routine's exact name; create the routine first). A button can instead make one call in one of your " +
+      "connectors, with fixed arguments: {\"label\":\"File an issue\",\"connector\":\"Linear\",\"tool\":\"create_issue\"," +
+      "\"arguments\":{\"title\":\"Follow up\"}} (the connector's name, the tool's exact name, arguments matching its " +
+      "schema, under 1000 characters). Before each press the user is shown the connector, the tool and every " +
+      "argument, and confirms; no model takes part, so everything the call needs must be in the arguments. " +
+      "Add a button only when the user asks for one.",
     input: z.object({ title: z.string().min(1).max(120), content: z.string().max(200_000).describe("The whole Page in Markdown") }),
     summarize: (i) => i.title,
     run: async (i, ctx) => {

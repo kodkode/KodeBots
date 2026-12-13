@@ -14,16 +14,16 @@ import { createGroup, deleteGroup, membersOf, postToGroup, setMembers, type Grou
 import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
 import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
 import { channelStatus, configure, removeChannel, startPairing } from "./channels.ts";
-import { listLogins, rememberTransient, removeLogin, saveLogin, siteOf, updateLogin } from "./vault.ts";
+import { listLogins, rememberTransient, removeLogin, saveLogin, scrubSecrets, siteOf, updateLogin } from "./vault.ts";
 import { imageSettings, setImageModel } from "./images.ts";
 import type { ImageInput } from "./providers/types.ts";
 import { browserStatus, closePage, recordingStatus, screenshot, setHeaded, shutdownBrowser, startRecording, stopRecording } from "./browser.ts";
-import { connectorStatus, connectorsFor, listTools, removeConnector, scrub, storeSecrets, type ConnectorRow } from "./connectors.ts";
+import { callTool, connectorStatus, connectorsFor, listTools, removeConnector, scrub, storeSecrets, type ConnectorRow } from "./connectors.ts";
 import { listDir, type BotRow } from "./tools.ts";
 import { resolveInWorkspace } from "./sandbox.ts";
 import { describeSchedule, nextRun, scheduleSchema, validZone } from "./schedule.ts";
 import { rescheduleBot, runRoutine, zoneOf, type Routine } from "./scheduler.ts";
-import { buttonsIn } from "../web/src/page-button.ts";
+import { buttonsIn, callKey, isCall } from "../web/src/page-button.ts";
 import { triggerOf } from "./hooks.ts";
 import { addWatch, cleanWatch, describeWatch, firstLook, plannedWatch, resumed, sameTarget, testRun, watchOf, watchStatus } from "./watch.ts";
 import { shareToken, stopSharing } from "./share.ts";
@@ -159,6 +159,9 @@ const CHECKIN_PROMPT = "Check in with me. Use team_overview to see what my other
   "for my OK, and look at anything of your own that is open. Then write me a short note: what got done, what needs me (and where), " +
   "and one or two things you or another Bot could take on next, with whom. If nothing happened and nothing waits, say so in one line. " +
   "Do not start new work in this run; offer it.";
+
+/** Page buttons whose call is running now: a second press of the same one waits its turn. */
+const pressing = new Set<string>();
 
 /** A watch as sent by an app, checked. An app is read with a standing permission, so only the Mac may point a watch at one. */
 function watchFrom(t: z.infer<typeof triggerInput>, who: Caller, routineId = "", old?: ReturnType<typeof cleanWatch>): ReturnType<typeof cleanWatch> {
@@ -655,12 +658,49 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const page = get<{ bot_id: string; content: string }>("SELECT bot_id, content FROM pages WHERE id = ?", m[1]);
     if (!page) throw new HttpError(404, "no such Page");
     const wanted = String(((await body(req)) as any)?.routine ?? "").trim().toLowerCase();
-    if (!wanted || !buttonsIn(page.content).some((b) => b.routine.toLowerCase() === wanted)) throw new HttpError(400, "This Page has no button for that routine.");
+    if (!wanted || !buttonsIn(page.content).some((b) => !isCall(b) && b.routine.toLowerCase() === wanted)) throw new HttpError(400, "This Page has no button for that routine.");
     const bot = get<{ name: string }>("SELECT name FROM bots WHERE id = ?", page.bot_id);
     const r = all<Routine>("SELECT * FROM routines WHERE bot_id = ?", page.bot_id).find((x) => x.name.trim().toLowerCase() === wanted);
     if (!r) throw new HttpError(404, `${bot?.name.trim() ?? "This Bot"} has no routine with that name any more.`);
     void runRoutine(r);
     return { started: r.name };
+  }],
+  // A button on a Page that makes one call in a connected app. The person was shown the app, the tool and every
+  // argument and chose Run: that is their "allow once", so no model takes part and no standing permission is read
+  // or saved. The app sends back the call it showed; it runs only if the Page, read again now, still holds exactly
+  // that call (a Bot may have rewritten the Page meanwhile) and the app is switched on for the Page's Bot. What is
+  // run is the server's own copy from the Page, never the body.
+  ["pages.call", "POST", /^\/api\/pages\/([\w-]+)\/call$/, async (m, req) => {
+    const page = get<{ bot_id: string; title: string; content: string }>("SELECT bot_id, title, content FROM pages WHERE id = ?", m[1]);
+    if (!page) throw new HttpError(404, "no such Page");
+    const sent = parse(z.object({ connector: z.string().min(1).max(200), tool: z.string().min(1).max(200), arguments: z.record(z.string(), z.unknown()).default({}) }), await body(req));
+    const wanted = callKey(sent.connector, sent.tool, sent.arguments);
+    const held = buttonsIn(page.content).filter(isCall).find((b) => callKey(b.connector, b.tool, b.arguments) === wanted);
+    if (!held) throw new HttpError(409, "This Page no longer holds that button. Open the Page again and look at what it does now.");
+    const bot = botOr404(page.bot_id), name = bot.name.trim();
+    const app = connectorsFor(bot.id).find((c) => c.name.toLowerCase() === held.connector.toLowerCase());
+    if (!app) {
+      const known = get<{ name: string }>("SELECT name FROM connectors WHERE name = ? COLLATE NOCASE", held.connector);
+      throw new HttpError(409, known ? `${known.name} isn't switched on for ${name}.` : `${held.connector} isn't connected.`);
+    }
+    const key = `${m[1]}\n${wanted}`;
+    if (pressing.has(key)) throw new HttpError(409, "That button is already running.");
+    pressing.add(key);
+    const note = (text: string) => {
+      // One grey line in the Bot's own chat: a record for the person, not a step and not something a model replays.
+      const conv = get<{ id: string }>("SELECT id FROM conversations WHERE bot_id = ? AND group_id = '' ORDER BY created DESC, rowid DESC LIMIT 1", bot.id);
+      addItem(bot.id, conv?.id ?? null, "divider", { text }, "");
+    };
+    try {
+      const out = await callTool(app, held.tool, held.arguments, AbortSignal.timeout(120_000));
+      note(`You pressed “${held.label}” on the Page “${page.title}”: ${app.name} · ${held.tool} was called.`);
+      const result = scrubSecrets(out).trim();
+      return { app: app.name, tool: held.tool, result: result.length > 2000 ? result.slice(0, 2000) + "…" : result };
+    } catch (e) {
+      const why = scrubSecrets(String((e as Error).message ?? e)).slice(0, 500);
+      note(`You pressed “${held.label}” on the Page “${page.title}”: ${app.name} · ${held.tool} did not go through.`);
+      throw new HttpError(502, why || `${app.name} did not answer.`);
+    } finally { pressing.delete(key); }
   }],
 
   // Clears the Bots' shared workspace. Conversations, memory and settings are kept.

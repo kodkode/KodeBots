@@ -361,9 +361,19 @@ Fourteenth pass (2026-12-13): a watch asked for in chat
 
 Seen for this pass: the same text of xAI's "Routine triggers" page as for the thirteenth pass (you ask the Bot and
 it sets the watch up); no screenshot of that conversation. So nothing new was drawn: the request is an ordinary
-approval card, titled "Watch a web page" or "Watch <app>", with the name, when it runs, the address and the
-instruction in the card's grey box, in that order so the instruction is not cut off on the phone. The step in the
+approval card, titled "Watch a web page" or "Watch <app>", with the address first, then the name, when it runs
+and the instruction in the card's grey box; on the phone this card is never cut after eight lines. The step in the
 chat reads "Set up a watch". One thing is new in the card: when only the Mac may allow it (a watch on a connected
 app), the iPhone's card has no "Allow once", only "Deny", and its small grey line reads "To allow this, answer on
 the Mac", in the place where "To always allow this, answer on the Mac" stands on other cards.
 
+Fifteenth pass (2026-12-13): a Page button that calls a connected app
+
+Seen for this pass: the text of xAI's "Pages" and "Make and share a page" pages (a button "can run one of the
+Bot's routines or make one call in a connected app, such as creating a Linear issue"; each press asks you to
+confirm, with Run and Cancel; a failed button says why, such as "Linear isn't connected."). No screenshot of the
+button or of its question was seen, so the look is ours: the same pill button with a play mark as a routine
+button, and a question in the app's own dialog (Mac) or a full-height sheet (iPhone) titled "Call <app>?", with
+"App", "Does" and "With" and the arguments in the grey code box used by approval cards. Run and Cancel keep
+Grok Bot's words. The whole dialog scrolls rather than the box, so Run comes after the last argument. The words
+"isn't connected" follow Grok Bot's example.

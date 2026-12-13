@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
 import { ask } from "./chat.tsx";
 import { addComment, describePart, useComments } from "./comments.ts";
-import { type PageButton } from "./page-button.ts";
+import { isCall, type PageButton } from "./page-button.ts";
 import { Avatar, COLORS, FilePreview, Icon, Md, Modal, SHAPES, Toggle, Viewer, dollars, fileSize, imageUrl } from "./ui.tsx";
 
 export type PanelTab = "computer" | "pages" | "library" | "details";
@@ -280,11 +280,24 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
     addComment(bot.id, { pageTitle: open.title, part: target, text: remark.trim().slice(0, 500) });
     setTarget(null); setRemark("");
   };
-  const pressButton = (b: PageButton) => {
-    if (!open || !confirm(`Run routine "${b.routine}" on ${bot.name.trim()}?`)) return;
-    api("POST", `/api/pages/${open.id}/button`, { routine: b.routine })
-      .then(() => { setStarted(`Started "${b.routine}". What it finds will show in ${bot.name.trim()}'s chat.`); setTimeout(() => setStarted(""), 6000); return refresh(); })
-      .catch((e) => onError(e.message));
+  // A button asks first, in the app's own dialog. For a call in a connected app the dialog shows the app, the tool
+  // and every argument, taken from the block itself: the label is the Bot's wording and may say something else.
+  const [asking, setAsking] = useState<PageButton | null>(null);
+  const [pressing, setPressing] = useState(false);
+  const pressButton = (b: PageButton) => { if (open) setAsking(b); };
+  const runButton = () => {
+    const b = asking;
+    if (!open || !b || pressing) return;
+    setPressing(true);
+    const done = (text: string) => { setStarted(text); setTimeout(() => setStarted(""), 8000); };
+    (isCall(b)
+      ? api("POST", `/api/pages/${open.id}/call`, { connector: b.connector, tool: b.tool, arguments: b.arguments })
+        .then((r) => done(`Done: ${r.app} · ${r.tool}.${r.result ? ` It answered: ${String(r.result).slice(0, 300)}` : ""}`))
+      : api("POST", `/api/pages/${open.id}/button`, { routine: b.routine })
+        .then(() => { done(`Started "${b.routine}". What it finds will show in ${bot.name.trim()}'s chat.`); return refresh(); }))
+      // A refusal may mean the Bot rewrote the Page meanwhile: show what it holds now.
+      .catch((e) => { onError(e.message); void load(open.id); })
+      .finally(() => { setPressing(false); setAsking(null); });
   };
   const load = (id: string) => api("GET", `/api/pages/${id}`).then((p) => { setOpen(p); setEditing(false); }).catch((e) => onError(e.message));
   // A Page found by a search, or picked on Today, opens straight away.
@@ -348,6 +361,22 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
         <>
           <button className="page-title" title="Rename this Page" onClick={() => { const title = prompt("Page name", open.title); if (title?.trim() && title.trim() !== open.title) api("PUT", `/api/pages/${open.id}`, { title: title.trim().slice(0, 200), content: open.content }).then(() => load(open.id)).then(refresh).catch((e) => onError(e.message)); }}>{open.title}</button>
           {started && <div className="note">{started}</div>}
+          {asking && (
+            <Modal title={isCall(asking) ? `Call ${asking.connector}?` : "Run this routine?"} onClose={() => { if (!pressing) setAsking(null); }}>
+              {isCall(asking) ? (
+                <>
+                  <p>This button makes one call in a connected app, as {bot.name.trim()}. Nothing else runs.</p>
+                  <div className="call-facts"><span className="muted small">App</span><span>{asking.connector}</span><span className="muted small">Does</span><code>{asking.tool}</code></div>
+                  <div className="muted small">With</div>
+                  <pre className="card-detail call-args">{JSON.stringify(asking.arguments, null, 2)}</pre>
+                </>
+              ) : <p>Run routine "{asking.routine}" on {bot.name.trim()}?</p>}
+              <div className="row end">
+                <button disabled={pressing} onClick={() => setAsking(null)}>Cancel</button>
+                <button className="primary" disabled={pressing} onClick={runButton}>{pressing ? "Running…" : "Run"}</button>
+              </div>
+            </Modal>
+          )}
           {commenting && (
             <div className="comment-box">
               {target ? (

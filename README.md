@@ -258,6 +258,55 @@ card before you answer (OpenRouter prices some models per picture and others per
 Left out on purpose, on the owner's word (December 12): CarPlay and an iPad layout ("maybe in the future"), and
 voice chat (below).
 
+Built (December 13, Grok Bot features, round 11), in the Mac interface and the iPhone app alike:
+- A button on a Page can make one call in a connected app, as in Grok Bot ("a button that files this as a Linear
+  issue"). Ask the Bot for it; it writes a ```button block holding the app's name, the tool and fixed arguments
+  (`web/src/page-button.ts`; the iPhone reads the same block in `Design/Markdown.swift`). Routine buttons work as before.
+  - Each press asks first, in the app's own dialog (a sheet on the iPhone), and the question is written by the app
+    from the block, never from the label: the app, the tool, and every argument. A Page is written by a Bot, and a
+    Bot that read a hostile web page could label a button "Refresh" that sends mail; the label cannot hide that.
+    Arguments are at most 1,000 characters so the whole question is on screen, and "Run" sits after the last
+    argument. A bigger block is not a button; it stays visible as text.
+  - No model takes part and nothing is remembered: "Run" is an allow-once for exactly what was shown. The press
+    never reads or saves an "always allow".
+  - The server (`pages.call` in `server/api.ts`) runs a call only if the Page, read again at that moment, still
+    holds exactly that call (same app, tool and arguments, whatever the key order), and the app is switched on for
+    the Page's Bot. It runs its own copy from the Page, not what the app sent. Otherwise it says why: "Linear
+    isn't connected.", "Mailer isn't switched on for EA.", or that the Page no longer holds that button, and then
+    the Page is shown again as it is now. A second press while the first is running is refused.
+  - The app's answer shows above the Page for a few seconds (secrets scrubbed, cut at 2,000 characters), and one
+    grey line in the Bot's own chat records the press ("You pressed … : Mailer · send_email was called."). The Bot
+    does not see the answer; ask it to read the app if it should.
+  - A Page shared by link shows no buttons, as before. The iPhone may press these (it could already allow once).
+  - `page_save`'s description changed to teach the Bot the new block, so each Bot starts a new conversation at its
+    next message (memory carries over).
+- Routine buttons now ask in the same dialog on the Mac instead of the system's plain box.
+
+Different from Grok Bot in round 11: there, a button that acts in a connected app can also update a value on the
+Page once the call succeeds, and a Page can read live numbers from connected apps when it is opened ("Allow live
+data"). Neither is built: a Page here changes only when its Bot rewrites it.
+
+Tested in round 11, on the test copy with the mock model and a small test app of mine:
+- The Bot saved a Page with six button blocks. Five became buttons in both apps; the one with 1,100 characters of
+  arguments stayed text.
+- Through the route: the exact call ran once with the Page's arguments; the same call with keys in another order
+  and the app's name in capitals ran; a changed recipient, another tool of the same app, and the oversized block
+  were refused; a button naming Linear answered "Linear isn't connected."; the test app's log held exactly the
+  calls that were allowed.
+- Mac: the dialog with the largest allowed call showed the app, the tool and all arguments, with Run below them;
+  Run made the call and the answer showed above the Page; the Linear button showed "Linear isn't connected.";
+  the routine button asked "Run routine … on Chief of Staff?".
+- iPhone simulator: the sheet with the largest allowed call showed all of it with Run after the last line; Run
+  made the call with exactly the Page's arguments (compared with the test app's log); with the Page rewritten on
+  the Mac while the phone still showed the old one, Run was refused with the reason; the Linear button showed
+  "Linear isn't connected."; the routine button still asks in its alert.
+- Security check: 123 checks pass, three of them new (refusals from the Mac and a phone, including an app not
+  switched on for that Bot; one press is one call and leaves no standing permission; a shared Page shows no
+  button and nothing of what it holds).
+
+Not tested in round 11: a real model writing the block from an ordinary sentence, a real connected app (Linear,
+Gmail), a press through the tunnel away from home, and two presses at the same moment.
+
 Built (December 13, Grok Bot features, round 10):
 - A Bot can set up a watch when you ask it in chat (`server/watch-tools.ts`, the `create_watch` tool), as in Grok
   Bot: "tell me when this page shows it back in stock", "watch my inbox for invoices". It is the same watch as in
@@ -736,8 +785,7 @@ Not built, and why. X Chat and tagging a Bot on X: KodeBots has no X account beh
 payments: a Bot can browse, but KodeBots stores no payment card and never pays. Phone calls and meeting bots: they
 need a phone and speech service plus an account for the bot. Microsoft Teams, Team Bots, shared workspaces, billing
 and accounts: KodeBots is one person's app on their own Mac, with no accounts or server of ours. A cloud computer:
-Bots work on this Mac. Image generation: no image model is connected. A Page button that calls a connected app
-directly (only routine buttons exist; a routine can make that call). Video generation, for the same reason as images.
+Bots work on this Mac. Image generation: no image model is connected. Video generation, for the same reason as images.
 Built (November 28, Grok Bot features, round 2), in the Mac interface and the iPhone app alike:
 - Routines started from outside (`server/hooks.ts`). Besides a schedule, a routine can now start when its webhook is
   called by a script (its key as a Bearer token, as before), by GitHub (the X-Hub-Signature-256 HMAC, keyed with the

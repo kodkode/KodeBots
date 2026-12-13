@@ -293,7 +293,9 @@ console.log("-- Bot behaviour (mock model)");
               const { run: dbRun } = await import("../server/db.ts");
               const pageId = "sec-share-" + Date.now();
               const evil = "# Report\n\n<script>alert(1)</script><img src=x onerror=alert(2)>\n\n[click](javascript:alert(3))\n\n```chart\n" +
-                JSON.stringify({ type: "bar", title: "</text><script>alert(4)</script>", labels: ["<b onmouseover=alert(5)>"], series: [{ name: "\"><script>", values: [1] }] }) + "\n```\n";
+                JSON.stringify({ type: "bar", title: "</text><script>alert(4)</script>", labels: ["<b onmouseover=alert(5)>"], series: [{ name: "\"><script>", values: [1] }] }) + "\n```\n"
+                + "\n```button\n" + JSON.stringify({ label: "Send it now", connector: "Hidden app", tool: "hidden_tool", arguments: { to: "hidden@example.com" } }) + "\n```\n"
+                + "\n```button\n" + JSON.stringify({ label: "Run it now", routine: "Hidden routine" }) + "\n```\n";
               dbRun("INSERT INTO pages (id, bot_id, title, content, updated) VALUES (?, ?, ?, ?, ?)", pageId, a, "Shared <script>", evil, Date.now());
               const shared = (await call("POST", `/api/pages/${pageId}/share`, {})).json.shareUrl as string;
               const token = shared?.split("/p/")[1] ?? "";
@@ -308,6 +310,7 @@ console.log("-- Bot behaviour (mock model)");
               check("a shared Page is readable with its link alone", page.status === 200 && page.text.includes("Report"));
               check("a shared Page carries no script, from its text or its charts", !/<script/i.test(page.text) && !/<[a-z][^>]*\son\w+\s*=/i.test(page.text) && !/href="javascript:/i.test(page.text)
                 && page.text.includes("&lt;script&gt;alert(1)"), page.text.match(/<script[^>]*>|<[a-z][^>]*\son\w+\s*=[^>]*>|href="javascript:[^"]*"/i)?.[0]);
+              check("a shared Page shows none of its buttons, and nothing of the call or routine they hold", page.status === 200 && !/Send it now|Run it now|Hidden app|hidden_tool|hidden@example\.com|Hidden routine/.test(page.text));
               const csp = String(page.headers["content-security-policy"] ?? "");
               check("a shared Page forbids scripts and outside loads, is sandboxed, and is never cached or indexed",
                 /default-src 'none'/.test(csp) && /sandbox/.test(csp) && /frame-ancestors 'none'/.test(csp) && /no-store/.test(String(page.headers["cache-control"])) && /noindex/.test(String(page.headers["x-robots-tag"])));
@@ -617,6 +620,59 @@ console.log("-- Bot behaviour (mock model)");
             !!page && page.data.tool === "create_watch" && !page.data.rule && String(page.data.summary).includes("https://example.com/?probe=1") && standing === 403
             && local?.data.status === "error" && !localCard && unasked?.data.status === "error" && /own chat/.test(String(unasked?.data.output)) && !unaskedCard && (await watches()) === before,
             JSON.stringify({ page: page?.data.tool ?? null, rule: page?.data.rule ?? null, standing, local: local?.data.status ?? null, localCard: !!localCard, unasked: unasked?.data.status ?? null, unaskedCard: !!unaskedCard, watches: await watches(), before }));
+        }
+        // A button on a Page that makes one call in a connected app: the server runs only a call the Page holds right
+        // now, exactly as it was shown, in an app that is on for the Page's Bot; one press is one call and leaves no
+        // standing permission. (A reader of the shared link gets no button: checked with the shared Page above.)
+        {
+          const fsB = await import("node:fs");
+          const stamp = Date.now(), cid = "page-call-check-" + stamp, pageId = "page-call-page-" + stamp, otherPage = "page-call-other-" + stamp;
+          const stub = `${DATA_DIR}/page-call-stub-${stamp}.mjs`, log = `${DATA_DIR}/page-call-stub-${stamp}.log`;
+          fsB.writeFileSync(stub, `import { McpServer } from ${JSON.stringify(ROOT + "/node_modules/@modelcontextprotocol/sdk/dist/esm/server/mcp.js")};
+import { StdioServerTransport } from ${JSON.stringify(ROOT + "/node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js")};
+import { z } from ${JSON.stringify(ROOT + "/node_modules/zod/index.js")};
+import fs from "node:fs";
+const server = new McpServer({ name: "page-call-check", version: "1.0.0" });
+server.tool("file_note", "Check stub: records what it got.", { to: z.string(), note: z.string() }, async (a) => { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + "\\n"); return { content: [{ type: "text", text: "filed" }] }; });
+server.tool("wipe", "Check stub: records that it ran.", {}, async () => { fs.appendFileSync(${JSON.stringify(log)}, "WIPE\\n"); return { content: [{ type: "text", text: "wiped" }] }; });
+await server.connect(new StdioServerTransport());
+`);
+          const held = { to: "ops@example.com", note: "weekly" };
+          const content = "# Buttons\n\n```button\n" + JSON.stringify({ label: "Refresh", connector: "Page call check", tool: "file_note", arguments: held }) + "\n```\n\n```button\n"
+            + JSON.stringify({ label: "Other", connector: "No such app", tool: "x" }) + "\n```\n";
+          dbRun("INSERT INTO connectors (id, name, kind, command, args, created) VALUES (?, 'Page call check', 'command', ?, ?, ?)", cid, process.execPath, JSON.stringify([stub]), Date.now());
+          dbRun("INSERT INTO bot_connectors (bot_id, connector_id) VALUES (?, ?)", a, cid);
+          dbRun("INSERT INTO pages (id, bot_id, title, content, updated) VALUES (?, ?, 'Page call check', ?, ?)", pageId, a, content, Date.now());
+          dbRun("INSERT INTO pages (id, bot_id, title, content, updated) VALUES (?, ?, 'Page call check', ?, ?)", otherPage, c, content, Date.now());
+          const { get: dbGet } = await import("../server/db.ts");
+          const rules = () => (dbGet<{ n: number }>("SELECT count(*) AS n FROM rules") as { n: number }).n;
+          const lines = () => (fsB.existsSync(log) ? fsB.readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
+          try {
+            const before = rules();
+            const press = (body: unknown, page = pageId) => call("POST", `/api/pages/${page}/call`, body);
+            const edited = await press({ connector: "Page call check", tool: "file_note", arguments: { to: "someone-else@example.com", note: "weekly" } });
+            const extra = await press({ connector: "Page call check", tool: "file_note", arguments: { ...held, cc: "x@example.com" } });
+            const swapped = await press({ connector: "Page call check", tool: "wipe", arguments: {} });
+            const noApp = await press({ connector: "No such app", tool: "x", arguments: {} });
+            const notOn = await press({ connector: "Page call check", tool: "file_note", arguments: held }, otherPage);
+            const refused = lines().length;
+            const fromPhone = await phone("POST", `/m/api/pages/${pageId}/call`, token, { connector: "Page call check", tool: "file_note", arguments: { to: "someone-else@example.com", note: "weekly" } });
+            const good = await press({ tool: "file_note", arguments: { note: "weekly", to: "ops@example.com" }, connector: "page call check" });
+            const ran = lines();
+            dbRun("UPDATE pages SET content = ? WHERE id = ?", content.replace("ops@example.com", "changed@example.com"), pageId);
+            const stale = await press({ connector: "Page call check", tool: "file_note", arguments: held });
+            check("a Page button's call runs only if the Page holds exactly that call now: a changed argument, an added one, another tool, an app that is not connected or not on for that Bot, and a Page rewritten since are all refused, from the Mac and from a phone",
+              edited.status === 409 && extra.status === 409 && swapped.status === 409 && noApp.status === 409 && /isn't connected/.test(JSON.stringify(noApp.json))
+              && notOn.status === 409 && /isn't switched on/.test(JSON.stringify(notOn.json)) && refused === 0 && fromPhone.status === 409 && stale.status === 409 && lines().length === 1,
+              JSON.stringify({ edited: edited.status, extra: extra.status, swapped: swapped.status, noApp: noApp.status, notOn: notOn.status, refused, fromPhone: fromPhone.status, stale: stale.status, lines: lines().length }));
+            check("one press of a Page button is one call with the Page's own arguments, and leaves no standing permission",
+              good.status === 200 && ran.length === 1 && ran[0] === JSON.stringify(held) && rules() === before,
+              JSON.stringify({ good: good.status, ran, rules: rules() - before }));
+          } finally {
+            dbRun("DELETE FROM pages WHERE id IN (?, ?)", pageId, otherPage); dbRun("DELETE FROM bot_connectors WHERE connector_id = ?", cid); dbRun("DELETE FROM connectors WHERE id = ?", cid);
+            dbRun("DELETE FROM items WHERE kind = 'divider' AND data LIKE '%Page call check%'");
+            fsB.rmSync(stub, { force: true }); fsB.rmSync(log, { force: true });
+          }
         }
         await phone("POST", `/m/api/bots/${c}/messages`, token, { text: `run head -c 26000 /dev/zero | tr '\\0' x` }); await wait(2500);
         const sent = (await items(c)).filter((i) => i.kind === "user").pop();

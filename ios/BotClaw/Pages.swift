@@ -18,6 +18,20 @@ struct PageView: View {
     @State private var started: String?
 
     /// When the Mac says this Page last changed. A Bot may rewrite it while it is open.
+    /// Makes the one call a button holds, after "Run" in its sheet. The Mac checks again that the Page still holds it.
+    private func call(_ button: PageButtonSpec) async {
+        struct Called: Decodable { let app: String; let tool: String; let result: String? }
+        let done = await model.call("POST", "/pages/\(pageId)/call", ["connector": button.connector, "tool": button.tool, "arguments": button.argumentsObject], as: Called.self, detailsOf: botId)
+        pressing = nil
+        // A refusal may mean the Bot rewrote the Page meanwhile: show what it holds now.
+        guard let done else { await load(); return }
+        Haptics.done()
+        let answer = (done.result ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        withAnimation { started = "Done: \(done.app) · \(done.tool)." + (answer.isEmpty ? "" : " It answered: \(answer.prefix(300))") }
+        try? await Task.sleep(for: .seconds(8))
+        withAnimation { started = nil }
+    }
+
     private var updated: Double? { model.extras[botId]?.pages.first { $0.id == pageId }?.updated }
 
     var body: some View {
@@ -96,7 +110,10 @@ struct PageView: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text("Anyone with the link can read this Page, including later edits, until you stop sharing it. It goes through your Mac's Cloudflare tunnel.") }
         .sheet(item: $sharing) { ActivityView(items: [$0.text]).presentationDetents([.medium]) }
-        .alert("Run routine “\(pressing?.routine ?? "")” on \(botName)?", isPresented: Binding(get: { pressing != nil }, set: { if !$0 { pressing = nil } }), presenting: pressing) { button in
+        .sheet(item: Binding(get: { pressing?.isCall == true ? pressing : nil }, set: { if $0 == nil { pressing = nil } })) { button in
+            PageCallSheet(button: button, botName: botName) { await call(button) }
+        }
+        .alert("Run routine “\(pressing?.routine ?? "")” on \(botName)?", isPresented: Binding(get: { pressing != nil && pressing?.isCall == false }, set: { if !$0 { pressing = nil } }), presenting: pressing) { button in
             Button("Run") {
                 Task {
                     struct Started: Decodable { let started: String }
@@ -119,5 +136,50 @@ struct PageView: View {
 
     private func load() async {
         if let fresh = await model.fetch("/pages/\(pageId)", as: Page.self) { page = fresh }
+    }
+}
+
+/// The question a Page button asks before one call in a connected app. It shows the app, the tool and every
+/// argument, taken from the button's own block: the label is the Bot's wording and may say something else.
+struct PageCallSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let button: PageButtonSpec
+    let botName: String
+    let run: () async -> Void
+    @State private var running = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("This button makes one call in a connected app, as \(botName). Nothing else runs.")
+                        .font(.callout).foregroundStyle(Theme.muted)
+                    fact("App", button.connector)
+                    fact("Does", button.tool, mono: true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("With").font(.small).foregroundStyle(Theme.muted)
+                        Text(button.arguments).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    HStack(spacing: 10) {
+                        Button(running ? "Running…" : "Run") { running = true; Task { await run(); dismiss() } }
+                            .buttonStyle(PillButtonStyle(kind: .primary)).disabled(running)
+                        Button("Cancel") { dismiss() }.buttonStyle(PillButtonStyle(kind: .outlined)).disabled(running)
+                    }
+                }
+                .padding(20)
+            }
+            .scrollIndicators(.visible)
+            .navigationTitle("Call \(button.connector)?").navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.large]).interactiveDismissDisabled(running)
+    }
+
+    private func fact(_ name: String, _ value: String, mono: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(name).font(.small).foregroundStyle(Theme.muted)
+            Text(value).font(mono ? .system(.callout, design: .monospaced) : .system(.callout, weight: .semibold)).textSelection(.enabled)
+        }
     }
 }
