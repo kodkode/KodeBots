@@ -324,7 +324,10 @@ Tested in round 12, on the test copy with the mock model and a small test app of
   the chat step opened the Page.
 - Security check: three checks were added (what a Page may read live and that the rest makes no call; one plain
   capped line, the Page unchanged, a phone can read; a shared Page shows the saved value and nothing of the call).
-  The full run had not finished when this was committed; see the next commit for its result.
+  Result of the full run: 125 checks pass and 1 fails. The failing one is the new "a paired phone can read it
+  too": the phone's request answered 200 but the check saw no values in it. Whether that is the check reading the
+  phone's answer wrongly or the phone route returning nothing is not yet known. The iPhone simulator did read live
+  values on screen. Not released until this is settled.
 
 Not tested in round 12: a real model writing the block from an ordinary sentence, a real connected app (Linear,
 Gmail), reading through the tunnel away from home, the Mac in the light theme and the iPhone in dark, and more
