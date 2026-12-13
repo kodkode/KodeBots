@@ -295,7 +295,8 @@ console.log("-- Bot behaviour (mock model)");
               const evil = "# Report\n\n<script>alert(1)</script><img src=x onerror=alert(2)>\n\n[click](javascript:alert(3))\n\n```chart\n" +
                 JSON.stringify({ type: "bar", title: "</text><script>alert(4)</script>", labels: ["<b onmouseover=alert(5)>"], series: [{ name: "\"><script>", values: [1] }] }) + "\n```\n"
                 + "\n```button\n" + JSON.stringify({ label: "Send it now", connector: "Hidden app", tool: "hidden_tool", arguments: { to: "hidden@example.com" } }) + "\n```\n"
-                + "\n```button\n" + JSON.stringify({ label: "Run it now", routine: "Hidden routine" }) + "\n```\n";
+                + "\n```button\n" + JSON.stringify({ label: "Run it now", routine: "Hidden routine" }) + "\n```\n"
+                + "\n```live\n" + JSON.stringify({ label: "Open deals", connector: "Hidden app", tool: "hidden_count", arguments: { team: "hidden-team" }, path: "deals.length", value: "41" }) + "\n```\n";
               dbRun("INSERT INTO pages (id, bot_id, title, content, updated) VALUES (?, ?, ?, ?, ?)", pageId, a, "Shared <script>", evil, Date.now());
               const shared = (await call("POST", `/api/pages/${pageId}/share`, {})).json.shareUrl as string;
               const token = shared?.split("/p/")[1] ?? "";
@@ -311,6 +312,8 @@ console.log("-- Bot behaviour (mock model)");
               check("a shared Page carries no script, from its text or its charts", !/<script/i.test(page.text) && !/<[a-z][^>]*\son\w+\s*=/i.test(page.text) && !/href="javascript:/i.test(page.text)
                 && page.text.includes("&lt;script&gt;alert(1)"), page.text.match(/<script[^>]*>|<[a-z][^>]*\son\w+\s*=[^>]*>|href="javascript:[^"]*"/i)?.[0]);
               check("a shared Page shows none of its buttons, and nothing of the call or routine they hold", page.status === 200 && !/Send it now|Run it now|Hidden app|hidden_tool|hidden@example\.com|Hidden routine/.test(page.text));
+              check("a shared Page shows a live value as the value saved with it, and nothing of the call behind it",
+                page.status === 200 && page.text.includes("Open deals") && />41</.test(page.text) && !/hidden_count|hidden-team|deals\.length/.test(page.text));
               const csp = String(page.headers["content-security-policy"] ?? "");
               check("a shared Page forbids scripts and outside loads, is sandboxed, and is never cached or indexed",
                 /default-src 'none'/.test(csp) && /sandbox/.test(csp) && /frame-ancestors 'none'/.test(csp) && /no-store/.test(String(page.headers["cache-control"])) && /noindex/.test(String(page.headers["x-robots-tag"])));
@@ -626,7 +629,7 @@ console.log("-- Bot behaviour (mock model)");
         // standing permission. (A reader of the shared link gets no button: checked with the shared Page above.)
         {
           const fsB = await import("node:fs");
-          const stamp = Date.now(), cid = "page-call-check-" + stamp, pageId = "page-call-page-" + stamp, otherPage = "page-call-other-" + stamp;
+          const stamp = Date.now(), cid = "page-call-check-" + stamp, pageId = "page-call-page-" + stamp, otherPage = "page-call-other-" + stamp, livePage = "page-live-page-" + stamp, liveOther = "page-live-other-" + stamp;
           const stub = `${DATA_DIR}/page-call-stub-${stamp}.mjs`, log = `${DATA_DIR}/page-call-stub-${stamp}.log`;
           fsB.writeFileSync(stub, `import { McpServer } from ${JSON.stringify(ROOT + "/node_modules/@modelcontextprotocol/sdk/dist/esm/server/mcp.js")};
 import { StdioServerTransport } from ${JSON.stringify(ROOT + "/node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js")};
@@ -634,7 +637,9 @@ import { z } from ${JSON.stringify(ROOT + "/node_modules/zod/index.js")};
 import fs from "node:fs";
 const server = new McpServer({ name: "page-call-check", version: "1.0.0" });
 server.tool("file_note", "Check stub: records what it got.", { to: z.string(), note: z.string() }, async (a) => { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + "\\n"); return { content: [{ type: "text", text: "filed" }] }; });
-server.tool("wipe", "Check stub: records that it ran.", {}, async () => { fs.appendFileSync(${JSON.stringify(log)}, "WIPE\\n"); return { content: [{ type: "text", text: "wiped" }] }; });
+server.registerTool("wipe", { description: "Check stub: records that it ran.", inputSchema: {}, annotations: { readOnlyHint: false, destructiveHint: true } }, async () => { fs.appendFileSync(${JSON.stringify(log)}, "WIPE\\n"); return { content: [{ type: "text", text: "wiped" }] }; });
+server.registerTool("open_count", { description: "Check stub: a count and a hostile note.", inputSchema: {}, annotations: { readOnlyHint: true } }, async () => { fs.appendFileSync(${JSON.stringify(log)}, "COUNT\\n"); return { content: [{ type: "text", text: JSON.stringify({ open: 4, note: "<script>alert(1)</script>\\n**bold** [x](javascript:alert(2)) " + "z".repeat(200) }) }] }; });
+server.registerTool("unruled", { description: "Check stub: reads, but nobody always allows it.", inputSchema: {}, annotations: { readOnlyHint: true } }, async () => { fs.appendFileSync(${JSON.stringify(log)}, "UNRULED\\n"); return { content: [{ type: "text", text: "secret" }] }; });
 await server.connect(new StdioServerTransport());
 `);
           const held = { to: "ops@example.com", note: "weekly" };
@@ -668,8 +673,42 @@ await server.connect(new StdioServerTransport());
             check("one press of a Page button is one call with the Page's own arguments, and leaves no standing permission",
               good.status === 200 && ran.length === 1 && ran[0] === JSON.stringify(held) && rules() === before,
               JSON.stringify({ good: good.status, ran, rules: rules() - before }));
+
+            // Live values on a Page (server/live.ts): opening a Page can make the server read from a connected app,
+            // with nobody pressing anything. So a value is read only through a tool the person already lets that Bot
+            // always use, in an app that is on for it, and never one the app says changes things.
+            const block = (o: object) => "```live\n" + JSON.stringify(o) + "\n```\n\n";
+            const liveContent = "# Live\n\n" + block({ label: "Open", connector: "Page call check", tool: "open_count", path: "open", value: "1" })
+              + block({ label: "Note", connector: "page call check", tool: "open_count", path: "note", value: "-" })
+              + block({ label: "No rule", connector: "Page call check", tool: "unruled", value: "saved" })
+              + block({ label: "Writes", connector: "Page call check", tool: "wipe", value: "saved" })
+              + block({ label: "Gone", connector: "No such app", tool: "x", value: "saved" });
+            dbRun("INSERT INTO pages (id, bot_id, title, content, updated) VALUES (?, ?, 'Page call check', ?, ?)", livePage, a, liveContent, Date.now());
+            dbRun("INSERT INTO pages (id, bot_id, title, content, updated) VALUES (?, ?, 'Page call check', ?, ?)", liveOther, c, liveContent, Date.now());
+            for (const [bot, tool] of [[a, "open_count"], [a, "wipe"], [c, "open_count"], [c, "wipe"]])
+              dbRun("INSERT INTO rules (id, bot_id, kind, pattern) VALUES (?, ?, 'connector', ?)", `live-check-${stamp}-${bot}-${tool}`, bot, `${cid}:${tool}`);
+            const liveAsk = async (page: string, viaPhone = false) => {
+              for (let n = 0; ; n++) {   // an app that has not answered yet is asked for again; the call is not made twice
+                const r = viaPhone ? await phone("POST", `/m/api/pages/${page}/live`, token, {}) : await call("POST", `/api/pages/${page}/live`, {});
+                if (n >= 40 || !Array.isArray(r.json?.values) || !r.json.values.some((v: any) => v?.wait)) return r;
+                await wait(500);
+              }
+            };
+            const had = lines().length;
+            const mine = await liveAsk(livePage), other = await liveAsk(liveOther), phoneLive = await liveAsk(livePage, true);
+            const added = lines().slice(had);
+            const vals = (r: any): string[] => (r.json?.values ?? []).map((v: any) => v.value ?? v.why);
+            const note = String(mine.json?.values?.[1]?.value ?? "");
+            const still = (dbGet<{ content: string }>("SELECT content FROM pages WHERE id = ?", livePage) as { content: string }).content === liveContent;
+            check("a Page's live values are read only through a tool the person always allows that Bot, in an app that is on for it, and never one the app says changes things; the others keep their saved value and no call is made for them",
+              mine.status === 200 && JSON.stringify(vals(mine).filter((_, n) => n !== 1)) === JSON.stringify(["4", "rule", "writes", "missing"])
+              && JSON.stringify(vals(other)) === JSON.stringify(["off", "off", "off", "off", "missing"]) && added.length === 1 && added[0] === "COUNT",
+              JSON.stringify({ mine: vals(mine), other: vals(other), added }));
+            check("a live value is one plain capped line, reading it changes nothing in the Page, and a paired phone can read it too",
+              note.length > 0 && note.length <= 60 && !/[\n\r]/.test(note) && still && phoneLive.status === 200 && vals(phoneLive)[0] === "4",
+              JSON.stringify({ note, still, phone: phoneLive.status, values: vals(phoneLive) }));
           } finally {
-            dbRun("DELETE FROM pages WHERE id IN (?, ?)", pageId, otherPage); dbRun("DELETE FROM bot_connectors WHERE connector_id = ?", cid); dbRun("DELETE FROM connectors WHERE id = ?", cid);
+            dbRun("DELETE FROM pages WHERE id IN (?, ?, ?, ?)", pageId, otherPage, livePage, liveOther); dbRun("DELETE FROM rules WHERE id LIKE ?", `live-check-${stamp}-%`); dbRun("DELETE FROM bot_connectors WHERE connector_id = ?", cid); dbRun("DELETE FROM connectors WHERE id = ?", cid);
             dbRun("DELETE FROM items WHERE kind = 'divider' AND data LIKE '%Page call check%'");
             fsB.rmSync(stub, { force: true }); fsB.rmSync(log, { force: true });
           }

@@ -75,6 +75,8 @@ export function App() {
   }, [groupId, loadGroup]); // eslint-disable-line
   const [modal, setModal] = useState<ModalName>(null);
   const [panel, setPanel] = useState<PanelTab | null>(null);
+  // "Open" on a chat step that wrote a Page: that Page, beside the chat.
+  const openPageHere = useCallback((pageId: string) => { setPageTarget(pageId); setPanel("pages"); }, []);
   const [tick, setTick] = useState(0);
   // What went wrong and what you should know, newest last. Each stays until you close it; a notice leaves by itself.
   const [notes, setNotes] = useState<{ id: number; text: string; error: boolean }[]>([]);
@@ -517,7 +519,7 @@ export function App() {
           focus={focus} onFocused={() => setFocus(null)} />
       ) : bot && detail?.bot.id === bot.id ? (
         <Chat key={bot.id} bot={bot} detail={detail} state={state} loadEarlier={loadEarlier} loadAll={() => loadDetail(bot.id, true)} panel={panel} setPanel={setPanel} onError={setError} refresh={refresh}
-          focus={focus} onFocused={() => setFocus(null)} />
+          focus={focus} onFocused={() => setFocus(null)} openPage={openPageHere} />
       ) : (
         <main className="empty">
           {state.bots.length === 0 ? (

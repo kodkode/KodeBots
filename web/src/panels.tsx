@@ -2,8 +2,8 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
 import { ask } from "./chat.tsx";
 import { addComment, describePart, useComments } from "./comments.ts";
-import { isCall, type PageButton } from "./page-button.ts";
-import { Avatar, COLORS, FilePreview, Icon, Md, Modal, SHAPES, Toggle, Viewer, dollars, fileSize, imageUrl } from "./ui.tsx";
+import { isCall, liveFingerprint, livesIn, type PageButton } from "./page-button.ts";
+import { Avatar, COLORS, FilePreview, Icon, LiveContext, Md, Modal, liveKey, type LiveShown, SHAPES, Toggle, Viewer, dollars, fileSize, imageUrl } from "./ui.tsx";
 
 export type PanelTab = "computer" | "pages" | "library" | "details";
 type Common = { bot: Bot; detail: Detail; state: State; refresh: () => Promise<void>; onError: (m: string) => void };
@@ -294,7 +294,8 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
     const done = (text: string) => { clearTimeout(noteTimer.current); setStarted(text); noteTimer.current = window.setTimeout(() => setStarted(""), 8000); };
     (isCall(b)
       ? api("POST", `/api/pages/${open.id}/call`, { connector: b.connector, tool: b.tool, arguments: b.arguments })
-        .then((r) => done(`Done: ${r.app} · ${r.tool}.${r.result ? ` It answered: ${String(r.result).slice(0, 300)}` : ""}`))
+        // The call may have changed what the Page's live values read: read them again, past the minute's cache.
+        .then((r) => { done(`Done: ${r.app} · ${r.tool}.${r.result ? ` It answered: ${String(r.result).slice(0, 300)}` : ""}`); if (liveChoice === "on") readLive(true); })
       : api("POST", `/api/pages/${open.id}/button`, { routine: b.routine })
         .then(() => { done(`Started "${b.routine}". What it finds will show in ${bot.name.trim()}'s chat.`); return refresh(); }))
       // A refusal may mean the Bot rewrote the Page meanwhile: show what it holds now.
@@ -302,6 +303,46 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
       .finally(() => { setPressing(false); setAsking(null); });
   };
   const load = (id: string) => api("GET", `/api/pages/${id}`).then((p) => { setOpen(p); setEditing(false); }).catch((e) => onError(e.message));
+  // Live values (server/live.ts). The Page is drawn at once with its saved values; its reader chooses once per Page
+  // whether to read them live, and is asked again when a rewritten Page reads something else. The choice is only
+  // about what to look at: the server reads a value only through a tool this Bot is always allowed to use.
+  const lives = useMemo(() => (open ? livesIn(open.content) : []), [open?.content]); // eslint-disable-line
+  const livePrint = useMemo(() => liveFingerprint(lives), [lives]);
+  const [liveChoice, setLiveChoice] = useState<"ask" | "on" | "off">("off");
+  const [liveShown, setLiveShown] = useState<Map<string, LiveShown> | null>(null);
+  const liveSeq = useRef(0);
+  const readLive = (fresh = false, tries = 0) => {
+    if (!open || !lives.length) return;
+    const mine = ++liveSeq.current, page = open;
+    setLiveShown((had) => had ?? new Map(lives.map((v) => [liveKey(v), { reading: true }])));
+    api("POST", `/api/pages/${page.id}/live`, { fresh })
+      .then((r) => {
+        if (mine !== liveSeq.current) return;
+        // Read from a newer Page than the one on screen: show that Page first; its values are read after.
+        if (r.updated !== page.updated) return void load(page.id);
+        // An app that has not answered yet: its tile keeps reading and is asked for again; the others show now.
+        const waiting = tries < 10 && r.values.some((x: { wait?: boolean }) => x?.wait);
+        setLiveShown(new Map(lives.map((v, n) => [liveKey(v), r.values[n]?.wait ? (waiting ? { reading: true } : { why: "failed" }) : r.values[n] ?? {}])));
+        if (waiting) setTimeout(() => { if (mine === liveSeq.current) readLive(false, tries + 1); }, 600);
+      })
+      .catch(() => { if (mine === liveSeq.current) setLiveShown(new Map(lives.map((v) => [liveKey(v), { why: "failed" }]))); });
+  };
+  useEffect(() => {
+    liveSeq.current++; setLiveShown(null);
+    if (!open || !lives.length) return setLiveChoice("off");
+    let saved: { print?: string; choice?: string } = {};
+    try { saved = JSON.parse(localStorage.getItem(`kb-live:${open.id}`) ?? "{}"); } catch {}
+    const choice = saved.print === livePrint && (saved.choice === "on" || saved.choice === "off") ? saved.choice : "ask";
+    setLiveChoice(choice);
+    if (choice === "on") readLive();
+  }, [open?.id, open?.updated, livePrint]); // eslint-disable-line
+  const chooseLive = (choice: "on" | "off") => {
+    if (!open) return;
+    try { localStorage.setItem(`kb-live:${open.id}`, JSON.stringify({ print: livePrint, choice })); } catch {}
+    setLiveChoice(choice);
+    if (choice === "on") readLive(); else { liveSeq.current++; setLiveShown(null); }
+  };
+  const liveNames = useMemo(() => [...new Map(lives.map((v) => [`${v.connector.toLowerCase()}\n${v.tool}`, `${v.connector} · ${v.tool}`])).values()], [lives]);
   // A Page found by a search, or picked on Today, opens straight away.
   useEffect(() => { if (openId) { void load(openId); onOpened?.(); } }, [openId]); // eslint-disable-line
   // A Bot may rewrite the open Page while it is on screen: follow it unless the user is editing.
@@ -339,6 +380,12 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
               <button className={commenting ? "active" : ""} onClick={toggleCommenting} title="Click a part of the Page, or select a few words, and say what should change (Cmd+Shift+C)">{commenting ? "Done commenting" : "Comment"}</button>
               <button onClick={() => { setDraft({ title: open.title, content: open.content }); setEditing(true); }}>Edit</button>
               <button onClick={() => printPage(open.title)} title="Print this Page, or save it as a PDF">PDF</button>
+              {lives.length > 0 && liveChoice !== "ask" && (
+                <button className={liveChoice === "on" ? "active" : ""} aria-pressed={liveChoice === "on"} onClick={() => chooseLive(liveChoice === "on" ? "off" : "on")}
+                  title={liveChoice === "on" ? "This Page shows values read from your apps just now. Click to show the saved ones." : "This Page shows the values saved with it. Click to read them from your apps."}>
+                  {liveChoice === "on" ? "Live data: on" : "Live data: off"}
+                </button>
+              )}
               <button onClick={() => { if (confirm(`Delete the Page "${open.title}"?`)) void api("DELETE", `/api/pages/${open.id}`).then(() => setOpen(null)).then(refresh); }}>Delete</button>
             </>
           )}
@@ -390,7 +437,13 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
               ) : <span className="comment-on">Click the heading, table, chart or paragraph you want changed{waiting.length ? `. ${waiting.length} comment${waiting.length === 1 ? "" : "s"} will go with your next message.` : "."}</span>}
             </div>
           )}
-          <article ref={article} className={"page-view" + (commenting ? " commenting" : "")} onClickCapture={pickPart}><Md filters onButton={pressButton}>{open.content.replace(/^\s*# (.*)\n?/, (line: string, t: string) => (t.trim() === open.title.trim() ? "" : line))}</Md></article>
+          <article ref={article} className={"page-view" + (commenting ? " commenting" : "")} onClickCapture={pickPart}><LiveContext.Provider value={liveShown}><Md filters onButton={pressButton}>{open.content.replace(/^\s*# (.*)\n?/, (line: string, t: string) => (t.trim() === open.title.trim() ? "" : line))}</Md></LiveContext.Provider></article>
+          {liveChoice === "ask" && lives.length > 0 && (
+            <div className="note page-result live-ask" role="group" aria-label="Live data">
+              <span>This Page can show values read from your apps just now: {liveNames.slice(0, 4).join(", ")}{liveNames.length > 4 ? ` and ${liveNames.length - 4} more` : ""}. Until then it shows the values saved with it.</span>
+              <span className="row"><button className="primary" onClick={() => chooseLive("on")}>Allow live data</button><button onClick={() => chooseLive("off")}>Keep snapshot</button></span>
+            </div>
+          )}
           {started && <div className="note page-result" role="status" onClick={() => setStarted("")}>{started}</div>}
         </>
       )}

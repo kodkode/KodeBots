@@ -22,6 +22,7 @@ export const PHONE_ALLOW = new Set([
   "approvals.decide", // allow once or deny; "always" is refused
   "bots.routines.create", "routines.patch", "routines.run", "routines.delete",
   "pages.get", "pages.put", "pages.delete",
+  "pages.live", // reads a Page's live values, each through a tool the person already lets that Bot always use: no new power
   "pages.call", // one call in a connected app that the Page holds a button for, after the person saw all of it and chose Run: an "allow once"
   "pages.button", "phoneRequests.open", "phoneRequests.claim", "phoneRequests.answer", // runs a routine the Page holds a button for; the phone could already run any routine (routines.run)
   "pages.share", "pages.unshare", // a read-only link to a Page, through the tunnel. The phone app asks for Face ID before making one.

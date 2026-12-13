@@ -17,6 +17,12 @@ struct PageView: View {
     @State private var pressing: PageButtonSpec?
     @State private var started: String?
     @State private var noteCount = 0
+    /// Live values: whether this Page's reader chose to read them ("ask" until they choose), what each shows now,
+    /// and a count that lets a newer read win over an older one.
+    @State private var liveChoice = "off"
+    @State private var liveShown: [LiveShown]?
+    @State private var liveSeq = 0
+    private var lives: [LiveSpec] { LiveSpec.all(in: page?.content ?? "") }
 
     /// When the Mac says this Page last changed. A Bot may rewrite it while it is open.
     /// Makes the one call a button holds, after "Run" in its sheet. The Mac checks again that the Page still holds it.
@@ -29,6 +35,8 @@ struct PageView: View {
         Haptics.done()
         let answer = (done.result ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         note("Done: \(done.app) · \(done.tool)." + (answer.isEmpty ? "" : " It answered: \(answer.prefix(300))"))
+        // The call may have changed what the Page's live values read: read them again, past the minute's cache.
+        if liveChoice == "on" { await readLive(fresh: true) }
     }
 
     /// Shows what a button did, over the bottom of the Page so that no button moves under a finger, for a few
@@ -58,12 +66,12 @@ struct PageView: View {
                     if page.content.range(of: #"^\s*# "#, options: .regularExpression) == nil {
                         Text(page.title).font(.system(.title2, weight: .semibold)).foregroundStyle(Theme.text)
                     }
-                    MarkdownText(page.content, filters: true, onButton: { pressing = $0 }).foregroundStyle(Theme.text).textSelection(.enabled)
+                    MarkdownText(page.content, filters: true, onButton: { pressing = $0 }, liveShown: liveShown).foregroundStyle(Theme.text).textSelection(.enabled)
                 } else {
                     Text("Loading…").font(.reading).foregroundStyle(Theme.muted)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(18).padding(.bottom, started == nil ? 24 : 120)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(18).padding(.bottom, liveChoice == "ask" ? 190 : started == nil ? 24 : 120)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.bg)
@@ -86,6 +94,9 @@ struct PageView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Edit", systemImage: "pencil") { title = page?.title ?? ""; content = page?.content ?? ""; editing = true }
+                        if !lives.isEmpty, liveChoice != "ask" {
+                            Button(liveChoice == "on" ? "Show saved values" : "Read live data", systemImage: liveChoice == "on" ? "pause.circle" : "dot.radiowaves.left.and.right") { chooseLive(liveChoice == "on" ? "off" : "on") }
+                        }
                         if page?.shared == true {
                             if let url = page?.shareUrl, !url.isEmpty {
                                 Button("Share link…", systemImage: "square.and.arrow.up") { sharing = SharedText(text: url) }
@@ -104,7 +115,20 @@ struct PageView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let started, !editing {
+            if liveChoice == "ask", !editing, !lives.isEmpty {
+                // Over the bottom of the Page, so nothing moves when the choice is made.
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("This Page can show values read from your apps just now: \(liveNames). Until then it shows the values saved with it.")
+                        .font(.small).foregroundStyle(Theme.text).lineLimit(4)
+                    HStack(spacing: 10) {
+                        Button("Allow live data") { chooseLive("on") }.buttonStyle(PillButtonStyle(kind: .primary))
+                        Button("Keep snapshot") { chooseLive("off") }.buttonStyle(PillButtonStyle(kind: .outlined))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 14).padding(.bottom, 10)
+            } else if let started, !editing {
                 Label(started, systemImage: "checkmark.circle").font(.small).foregroundStyle(Theme.text).lineLimit(4)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 11)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -151,7 +175,57 @@ struct PageView: View {
     private var botName: String { model.bots.first { $0.id == botId }?.name.trimmingCharacters(in: .whitespaces) ?? "this Bot" }
 
     private func load() async {
-        if let fresh = await model.fetch("/pages/\(pageId)", as: Page.self) { page = fresh }
+        guard let fresh = await model.fetch("/pages/\(pageId)", as: Page.self) else { return }
+        let before = LiveSpec.fingerprint(lives), had = page != nil
+        page = fresh
+        // A first look, or a Page rewritten to read something else: the choice is looked up (or asked) again.
+        if !had || LiveSpec.fingerprint(lives) != before { settleLive() } else if liveChoice == "on" { await readLive() }
+    }
+
+    private var liveNames: String {
+        var seen: [String] = []
+        for v in lives { let name = "\(v.connector) · \(v.tool)"; if !seen.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { seen.append(name) } }
+        return seen.prefix(4).joined(separator: ", ") + (seen.count > 4 ? " and \(seen.count - 4) more" : "")
+    }
+
+    /// The choice made on this iPhone for this Page, kept only while the Page reads the same things.
+    private func settleLive() {
+        liveSeq += 1; liveShown = nil
+        guard !lives.isEmpty else { liveChoice = "off"; return }
+        let saved = (UserDefaults.standard.string(forKey: "kb-live:\(pageId)") ?? "").components(separatedBy: "\u{1}")
+        liveChoice = saved.count == 2 && saved[0] == LiveSpec.fingerprint(lives) && (saved[1] == "on" || saved[1] == "off") ? saved[1] : "ask"
+        if liveChoice == "on" { Task { await readLive() } }
+    }
+
+    private func chooseLive(_ choice: String) {
+        UserDefaults.standard.set(LiveSpec.fingerprint(lives) + "\u{1}" + choice, forKey: "kb-live:\(pageId)")
+        liveChoice = choice
+        if choice == "on" { Task { await readLive() } } else { liveSeq += 1; liveShown = nil }
+    }
+
+    /// Reads the Page's live values on the Mac (server/live.ts): it reads only through tools this Bot is always
+    /// allowed to use, and answers in the order of the Page's blocks with the Page's own stamp.
+    private func readLive(fresh: Bool = false) async {
+        guard let held = page, !lives.isEmpty else { return }
+        struct Answer: Decodable { let updated: Double; let values: [LiveShown] }
+        liveSeq += 1
+        let mine = liveSeq, count = lives.count
+        if liveShown == nil { liveShown = Array(repeating: LiveShown(reading: true), count: count) }
+        var fresh = fresh
+        for tries in 0...10 {
+            let answer = await model.quietly("/pages/\(pageId)/live", ["fresh": fresh], as: Answer.self)
+            guard mine == liveSeq else { return }
+            guard let answer else { liveShown = Array(repeating: LiveShown(why: "failed"), count: count); return }
+            // Read from a newer Page than the one on screen: show that Page first; its values are read after.
+            if answer.updated != held.updated { liveShown = nil; await load(); return }
+            // An app that has not answered yet: its row keeps reading and is asked for again; the others show now.
+            let waiting = tries < 10 && answer.values.contains { $0.wait == true }
+            liveShown = answer.values.map { $0.wait == true ? (waiting ? LiveShown(reading: true) : LiveShown(why: "failed")) : $0 }
+            guard waiting else { return }
+            fresh = false
+            try? await Task.sleep(for: .milliseconds(600))
+            guard mine == liveSeq else { return }
+        }
     }
 }
 

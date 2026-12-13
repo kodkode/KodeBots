@@ -226,7 +226,11 @@ export async function callTool(c: ConnectorRow, tool: string, args: Record<strin
   let res: any;
   try {
     res = await client.callTool({ name: tool, arguments: args }, undefined, { timeout: 120_000, signal });
-  } catch (e) { return failed(c, e, `${tool} failed on`); }
+  } catch (e) {
+    // The caller gave up (Stop, or a read that took too long): that says nothing about the app's health.
+    if (signal.aborted) throw new Error(`${c.name} did not answer in time.`);
+    return failed(c, e, `${tool} failed on`);
+  }
   const parts: string[] = [];
   for (const block of Array.isArray(res.content) ? res.content : []) {
     if (block.type === "text") parts.push(String(block.text));

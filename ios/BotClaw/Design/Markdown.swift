@@ -13,20 +13,27 @@ struct MarkdownText: View {
     /// given, which is in a Page; anywhere else a button is shown as its name and does nothing.
     let buttons: [PageButtonSpec]
     var onButton: ((PageButtonSpec) -> Void)?
+    /// Live values the text holds as ```live blocks, drawn only in a Page (where `filters` is on), and what each
+    /// shows now, in the same order; nil while the Page shows its saved values.
+    let lives: [LiveSpec]
+    var liveShown: [LiveShown]?
 
     /// What a text parsed into, kept so a chat that redraws (a new message, text arriving) does not parse
     /// every visible message again. `keep` is off for text that is still being written.
     private final class Parsed {
-        let blocks: [Block]; let charts: [ChartSpec]; let buttons: [PageButtonSpec]
-        init(_ b: [Block], _ c: [ChartSpec], _ p: [PageButtonSpec]) { blocks = b; charts = c; buttons = p }
+        let blocks: [Block]; let charts: [ChartSpec]; let buttons: [PageButtonSpec]; let lives: [LiveSpec]
+        init(_ b: [Block], _ c: [ChartSpec], _ p: [PageButtonSpec], _ l: [LiveSpec]) { blocks = b; charts = c; buttons = p; lives = l }
     }
     private static let parsedTexts: NSCache<NSString, Parsed> = { let c = NSCache<NSString, Parsed>(); c.countLimit = 400; return c }()
 
-    init(_ text: String, filters: Bool = false, keep: Bool = true, onButton: ((PageButtonSpec) -> Void)? = nil) {
+    init(_ text: String, filters: Bool = false, keep: Bool = true, onButton: ((PageButtonSpec) -> Void)? = nil, liveShown: [LiveShown]? = nil) {
         self.filters = filters
         self.onButton = onButton
-        if keep, let known = Self.parsedTexts.object(forKey: text as NSString) {
-            blocks = known.blocks; charts = known.charts; buttons = known.buttons
+        self.liveShown = liveShown
+        // A Page and a chat parse the same text differently (only a Page draws live values), so they are kept apart.
+        let cacheKey = (filters ? "P\u{1}" + text : text) as NSString
+        if keep, let known = Self.parsedTexts.object(forKey: cacheKey) {
+            blocks = known.blocks; charts = known.charts; buttons = known.buttons; lives = known.lives
             return
         }
         // Each chart block that reads as a chart is swapped for a marker paragraph before the Markdown is parsed.
@@ -40,6 +47,17 @@ struct MarkdownText: View {
             }
             for (range, index) in pieces.reversed() { source = (source as NSString).replacingCharacters(in: range, with: "\n\nKODEBOTSCHART\(index)\n\n") }
         }
+        var read: [LiveSpec] = []
+        if filters, source.contains("```live") {
+            let ns = source as NSString
+            var pieces: [(NSRange, Int)] = []
+            for m in LiveSpec.pattern.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+                guard let spec = LiveSpec.read(ns.substring(with: m.range(at: 1))) else { continue }
+                pieces.append((m.range, read.count)); read.append(spec)
+            }
+            for (range, index) in pieces.reversed() { source = (source as NSString).replacingCharacters(in: range, with: "\n\nKODEBOTSLIVE\(index)\n\n") }
+        }
+        lives = read
         var pressed: [PageButtonSpec] = []
         if source.contains("```button") {
             let ns = source as NSString
@@ -53,7 +71,7 @@ struct MarkdownText: View {
         blocks = Self.parse(source)
         charts = found
         buttons = pressed
-        if keep { Self.parsedTexts.setObject(Parsed(blocks, charts, buttons), forKey: text as NSString) }
+        if keep { Self.parsedTexts.setObject(Parsed(blocks, charts, buttons, lives), forKey: cacheKey) }
     }
 
     private static let buttonPattern = try! NSRegularExpression(pattern: "```button[ \\t]*\\n([\\s\\S]*?)\\n```")
@@ -61,6 +79,12 @@ struct MarkdownText: View {
     private func buttonIndex(_ block: Block) -> Int? {
         let plain = String(block.text.characters)
         guard plain.hasPrefix("KODEBOTSBUTTON"), let n = Int(plain.dropFirst(14)), n < buttons.count else { return nil }
+        return n
+    }
+
+    private func liveIndex(_ block: Block) -> Int? {
+        let plain = String(block.text.characters)
+        guard plain.hasPrefix("KODEBOTSLIVE"), let n = Int(plain.dropFirst(12)), n < lives.count else { return nil }
         return n
     }
 
@@ -100,7 +124,9 @@ struct MarkdownText: View {
                 case .table:
                     TableBlock(rows: block.rows, alignments: block.alignments, filterable: filters)
                 case .paragraph:
-                    if let n = chartIndex(block) { ChartBlock(spec: charts[n]) } else if let n = buttonIndex(block) {
+                    if let n = chartIndex(block) { ChartBlock(spec: charts[n]) } else if let n = liveIndex(block) {
+                        LiveRow(spec: lives[n], shown: liveShown.flatMap { n < $0.count ? $0[n] : nil })
+                    } else if let n = buttonIndex(block) {
                         if let onButton {
                             Button { onButton(buttons[n]) } label: { Label(buttons[n].label, systemImage: "play.fill") }
                                 .buttonStyle(PillButtonStyle(kind: .primary)).padding(.vertical, 2)
@@ -336,6 +362,115 @@ struct PageButtonSpec: Hashable, Identifiable {
 
     /// The arguments as the object to send.
     var argumentsObject: [String: Any] { (try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any]) ?? [:] }
+}
+
+/// A live value on a Page: a ```live block (see web/src/page-button.ts). `value` is what was saved with the Page.
+struct LiveSpec: Hashable {
+    let label: String, connector: String, tool: String, arguments: String, path: String, value: String
+
+    static let pattern = try! NSRegularExpression(pattern: "```live[ \\t]*\\n([\\s\\S]*?)\\n```")
+
+    static func read(_ json: String) -> LiveSpec? {
+        guard let data = json.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        func text(_ key: String, _ max: Int) -> String { String(((object[key] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(max)) }
+        let label = text("label", 60), connector = text("connector", 200), tool = text("tool", 200), path = text("path", 120)
+        guard !label.isEmpty, !connector.isEmpty, !tool.isEmpty else { return nil }
+        guard path.isEmpty || path.range(of: "^[A-Za-z0-9_.\\- ]+$", options: .regularExpression) != nil else { return nil }
+        let args: [String: Any]
+        if let given = object["arguments"] { guard let dict = given as? [String: Any] else { return nil }; args = dict } else { args = [:] }
+        guard let compact = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let arguments = String(data: compact, encoding: .utf8), arguments.utf16.count <= PageButtonSpec.maxCall else { return nil }
+        var saved = ""
+        if let s = object["value"] as? String { saved = s } else if let n = object["value"] as? NSNumber, !(object["value"] is Bool) { saved = n.stringValue }
+        return LiveSpec(label: label, connector: connector, tool: tool, arguments: arguments, path: path, value: oneLine(saved))
+    }
+
+    /// Every live value a Page holds, in order: the same list the Page's text is drawn from.
+    static func all(in content: String) -> [LiveSpec] {
+        guard content.contains("```live") else { return [] }
+        let ns = content as NSString
+        return pattern.matches(in: content, range: NSRange(location: 0, length: ns.length)).compactMap { read(ns.substring(with: $0.range(at: 1))) }
+    }
+
+    /// What a Page reads live, as one string: a choice made for a Page holds only while this stays the same.
+    static func fingerprint(_ lives: [LiveSpec]) -> String {
+        lives.map { $0.connector.lowercased() + "\n" + $0.tool + "\n" + $0.arguments }.sorted().joined(separator: "\n\n")
+    }
+
+    /// One plain line, at most 60 characters: an app's answer is text from outside.
+    static func oneLine(_ s: String) -> String {
+        let flat = s.unicodeScalars.map { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format ? " " : String($0) }.joined()
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return flat.count > 60 ? String(flat.prefix(59)) + "…" : flat
+    }
+}
+
+/// What a live value shows now: the app's answer, or why its saved value stays.
+struct LiveShown: Decodable, Hashable {
+    var value: String?
+    var why: String?
+    var reading: Bool?
+    /// From the server: the app has not answered yet.
+    var wait: Bool?
+
+    var reason: String? {
+        switch why {
+        case "missing": "not connected"
+        case "off": "app is off"
+        case "rule": "not always allowed"
+        case "writes": "changes things"
+        case "failed": "no answer"
+        case "path": "nothing at that place"
+        case "many": "too many"
+        default: nil
+        }
+    }
+    /// The same reason as a whole sentence, shown on a tap.
+    var explained: String? {
+        switch why {
+        case "missing": "That app is not connected."
+        case "off": "That app is not switched on for this Bot."
+        case "rule": "This is read live only once you have answered “Always allow” for this tool, on the Mac. Ask the Bot to use it once in chat to get the card."
+        case "writes": "The app says this tool changes things there, so a Page never calls it by itself."
+        case "failed": "The app did not answer."
+        case "path": "The app answered, but not with a value at the place this block names."
+        case "many": "A Page reads at most 12 values live."
+        default: nil
+        }
+    }
+}
+
+/// A live value in a Page: a row of one fixed height, so nothing moves when the answer arrives.
+struct LiveRow: View {
+    let spec: LiveSpec
+    let shown: LiveShown?
+    @State private var telling = false
+
+    var body: some View {
+        let live = shown?.value != nil
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(spec.label).font(.callout).foregroundStyle(Theme.text).lineLimit(1)
+                HStack(spacing: 5) {
+                    if live { Circle().fill(Color.green).frame(width: 6, height: 6) }
+                    Text(live ? "Live" : shown?.reading == true ? "Reading…" : shown?.reason.map { "Saved · \($0)" } ?? "Saved")
+                        .font(.small).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+            }
+            .layoutPriority(1)   // the reason is read whole; a long value shrinks first
+            Spacer(minLength: 8)
+            Text((live ? LiveSpec.oneLine(shown?.value ?? "") : spec.value).isEmpty ? "–" : (live ? LiveSpec.oneLine(shown?.value ?? "") : spec.value))
+                .font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.6)
+                .frame(minWidth: 56, alignment: .trailing)
+        }
+        .padding(.horizontal, 14).frame(height: 62)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { if !live, shown?.explained != nil { telling = true } }
+        .alert("Showing the saved value", isPresented: $telling) { Button("OK", role: .cancel) {} } message: { Text(shown?.explained ?? "") }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(!live && shown?.explained != nil ? "Says why the saved value is shown" : "")
+    }
 }
 
 struct ChartSpec: Decodable {

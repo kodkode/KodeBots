@@ -46,3 +46,46 @@ const ordered = (v: unknown): unknown =>
       : v;
 /** One call, the same whatever the order of its keys: what was shown to the person is compared with what the Page holds. */
 export const callKey = (connector: string, tool: string, args: unknown) => `${connector.trim().toLowerCase()}\n${tool.trim()}\n${JSON.stringify(ordered(args ?? {}))}`;
+
+// A live value on a Page: a ```live block holding
+//   {"label": "...", "connector": "...", "tool": "...", "arguments": {}, "path": "issues.length", "value": "12"}
+// `value` is what the Bot saw when it wrote the Page: it is what a Page shows until its reader chooses "Allow live
+// data", and all that a shared link or a group chat ever shows. Read live, the tool's answer replaces it on screen
+// only; nothing is written back into the Page. `path` picks one field from a JSON answer.
+export type LiveValue = { label: string; connector: string; tool: string; arguments: Record<string, unknown>; path: string; value: string };
+
+/** The most live values one Page reads; further blocks keep their saved value. */
+export const MAX_LIVE = 12;
+
+export function readLive(json: string): LiveValue | null {
+  try {
+    const v = JSON.parse(json);
+    const connector = text(v?.connector, 200), tool = text(v?.tool, 200), label = text(v?.label, 60);
+    if (!connector || !tool || !label) return null;
+    const args = v.arguments === undefined ? {} : v.arguments;
+    if (!args || typeof args !== "object" || Array.isArray(args) || JSON.stringify(args).length > MAX_CALL) return null;
+    const path = text(v?.path, 120);
+    if (path && !/^[\w.\- ]+$/.test(path)) return null;
+    const saved = typeof v?.value === "number" || typeof v?.value === "string" ? oneLine(String(v.value)) : "";
+    return { label, connector, tool, arguments: args, path, value: saved };
+  } catch { return null; }
+}
+
+/** Every live value a Page's Markdown holds, in order. */
+export function livesIn(content: string): LiveValue[] {
+  const found: LiveValue[] = [];
+  for (const m of content.matchAll(/```live[ \t]*\n([\s\S]*?)\n```/g)) {
+    const v = readLive(m[1]);
+    if (v) found.push(v);
+  }
+  return found;
+}
+
+/** A value as it is shown: one plain line, at most 60 characters. An app's answer is text from outside. */
+export function oneLine(s: string): string {
+  const flat = s.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+/g, " ").replace(/\s+/g, " ").trim();
+  return flat.length > 60 ? flat.slice(0, 59) + "…" : flat;
+}
+
+/** What a Page reads live, as one string: a choice made for a Page holds only while this stays the same. */
+export const liveFingerprint = (lives: LiveValue[]) => lives.map((v) => callKey(v.connector, v.tool, v.arguments)).sort().join("\n\n");

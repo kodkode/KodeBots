@@ -300,6 +300,12 @@ final class AppModel: ObservableObject {
         } catch { report(error); return nil }
     }
 
+    /// One request that only reads, sent by itself (a Page's live values): no error is shown and nothing is reloaded.
+    func quietly<T: Decodable & Sendable>(_ path: String, _ body: [String: Any], as type: T.Type) async -> T? {
+        guard let client else { return nil }
+        return try? await client.send("POST", "/m/api" + path, body: body, as: type)
+    }
+
     /// A Bot as a template to share, as text: its job, look and routines, never its memory, chats or logins.
     func template(_ botId: String) async -> String? {
         guard let client else { return nil }

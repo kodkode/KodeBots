@@ -1,8 +1,8 @@
-import { memo, useState, useEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, memo, useContext, useState, useEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chartSvg, readChart } from "./chart.ts";
-import { readButton, type PageButton } from "./page-button.ts";
+import { callKey, readButton, readLive, type LiveValue, type PageButton } from "./page-button.ts";
 import type { Bot } from "./api.ts";
 
 // Avatars in the style the reference app uses: a flat shape in the Bot's colour with two tilted white
@@ -194,6 +194,10 @@ function mdComponents(filters: boolean, onButton?: (b: PageButton) => void): Com
             const spec = readChart(String(code.children?.[0]?.value ?? ""));
             if (spec) return <figure className="md-chart" dangerouslySetInnerHTML={{ __html: chartSvg(spec, "var(--text)", "var(--line)") }} />;
           }
+          if (filters && code?.properties?.className?.includes?.("language-live")) {
+            const v = readLive(String(code.children?.[0]?.value ?? ""));
+            if (v) return <LiveTile v={v} />;
+          }
           if (onButton && code?.properties?.className?.includes?.("language-button")) {
             const b = readButton(String(code.children?.[0]?.value ?? ""));
             if (b) return <p className="page-button"><button className="primary" onClick={() => onButton(b)}><Icon name="play" size={12} /> {b.label}</button></p>;
@@ -203,6 +207,32 @@ function mdComponents(filters: boolean, onButton?: (b: PageButton) => void): Com
         img: ({ src, alt }) => <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer noopener">[image: {alt || "open"}]</a>,
         a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
   };
+}
+
+/** What a Page's live values show now, by `liveKey`. Absent (a chat, a Page whose reader keeps the snapshot): the saved values. */
+export type LiveShown = { value?: string; why?: string; reading?: boolean };
+export const LiveContext = createContext<Map<string, LiveShown> | null>(null);
+export const liveKey = (v: LiveValue) => `${callKey(v.connector, v.tool, v.arguments)}\n${v.path}`;
+const LIVE_WHY: Record<string, [string, string]> = {
+  missing: ["not connected", "That app is not connected."],
+  off: ["app is off", "That app is not switched on for this Bot."],
+  rule: ["not always allowed", "This is read live only once you have answered \"Always allow\" for this tool, on the Mac. Ask the Bot to use it once in chat to get the card."],
+  writes: ["changes things", "The app says this tool changes things there, so a Page never calls it by itself."],
+  failed: ["no answer", "The app did not answer."],
+  path: ["nothing at that place", "The app answered, but not with a value at the place this block names."],
+  many: ["too many", "A Page reads at most 12 values live."],
+};
+/** A live value: a tile of one fixed size, so nothing on the Page moves when the answer arrives. */
+function LiveTile({ v }: { v: LiveValue }) {
+  const shown = useContext(LiveContext)?.get(liveKey(v));
+  const live = shown?.value !== undefined, why = shown?.why ? LIVE_WHY[shown.why] : undefined;
+  return (
+    <div className={"page-live" + (live ? " on" : "")} title={`${v.connector} · ${v.tool}${why ? `. ${why[1]}` : ""}`}>
+      <span className="live-label">{v.label}</span>
+      <span className="live-value">{(live ? shown!.value : v.value) || "–"}</span>
+      <span className="live-state">{live ? "Live" : shown?.reading ? "Reading…" : why ? `Saved · ${why[0]}` : "Saved"}</span>
+    </div>
+  );
 }
 
 /** A Page's table with more than six rows gets a box that shows only the rows containing what is typed. */

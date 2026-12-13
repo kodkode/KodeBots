@@ -258,6 +258,78 @@ card before you answer (OpenRouter prices some models per picture and others per
 Left out on purpose, on the owner's word (December 12): CarPlay and an iPad layout ("maybe in the future"), and
 voice chat (below).
 
+Built (December 13, Grok Bot features, round 12), in the Mac interface and the iPhone app alike:
+- Live values on a Page, as in Grok Bot ("numbers that update from your connected apps when someone opens the
+  page"). Ask the Bot for it; it writes a ```live block holding a label, the app's name, a tool, its arguments, the
+  place of one field in the answer if needed (`path`, such as `issues.length`), and the value as it was when the
+  Page was written (`web/src/page-button.ts`; the iPhone reads the same block in `Design/Markdown.swift`).
+  - Opening such a Page asks once, at the bottom: "Allow live data" or "Keep snapshot" (Grok Bot's two words). Until
+    you choose, and with "Keep snapshot", the Page shows the values saved with it. The choice is kept per Page on
+    that device and is asked again when the Page is rewritten to read something else. It can be changed later:
+    "Live data: on/off" in the Page's toolbar on the Mac, "Read live data" / "Show saved values" in its menu on
+    the iPhone.
+  - That choice is not what protects you. A Page is written by a Bot, with no card, possibly in a run that outside
+    text started, and these reads happen just by opening the Page. So the server decides (`server/live.ts`): a value
+    is read only through a tool you have already answered "Always allow" for, for that Bot, in an app that is
+    switched on for it, and never through a tool the app says changes things. A Page can therefore read nothing its
+    Bot could not already read by itself in chat. Every other value keeps its saved value, with the reason in small
+    grey words under it: "not always allowed", "changes things", "not connected", "app is off", "no answer",
+    "nothing at that place", "too many". Hover over the tile on the Mac, or tap the row on the iPhone, for the
+    whole sentence.
+  - An app's answer is text from outside. It is shown as one plain line of at most 60 characters, never as
+    Markdown, never given to a model, and never written back into the Page (the saved value stays what the Bot
+    wrote until the Bot writes the Page again).
+  - Each value sits in a tile of one fixed size, so nothing on the Page moves when answers arrive. Values from a
+    quick app show at once; a slow app's tile keeps saying "Reading…" and fills in when the app answers, for up to
+    15 seconds, then says "no answer". Several values that read the same call make one call, answers are kept for
+    a minute, and an app that answered late is not marked as broken.
+  - After a Page button's call the live values are read again, past the kept answers, so a button can change a
+    number on the Page, as in Grok Bot.
+  - A Page shared by link shows the saved values, makes no call, and holds nothing of the call. At most 12 values
+    per Page are read live.
+  - The iPhone may read live values (`pages.live` in `server/phone-policy.ts`): it only reads through "always
+    allow" answers that were given on the Mac.
+  - `page_save`'s description changed to teach the Bot the new block, so each Bot starts a new conversation at its
+    next message (memory carries over).
+- "Open" on the chat step that wrote a Page now opens that Page, in both apps. Before, the Mac opened the list of
+  Pages and the iPhone had no link there. If the Page was renamed or deleted since, the Mac opens the list and the
+  iPhone shows no link.
+
+Different from Grok Bot in round 12: only the text of xAI's "Pages" page was seen, which names the two choices and
+says a shared link or a group chat "shows the values saved with it". How Grok Bot decides what a Page may read was
+not seen; here it needs an earlier "Always allow", so a Bot must have used the tool once in chat, with that answer
+on the Mac, before a Page reads it. That is stricter and one step more. Here a Page is opened from its Bot only; a
+group chat has no link to a Page, so there is nothing to show there.
+
+Tested in round 12, on the test copy with the mock model and a small test app of mine:
+- The Bot saved a Page with nine live values and a button. Through the route: the three values with a standing
+  permission and a right place came back ("7", "3", "Dana"); the app's hostile line came back as one capped line;
+  the value with no "always allow", the one whose tool changes things, the one naming an app that is not
+  connected, and the one with a wrong place came back with their reasons; the test app's log showed two calls for
+  the four values that were read and none for the others. A second read came from the kept answers (no call);
+  two forced reads in a row made one more call each tool, not two.
+- With the app switched off for the Bot every value said "app is off" and no call was made; switched on again, the
+  values came back.
+- A value whose tool answers after 20 seconds: the other values came back in about a second, that one after 15
+  seconds as "no answer", one call was made for it, and the app still showed as connected.
+- The shared-link page showed the saved values, none of the tool names, places or arguments, and made no call.
+- Mac: the question at the bottom with both choices; "Allow live data" swapped the values in with no tile moving;
+  the reasons under the others, the whole sentence on hover; the button's call raised the number on the Page;
+  after the Bot rewrote the Page to read one more tool the question came back; the slow value kept "Reading…"
+  while the others were live; "Live data: off" brought the saved values back. "Open" on the chat step opened the
+  Page.
+- iPhone simulator: the same question, live rows, reasons shown whole, the sentence on a tap, the button's call
+  raising the number, the choice remembered after the app was closed and opened again, the question again after
+  the rewrite, the slow value reading while the others were live and then "no answer". "Open “Live test”" under
+  the chat step opened the Page.
+- Security check: three checks were added (what a Page may read live and that the rest makes no call; one plain
+  capped line, the Page unchanged, a phone can read; a shared Page shows the saved value and nothing of the call).
+  The full run had not finished when this was committed; see the next commit for its result.
+
+Not tested in round 12: a real model writing the block from an ordinary sentence, a real connected app (Linear,
+Gmail), reading through the tunnel away from home, the Mac in the light theme and the iPhone in dark, and more
+than 12 values on one Page.
+
 Built (December 13, Grok Bot features, round 11), in the Mac interface and the iPhone app alike:
 - A button on a Page can make one call in a connected app, as in Grok Bot ("a button that files this as a Linear
   issue"). Ask the Bot for it; it writes a ```button block holding the app's name, the tool and fixed arguments
@@ -286,9 +358,8 @@ Built (December 13, Grok Bot features, round 11), in the Mac interface and the i
 
 Different from Grok Bot in round 11: there, a button that acts in a connected app can also update a value on the
 Page once the call succeeds, and a Page can read live numbers from connected apps when it is opened ("Allow live
-data"). Neither is built: a Page here changes only when its Bot rewrites it. Grok Bot's buttons do not work in a
-group chat; here a Page's buttons work in the Bot's own Pages view, and whether a Page opened from a group chat
-shows them was not looked at.
+data"). Neither was built in round 11; both came in round 12, above. Grok Bot's buttons do not work in a group
+chat; here a Page is opened from its Bot only, and a group chat has no link to a Page.
 
 Tested in round 11, on the test copy with the mock model and a small test app of mine:
 - The Bot saved a Page with six button blocks. Five became buttons in both apps; the one with 1,100 characters of

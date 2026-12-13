@@ -377,3 +377,15 @@ button, and a question in the app's own dialog (Mac) or a full-height sheet (iPh
 "App", "Does" and "With" and the arguments in the grey code box used by approval cards. Run and Cancel keep
 Grok Bot's words. The whole dialog scrolls rather than the box, so Run comes after the last argument. The words
 "isn't connected" follow Grok Bot's example.
+
+Sixteenth pass (2026-12-13): live values on a Page
+
+Seen for this pass: the text of xAI's "Pages" page only (a Page can hold "numbers that update from your connected
+apps when someone opens the page"; the reader chooses "Allow live data" or "Keep snapshot"; a shared link or a
+group chat "shows the values saved with it"; a button's call can update a value). No screenshot of a live value or
+of the question was seen, so the look is ours. A live value is a small tile (Mac, two beside each other in the
+side pane) or a full-width row (iPhone) of one fixed size: label, the value in the heavier weight, and one small
+grey line that says "Live" with a green dot, "Reading…", or "Saved" with the reason. The size never changes, so
+an answer arriving moves nothing. The question is a bar that stays at the bottom of the Page, with the two
+choices in Grok Bot's words, the filled pill for "Allow live data". "Open" under the chat step that wrote a Page
+is the same outlined pill as other links on the iPhone, with a document mark.

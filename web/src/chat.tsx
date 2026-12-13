@@ -42,7 +42,7 @@ const stepLabel = (i: Item) =>
   i.kind === "thinking" ? "Thought" : i.kind === "approval" ? decidedLabel(i.data)
     : i.data.status === "running" ? "Working" : i.data.status === "error" ? "Did not finish" : TOOL_LABEL[i.data.tool] ?? i.data.tool;
 
-type StepProps = { steps: Item[]; bot: Bot; onError: (m: string) => void; openPages: () => void };
+type StepProps = { steps: Item[]; bot: Bot; onError: (m: string) => void; /** Opens the Page of that title, or the list of Pages. */ openPages: (title?: string) => void };
 /** Drawn again only when one of its steps changed: the list of steps is rebuilt whenever any message arrives. */
 export const StepGroup = memo(StepGroupView, (a, b) => a.bot.id === b.bot.id && a.onError === b.onError && a.openPages === b.openPages
   && a.steps.length === b.steps.length && a.steps.every((st, i) => st === b.steps[i]));
@@ -62,7 +62,7 @@ function StepGroupView({ steps, bot, onError, openPages }: StepProps) {
           <button className="stepfold-head" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Hide the steps" : "Show the steps"}>
             <span className="stepfold-count">{steps.length} steps</span><span className="stepfold-outline">{outline}</span>
           </button>
-          {pages.map((pg) => <button key={pg.id} className="link" onClick={openPages}>Open {pg.data.summary || "the Page"}</button>)}
+          {pages.map((pg) => <button key={pg.id} className="link" onClick={() => openPages(pg.data.summary)}>Open {pg.data.summary || "the Page"}</button>)}
         </div>
         {open && <div className="stepfold-body">{steps.map((st) => <ItemView key={st.id} item={st} bot={bot} onError={onError} openPages={openPages} />)}</div>}
       </div>
@@ -250,7 +250,7 @@ function Quote({ to }: { to: { id: string; who: string; text: string } }) {
 }
 
 type ItemProps = {
-  item: Item; bot: Bot; onError: (m: string) => void; openPages: () => void;
+  item: Item; bot: Bot; onError: (m: string) => void; openPages: (title?: string) => void;
   /** Show the react bar (and Reply, with onReply) on chat messages. */
   actions?: boolean; onReply?: (item: Item) => void;
 };
@@ -294,7 +294,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
           <summary>
             <span>{d.status === "running" ? "Working" : d.status === "error" ? "Did not finish" : TOOL_LABEL[d.tool] ?? d.tool}</span>
             {d.summary && <code>{d.summary}</code>}
-            {d.tool === "page_save" && d.status === "done" && <button className="link" onClick={(e) => { e.preventDefault(); openPages(); }}>Open</button>}
+            {d.tool === "page_save" && d.status === "done" && <button className="link" onClick={(e) => { e.preventDefault(); openPages(d.summary); }}>Open</button>}
           </summary>
           {d.output && <pre>{d.output}</pre>}
         </details>
@@ -596,7 +596,7 @@ function Writing({ bot, waiting }: { bot: Bot; waiting: boolean }) {
 
 /** The messages of a Bot's own chat. Typing in the message box does not redraw it. */
 const Transcript = memo(function Transcript({ bot, items, onError, openPages, onReply }: {
-  bot: Bot; items: Item[]; onError: (m: string) => void; openPages: () => void; onReply: (item: Item) => void;
+  bot: Bot; items: Item[]; onError: (m: string) => void; openPages: (title?: string) => void; onReply: (item: Item) => void;
 }) {
   const entries = useMemo(() => withSteps(items), [items]);
   let lastTs = 0;
@@ -616,10 +616,11 @@ const Transcript = memo(function Transcript({ bot, items, onError, openPages, on
   );
 }, (a, b) => a.items === b.items && a.bot.id === b.bot.id && a.onError === b.onError && a.openPages === b.openPages && a.onReply === b.onReply);
 
-export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, focus, onFocused, loadEarlier, loadAll }: {
+export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, focus, onFocused, loadEarlier, loadAll, openPage }: {
   bot: Bot; detail: Detail; state: State;
   panel: PanelTab | null; setPanel: (p: PanelTab | null) => void; onError: (m: string) => void; refresh: () => Promise<void>;
   focus?: string | null; onFocused?: () => void; loadEarlier: () => Promise<boolean>; loadAll: () => Promise<void>;
+  /** Opens one of this Bot's Pages beside the chat. */ openPage?: (pageId: string) => void;
 }) {
   // The message the next one answers, if any.
   const [replyTo, setReplyTo] = useState<Item | null>(null);
@@ -648,7 +649,13 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
     }
   };
 
-  const openPages = useCallback(() => setPanel("pages"), [setPanel]);
+  // "Open" on the step that wrote a Page opens that Page, as in Grok Bot; the list when it is gone or renamed.
+  const pagesNow = useRef(detail.pages); pagesNow.current = detail.pages;
+  const openPages = useCallback((title?: string) => {
+    const wanted = typeof title === "string" ? title.trim().toLowerCase() : "";
+    const page = wanted ? pagesNow.current.find((p) => p.title.trim().toLowerCase() === wanted) : undefined;
+    if (page && openPage) openPage(page.id); else setPanel("pages");
+  }, [setPanel, openPage]);
   const onReply = useCallback((it: Item) => { setReplyTo(it); input.current?.focus(); }, []);
   const waiting = useMemo(() => detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending"), [detail.items]);
 

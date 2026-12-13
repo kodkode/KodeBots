@@ -479,6 +479,7 @@ struct ItemRow: View {
             TraceRow(label: item.status == "running" ? "Working" : item.status == "error" ? "Did not finish" : (toolLabels[item.tool ?? ""] ?? item.tool ?? ""),
                      detail: item.summary, failed: item.status == "error", body: item.output, cut: item.outputTruncated)
             if !item.pics.isEmpty { PictureStrip(paths: item.pics) }
+            PageOpenLink(item: item, bot: bot)
         case "approval":
             if item.status == "pending" { if item.draft.isEmpty { ApprovalCard(item: item) } else { DraftCard(item: item) } } else {
                 HStack(spacing: 5) {
@@ -638,9 +639,31 @@ struct StepsRow: View {
                 .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 2).padding(.leading, 4) }
             } else {
                 ForEach(steps.filter { $0.kind == "tool" && ($0.status == "running" || $0.status == "error") }) { ItemRow(item: $0, bot: bot) }
+                // A Page written in these steps: one link each, for its last writing.
+                ForEach(steps.enumerated().filter { n, st in st.tool == "page_save" && st.status == "done" && !steps[(n + 1)...].contains { $0.tool == "page_save" && $0.summary == st.summary } }.map(\.element)) {
+                    PageOpenLink(item: $0, bot: bot)
+                }
                 let pics = steps.flatMap { $0.kind == "tool" ? $0.pics : [] }
                 if !pics.isEmpty { PictureStrip(paths: pics) }
             }
+        }
+    }
+}
+
+/// Under the step that wrote a Page: a link that opens that Page, as in Grok Bot. Not in a group chat, where a
+/// Page's buttons and live values have no place; and not once the Page is gone or renamed.
+struct PageOpenLink: View {
+    @EnvironmentObject private var model: AppModel
+    let item: ChatItem
+    let bot: Bot?
+
+    var body: some View {
+        if item.kind == "tool", item.tool == "page_save", item.status == "done", item.groupId.isEmpty, let bot, let title = item.summary,
+           let ref = model.extras[bot.id]?.pages.first(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame }) {
+            NavigationLink(value: Route.page(bot: bot.id, id: ref.id)) {
+                Label("Open “\(ref.title)”", systemImage: "doc.text").font(.small).lineLimit(1)
+            }
+            .buttonStyle(PillButtonStyle(kind: .outlined)).padding(.leading, 4)
         }
     }
 }

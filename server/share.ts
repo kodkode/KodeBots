@@ -6,6 +6,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { get, run } from "./db.ts";
 import { chartSvg, readChart } from "../web/src/chart.ts";
+import { readLive } from "../web/src/page-button.ts";
 
 // A Page shared by link (as in Grok Bot): anyone with the link can read it, through the Mac's tunnel, while the
 // person keeps sharing it. Only the person makes or stops a link; no Bot has a tool for it.
@@ -35,7 +36,10 @@ pre { padding: 12px; overflow-x: auto; } code { padding: 1px 4px; } pre code { p
 table { border-collapse: collapse; margin: 12px 0; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; } th { background: var(--code); }
 blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
-figure { margin: 14px 0; } footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+figure { margin: 14px 0; }
+.live { display: inline-flex; flex-direction: column; gap: 2px; min-width: 150px; max-width: 100%; padding: 10px 14px; margin: 4px 10px 10px 0; border: 1px solid var(--line); border-radius: 14px; vertical-align: top; }
+.live-label { color: var(--muted); font-size: 13px; } .live-value { font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
+footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
 `;
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -54,6 +58,11 @@ function render(title: string, content: string, updated: number): string {
         }
         // A Page's buttons are its owner's: a reader of the link is shown none.
         if (code?.properties?.className?.includes?.("language-button")) return null;
+        // A live value shows what was saved with the Page: a reader of the link reads nothing from any app.
+        if (code?.properties?.className?.includes?.("language-live")) {
+          const v = readLive(String(code.children?.[0]?.value ?? ""));
+          if (v) return h("div", { className: "live" }, h("span", { className: "live-label" }, v.label), h("span", { className: "live-value" }, v.value || "–"));
+        }
         return h("pre", null, children);
       },
     } as any,

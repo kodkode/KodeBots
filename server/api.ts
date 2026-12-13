@@ -24,6 +24,7 @@ import { resolveInWorkspace } from "./sandbox.ts";
 import { describeSchedule, nextRun, scheduleSchema, validZone } from "./schedule.ts";
 import { rescheduleBot, runRoutine, zoneOf, type Routine } from "./scheduler.ts";
 import { buttonsIn, callKey, isCall } from "../web/src/page-button.ts";
+import { liveValues } from "./live.ts";
 import { triggerOf } from "./hooks.ts";
 import { addWatch, cleanWatch, describeWatch, firstLook, plannedWatch, resumed, sameTarget, testRun, watchOf, watchStatus } from "./watch.ts";
 import { shareToken, stopSharing } from "./share.ts";
@@ -664,6 +665,15 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     if (!r) throw new HttpError(404, `${bot?.name.trim() ?? "This Bot"} has no routine with that name any more.`);
     void runRoutine(r);
     return { started: r.name };
+  }],
+  // The Page's live values (server/live.ts). The server reads the Page itself and takes no call from the body; each
+  // value is read only through a tool the person already lets that Bot always use. The answers come back in the
+  // order of the Page's blocks, with the Page's own stamp: an app holding an older copy of the Page drops them.
+  ["pages.live", "POST", /^\/api\/pages\/([\w-]+)\/live$/, async (m, req) => {
+    const page = get<{ id: string; bot_id: string; content: string; updated: number }>("SELECT id, bot_id, content, updated FROM pages WHERE id = ?", m[1]);
+    if (!page) throw new HttpError(404, "no such Page");
+    const fresh = ((await body(req)) as any)?.fresh === true;
+    return { updated: page.updated, values: await liveValues(page, fresh) };
   }],
   // A button on a Page that makes one call in a connected app. The person was shown the app, the tool and every
   // argument and chose Run: that is their "allow once", so no model takes part and no standing permission is read

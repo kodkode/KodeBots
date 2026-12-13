@@ -750,4 +750,12 @@ button.as-text { border: 0; background: none; padding: 0; text-align: left; font
 /* Never its own scroll box: the dialog scrolls, so Run comes only after every argument has passed by. */
 .call-args { max-height: none; overflow: visible; flex-shrink: 0; margin: 4px 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* What a Page button did: pinned to the bottom of the pane, after the Page, so no button moves under the pointer. */
-.page-result { position: sticky; bottom: 10px; margin-top: 12px; max-height: 6.5em; overflow: hidden; box-shadow: var(--shadow); cursor: default; }
+.page-result { position: sticky; bottom: 10px; margin-top: 12px; flex-shrink: 0; max-height: 6.5em; overflow: hidden; box-shadow: var(--shadow); cursor: default; }
+/* A live value on a Page: a tile of one fixed size, so nothing moves when the answer arrives. Tiles in a row flow. */
+.page-live { display: inline-flex; flex-direction: column; gap: 1px; width: 168px; height: 86px; box-sizing: border-box; padding: 10px 13px; margin: 4px 10px 8px 0; border: 1px solid var(--line); border-radius: 14px; vertical-align: top; overflow: hidden; }
+.page-live .live-label { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page-live .live-value { font-size: 21px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page-live .live-state { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: auto; }
+.page-live.on .live-state::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #35b46a; margin-right: 5px; vertical-align: 1px; }
+.live-ask { max-height: none; } .live-ask .row { gap: 8px; }
+@media print { .live-ask, .page-result { display: none; } }

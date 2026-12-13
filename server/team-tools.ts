@@ -68,7 +68,14 @@ export const TEAM_TOOLS = [
       "\"arguments\":{\"title\":\"Follow up\"}} (the connector's name, the tool's exact name, arguments matching its " +
       "schema, under 1000 characters). Before each press the user is shown the connector, the tool and every " +
       "argument, and confirms; no model takes part, so everything the call needs must be in the arguments. " +
-      "Add a button only when the user asks for one.",
+      "Add a button only when the user asks for one. A Page can show a value that is read live from one of your " +
+      "connectors each time the user opens it: a fenced code block with the language `live` and JSON like " +
+      "{\"label\":\"Open issues\",\"connector\":\"Linear\",\"tool\":\"list_issues\",\"arguments\":{\"state\":\"open\"}," +
+      "\"path\":\"issues.length\",\"value\":\"12\"}. `value` is what you saw when you wrote the Page; it is shown until the " +
+      "user allows live data, and to anyone reading a shared link. `path` (optional) picks one field of a JSON " +
+      "answer: names and list positions joined by dots, `length` for a count; without it the whole answer is the " +
+      "value, cut to one short line. Only a tool that just reads, and that the user has already answered \"Always " +
+      "allow\" for, is read live; any other keeps the saved value. At most 12 per Page.",
     input: z.object({ title: z.string().min(1).max(120), content: z.string().max(200_000).describe("The whole Page in Markdown") }),
     summarize: (i) => i.title,
     run: async (i, ctx) => {
