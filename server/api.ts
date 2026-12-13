@@ -676,7 +676,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     const sent = parse(z.object({ connector: z.string().min(1).max(200), tool: z.string().min(1).max(200), arguments: z.record(z.string(), z.unknown()).default({}) }), await body(req));
     const wanted = callKey(sent.connector, sent.tool, sent.arguments);
     const held = buttonsIn(page.content).filter(isCall).find((b) => callKey(b.connector, b.tool, b.arguments) === wanted);
-    if (!held) throw new HttpError(409, "This Page no longer holds that button. Open the Page again and look at what it does now.");
+    if (!held) throw new HttpError(409, "This Page changed and no longer holds that button. Look at what it does now before pressing again.");
     const bot = botOr404(page.bot_id), name = bot.name.trim();
     const app = connectorsFor(bot.id).find((c) => c.name.toLowerCase() === held.connector.toLowerCase());
     if (!app) {

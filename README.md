@@ -265,8 +265,9 @@ Built (December 13, Grok Bot features, round 11), in the Mac interface and the i
   - Each press asks first, in the app's own dialog (a sheet on the iPhone), and the question is written by the app
     from the block, never from the label: the app, the tool, and every argument. A Page is written by a Bot, and a
     Bot that read a hostile web page could label a button "Refresh" that sends mail; the label cannot hide that.
-    Arguments are at most 1,000 characters so the whole question is on screen, and "Run" sits after the last
-    argument. A bigger block is not a button; it stays visible as text.
+    Arguments are at most 1,000 characters, so the question is read in one screen on the iPhone and in one short
+    scroll on the Mac, and "Run" sits after the last argument, never beside a box that scrolls on its own. A
+    bigger block is not a button; it stays visible as text.
   - No model takes part and nothing is remembered: "Run" is an allow-once for exactly what was shown. The press
     never reads or saves an "always allow".
   - The server (`pages.call` in `server/api.ts`) runs a call only if the Page, read again at that moment, still
@@ -274,9 +275,10 @@ Built (December 13, Grok Bot features, round 11), in the Mac interface and the i
     the Page's Bot. It runs its own copy from the Page, not what the app sent. Otherwise it says why: "Linear
     isn't connected.", "Mailer isn't switched on for EA.", or that the Page no longer holds that button, and then
     the Page is shown again as it is now. A second press while the first is running is refused.
-  - The app's answer shows above the Page for a few seconds (secrets scrubbed, cut at 2,000 characters), and one
-    grey line in the Bot's own chat records the press ("You pressed … : Mailer · send_email was called."). The Bot
-    does not see the answer; ask it to read the app if it should.
+  - The app's answer shows for a few seconds at the bottom of the Page (secrets scrubbed, at most four lines), where
+    it cannot push a button out from under a finger, and one grey line in the Bot's own chat records the press
+    ("You pressed … : Mailer · send_email was called."). The Bot does not see the answer; ask it to read the app
+    if it should.
   - A Page shared by link shows no buttons, as before. The iPhone may press these (it could already allow once).
   - `page_save`'s description changed to teach the Bot the new block, so each Bot starts a new conversation at its
     next message (memory carries over).
@@ -284,7 +286,9 @@ Built (December 13, Grok Bot features, round 11), in the Mac interface and the i
 
 Different from Grok Bot in round 11: there, a button that acts in a connected app can also update a value on the
 Page once the call succeeds, and a Page can read live numbers from connected apps when it is opened ("Allow live
-data"). Neither is built: a Page here changes only when its Bot rewrites it.
+data"). Neither is built: a Page here changes only when its Bot rewrites it. Grok Bot's buttons do not work in a
+group chat; here a Page's buttons work in the Bot's own Pages view, and whether a Page opened from a group chat
+shows them was not looked at.
 
 Tested in round 11, on the test copy with the mock model and a small test app of mine:
 - The Bot saved a Page with six button blocks. Five became buttons in both apps; the one with 1,100 characters of
@@ -298,14 +302,20 @@ Tested in round 11, on the test copy with the mock model and a small test app of
   the routine button asked "Run routine … on Chief of Staff?".
 - iPhone simulator: the sheet with the largest allowed call showed all of it with Run after the last line; Run
   made the call with exactly the Page's arguments (compared with the test app's log); with the Page rewritten on
-  the Mac while the phone still showed the old one, Run was refused with the reason; the Linear button showed
-  "Linear isn't connected."; the routine button still asks in its alert.
+  the Mac while the phone still showed the old one, Run was refused with the reason, and the button, opened again,
+  showed the new recipient; the Linear button showed "Linear isn't connected."; the routine button still asks in
+  its alert. The answer showed at the bottom and no button moved. A second button's sheet, opened right after a
+  press, stayed open past the note's eight seconds. The sheet was also looked at in dark.
+- Mac, the same again on the final build: a call the Page no longer held was refused and the Page reloaded (the
+  dialog then showed the new recipient); the answer showed under the Page; a long label wraps.
 - Security check: 123 checks pass, three of them new (refusals from the Mac and a phone, including an app not
   switched on for that Bot; one press is one call and leaves no standing permission; a shared Page shows no
   button and nothing of what it holds).
 
 Not tested in round 11: a real model writing the block from an ordinary sentence, a real connected app (Linear,
-Gmail), a press through the tunnel away from home, and two presses at the same moment.
+Gmail), a press through the tunnel away from home, two presses at the same moment, and the Mac dialog in the
+light theme. The security check ran before the last three interface fixes (where the answer shows, its timer, the
+reload after a refusal) and one reworded refusal; none of them changes what the server allows.
 
 Built (December 13, Grok Bot features, round 10):
 - A Bot can set up a watch when you ask it in chat (`server/watch-tools.ts`, the `create_watch` tool), as in Grok

@@ -284,12 +284,14 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
   // and every argument, taken from the block itself: the label is the Bot's wording and may say something else.
   const [asking, setAsking] = useState<PageButton | null>(null);
   const [pressing, setPressing] = useState(false);
+  const noteTimer = useRef<number | undefined>(undefined);
   const pressButton = (b: PageButton) => { if (open) setAsking(b); };
   const runButton = () => {
     const b = asking;
     if (!open || !b || pressing) return;
     setPressing(true);
-    const done = (text: string) => { setStarted(text); setTimeout(() => setStarted(""), 8000); };
+    // A newer note is not cleared by an older one's timer.
+    const done = (text: string) => { clearTimeout(noteTimer.current); setStarted(text); noteTimer.current = window.setTimeout(() => setStarted(""), 8000); };
     (isCall(b)
       ? api("POST", `/api/pages/${open.id}/call`, { connector: b.connector, tool: b.tool, arguments: b.arguments })
         .then((r) => done(`Done: ${r.app} · ${r.tool}.${r.result ? ` It answered: ${String(r.result).slice(0, 300)}` : ""}`))
@@ -360,7 +362,6 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
       ) : (
         <>
           <button className="page-title" title="Rename this Page" onClick={() => { const title = prompt("Page name", open.title); if (title?.trim() && title.trim() !== open.title) api("PUT", `/api/pages/${open.id}`, { title: title.trim().slice(0, 200), content: open.content }).then(() => load(open.id)).then(refresh).catch((e) => onError(e.message)); }}>{open.title}</button>
-          {started && <div className="note">{started}</div>}
           {asking && (
             <Modal title={isCall(asking) ? `Call ${asking.connector}?` : "Run this routine?"} onClose={() => { if (!pressing) setAsking(null); }}>
               {isCall(asking) ? (
@@ -390,6 +391,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
             </div>
           )}
           <article ref={article} className={"page-view" + (commenting ? " commenting" : "")} onClickCapture={pickPart}><Md filters onButton={pressButton}>{open.content.replace(/^\s*# (.*)\n?/, (line: string, t: string) => (t.trim() === open.title.trim() ? "" : line))}</Md></article>
+          {started && <div className="note page-result" role="status" onClick={() => setStarted("")}>{started}</div>}
         </>
       )}
     </div>

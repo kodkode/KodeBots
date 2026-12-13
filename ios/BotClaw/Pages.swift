@@ -16,6 +16,7 @@ struct PageView: View {
     /// A button on the Page that was pressed and waits for "Run".
     @State private var pressing: PageButtonSpec?
     @State private var started: String?
+    @State private var noteCount = 0
 
     /// When the Mac says this Page last changed. A Bot may rewrite it while it is open.
     /// Makes the one call a button holds, after "Run" in its sheet. The Mac checks again that the Page still holds it.
@@ -27,9 +28,19 @@ struct PageView: View {
         guard let done else { await load(); return }
         Haptics.done()
         let answer = (done.result ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        withAnimation { started = "Done: \(done.app) · \(done.tool)." + (answer.isEmpty ? "" : " It answered: \(answer.prefix(300))") }
-        try? await Task.sleep(for: .seconds(8))
-        withAnimation { started = nil }
+        note("Done: \(done.app) · \(done.tool)." + (answer.isEmpty ? "" : " It answered: \(answer.prefix(300))"))
+    }
+
+    /// Shows what a button did, over the bottom of the Page so that no button moves under a finger, for a few
+    /// seconds. A newer note is not cleared by an older one's timer.
+    private func note(_ text: String) {
+        noteCount += 1
+        let mine = noteCount
+        withAnimation { started = text }
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            if mine == noteCount { withAnimation { started = nil } }
+        }
     }
 
     private var updated: Double? { model.extras[botId]?.pages.first { $0.id == pageId }?.updated }
@@ -47,15 +58,12 @@ struct PageView: View {
                     if page.content.range(of: #"^\s*# "#, options: .regularExpression) == nil {
                         Text(page.title).font(.system(.title2, weight: .semibold)).foregroundStyle(Theme.text)
                     }
-                    if let started {
-                        Label(started, systemImage: "checkmark.circle").font(.small).foregroundStyle(Theme.muted)
-                    }
                     MarkdownText(page.content, filters: true, onButton: { pressing = $0 }).foregroundStyle(Theme.text).textSelection(.enabled)
                 } else {
                     Text("Loading…").font(.reading).foregroundStyle(Theme.muted)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(18).padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(18).padding(.bottom, started == nil ? 24 : 120)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.bg)
@@ -95,6 +103,16 @@ struct PageView: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if let started, !editing {
+                Label(started, systemImage: "checkmark.circle").font(.small).foregroundStyle(Theme.text).lineLimit(4)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, 14).padding(.bottom, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .onTapGesture { withAnimation { self.started = nil } }
+            }
+        }
         .navigationBarBackButtonHidden(editing)
         .task { await load() }
         // Follow the Bot's rewrites, unless you are in the middle of editing.
@@ -119,9 +137,7 @@ struct PageView: View {
                     struct Started: Decodable { let started: String }
                     guard let done = await model.call("POST", "/pages/\(pageId)/button", ["routine": button.routine], as: Started.self, detailsOf: botId) else { return }
                     Haptics.done()
-                    withAnimation { started = "Started “\(done.started)”. What it finds will show in \(botName)'s chat." }
-                    try? await Task.sleep(for: .seconds(6))
-                    withAnimation { started = nil }
+                    note("Started “\(done.started)”. What it finds will show in \(botName)'s chat.")
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -163,7 +179,7 @@ struct PageCallSheet: View {
                             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     HStack(spacing: 10) {
-                        Button(running ? "Running…" : "Run") { running = true; Task { await run(); dismiss() } }
+                        Button(running ? "Running…" : "Run") { running = true; Task { await run() } }
                             .buttonStyle(PillButtonStyle(kind: .primary)).disabled(running)
                         Button("Cancel") { dismiss() }.buttonStyle(PillButtonStyle(kind: .outlined)).disabled(running)
                     }
