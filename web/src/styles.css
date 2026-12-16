@@ -176,6 +176,8 @@ input[role="switch"]:checked::after { transform: translateX(14px); background: #
 .trace.error summary span { color: var(--danger); }
 .trace.running summary span { animation: pulse 1.2s infinite; }
 .trace pre, .trace-body { margin-top: 6px; color: var(--text); }
+.trace.started { align-self: stretch; }
+.trace.started .msg { margin-top: 6px; font-size: 15px; }
 .trace-body { white-space: pre-wrap; border-left: 2px solid var(--line); padding-left: 10px; color: var(--muted); }
 .decided { align-self: flex-start; font-size: 12.5px; color: var(--muted); padding-left: 4px; display: flex; gap: 6px; align-items: baseline; max-width: 100%; flex-wrap: wrap; }
 .decided > span:first-child { color: var(--text); }

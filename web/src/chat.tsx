@@ -262,6 +262,13 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
   const bar = actions ? <Actions item={item} onReply={onReply} onError={onError} /> : null;
   switch (item.kind) {
     case "user":
+      // A routine or a watch sends the same instructions every run: one line, and a click shows them.
+      if (d.origin === "routine" || (d.origin === "webhook" && d.started === "watch")) return (
+        <details className="trace started" data-item={item.id}>
+          <summary><span>{d.origin === "routine" ? "Routine" : "Watch"} · {d.routineName}</span></summary>
+          <div className="msg user auto">{withMentions(d.text)}</div>
+        </details>
+      );
       return (
         <div className={"msg user" + (d.origin !== "chat" ? " auto" : "") + (d.reaction ? " reacted" : "")} data-item={item.id}>
           {d.origin === "chat" && bar}

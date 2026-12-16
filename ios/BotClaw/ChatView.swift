@@ -70,6 +70,9 @@ struct ChatView: View {
     @State private var typing = false
     @State private var loadingEarlier = false
     @State private var overflows = false
+    /// False until the chat's messages are in and it sits at the latest: until then it is not shown, so opening a
+    /// chat never shows the conversation rolling down to the end.
+    @State private var placed = false
     @State private var attached: [Attachment] = []
     /// The message the next one answers, chosen with Reply in a message's menu.
     @State private var replyTo: ChatItem?
@@ -150,7 +153,11 @@ struct ChatView: View {
                         Color.clear.frame(height: 1).id("end")
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
+                    .opacity(placed ? 1 : 0)
                 }
+                // A chat opens at its latest message, and rows measured late above it do not move what is on screen.
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .sizeChanges)
                 .scrollDismissesKeyboard(.interactively)
                 // Scrolling to the end is only asked for once the conversation is taller than the screen. Asked of a
                 // short one, iOS keeps the request and pushes the whole conversation down when an alert next opens.
@@ -158,7 +165,8 @@ struct ChatView: View {
                     overflows = now
                     if now { proxy.scrollTo("end", anchor: .bottom) }
                 }
-                .onChange(of: items.last?.id) { if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+                // Only a message that arrives while the chat is open slides into view; the first load does not.
+                .onChange(of: items.last?.id) { if overflows && placed { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
                 .onChange(of: model.streaming[botId]) { if overflows { proxy.scrollTo("end", anchor: .bottom) } }
                 // Keep the latest in view when the keyboard comes up, whether for a message or for a sign-in form,
                 // and when photos or files are added above the message field.
@@ -168,7 +176,13 @@ struct ChatView: View {
                 .onChange(of: attached.count + uploading) {
                     Task { try? await Task.sleep(for: .milliseconds(150)); if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
                 }
-                .task { await model.open(botId) }
+                .task {
+                    // Opened before, its messages are already here: show them at once, at the latest, while the
+                    // newest are fetched. Opened for the first time: the same once they have come.
+                    if !items.isEmpty { await place(proxy) }
+                    await model.open(botId)
+                    if !placed { await place(proxy) }
+                }
             }
             // Anything put here from outside (a link, Siri, "Add to chat") lands in the message field.
             .onChange(of: draft) { Drafts.save(Drafts.key(bot: botId), draft) }
@@ -251,6 +265,13 @@ struct ChatView: View {
 }
 
 extension ChatView {
+    /// Lets the rows lay out, puts the latest message in view, then shows the chat.
+    fileprivate func place(_ proxy: ScrollViewProxy) async {
+        try? await Task.sleep(for: .milliseconds(50))
+        if overflows { proxy.scrollTo("end", anchor: .bottom) }
+        withAnimation(.easeOut(duration: 0.18)) { placed = true }
+    }
+
     /// The microphone in the message field: what you say is written into the field, for you to read and send.
     fileprivate func toggleDictation() {
         if dictation.on { dictation.stop(); return }
@@ -447,8 +468,11 @@ struct ItemRow: View {
                         }
                     }
                 }
+            } else if item.origin == "routine" || (item.origin == "webhook" && item.started == "watch") {
+                // A routine or a watch sends the same instructions every run: one line, and a tap shows them.
+                StartedRow(label: "\(item.origin == "routine" ? "Routine" : "Watch") · \(item.routineName ?? "")", text: item.text ?? "")
             } else {
-                // Work that started without you: a routine, a webhook, or another Bot asking.
+                // Work that started without you: a webhook, or another Bot asking.
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.origin == "bot" ? "From \(item.from ?? "a Bot")" : "\(item.origin == "webhook" ? (item.started == "watch" ? "Watch" : "Webhook") : "Routine") · \(item.routineName ?? "")")
                         .font(.tiny).foregroundStyle(Theme.muted)
@@ -665,6 +689,37 @@ struct PageOpenLink: View {
             }
             .buttonStyle(PillButtonStyle(kind: .outlined)).padding(.leading, 4)
         }
+    }
+}
+
+/// What a routine or a watch asked, folded to its name. A tap shows the instructions, in the dashed box that marks
+/// work that started without you.
+struct StartedRow: View {
+    let label: String
+    let text: String
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(.snappy(duration: 0.18)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.trim)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text(label).font(.small).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityHint(open ? "Hides the instructions" : "Shows the instructions")
+            if open {
+                Text(text).font(.reading).foregroundStyle(Theme.text).textSelection(.enabled)
+                    .padding(.horizontal, 13).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.trim.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            }
+        }
+        .padding(.leading, 4)
     }
 }
 
