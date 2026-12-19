@@ -33,15 +33,22 @@ async function restoreCookies(c: BrowserContext) {
   try { await c.addCookies(JSON.parse(fs.readFileSync(COOKIES, "utf8"))); } catch {}
 }
 async function closeContext() {
+  if (closing) return closing;
   const c = ctx;
   if (!c) return;
-  closingOnPurpose = true;
-  await saveCookies(c);
-  await c.close().catch(() => {});
-  closingOnPurpose = false;
-  ctx = null; pages.clear();
+  closing = (async () => {
+    closingOnPurpose = true;
+    await saveCookies(c);
+    await c.close().catch(() => {});
+    closingOnPurpose = false;
+    ctx = null; pages.clear(); lastActive.clear();
+  })().finally(() => { closing = null; });
+  return closing;
 }
 let closingOnPurpose = false;
+// Set while the browser is closing. A Bot that needs it in that moment waits and gets a new one, not a tab
+// in a browser that is going away.
+let closing: Promise<void> | null = null;
 
 // --- Filtering proxy -----------------------------------------------------------------------
 // Chrome is launched with this as its only route out. The proxy resolves each hostname itself, refuses
@@ -132,8 +139,16 @@ let headed = false;
 const pages = new Map<string, Page>();
 const shots = new Map<string, Buffer>();
 const popups = new Map<string, string>();
+// When each Bot's tab was last used, and when the browser as a whole was. The idle sweeper reads these.
+const lastActive = new Map<string, number>();
+let lastUse = 0;
+function touch(botId?: string) {
+  lastUse = Date.now();
+  if (botId) lastActive.set(botId, lastUse);
+}
 
 async function context(): Promise<BrowserContext> {
+  if (closing) await closing;
   if (ctx) return ctx;
   launching ??= (async () => {
     const port = await startProxy();
@@ -152,11 +167,12 @@ async function context(): Promise<BrowserContext> {
     c.setDefaultTimeout(15_000);
     c.setDefaultNavigationTimeout(30_000);
     // If the user closes the visible window themselves, go back to the hidden browser next time.
-    c.on("close", () => { ctx = null; pages.clear(); if (!closingOnPurpose) { headed = false; recording = null; } });
+    c.on("close", () => { ctx = null; pages.clear(); lastActive.clear(); if (!closingOnPurpose) { headed = false; recording = null; } });
     await restoreCookies(c);
     if (recording) await installRecorder(c);
     if (TEST_SITE) await c.route(`https://${TEST_SITE}/**`, (route) => route.fulfill({ contentType: "text/html", body: TEST_PAGE }));
     ctx = c;
+    touch();
     return c;
   })().finally(() => { launching = null; });
   return launching;
@@ -167,6 +183,7 @@ async function context(): Promise<BrowserContext> {
 const crashed = new WeakSet<Page>();
 
 export async function pageFor(botId: string): Promise<Page> {
+  touch(botId);
   const existing = pages.get(botId);
   if (existing && !existing.isClosed() && !crashed.has(existing)) return existing;
   if (existing) { pages.delete(botId); void existing.close().catch(() => {}); }
@@ -182,6 +199,7 @@ export async function pageFor(botId: string): Promise<Page> {
     console.warn(`[browser] ${new Date().toISOString()} tab crashed for Bot ${botId} at ${page.url()}; it will be replaced`);
   });
   pages.set(botId, page);
+  touch(botId);
   return page;
 }
 export function takePopup(botId: string): string | undefined {
@@ -193,6 +211,7 @@ export function takePopup(botId: string): string | undefined {
 export async function capture(botId: string): Promise<void> {
   const page = pages.get(botId);
   if (!page || page.isClosed()) return;
+  touch(botId);
   try { shots.set(botId, await page.screenshot({ type: "jpeg", quality: 55, timeout: 5000 })); } catch {}
 }
 export const screenshot = (botId: string) => shots.get(botId);
@@ -207,15 +226,23 @@ export function browserStatus(botId: string) {
 export async function setHeaded(want: boolean, relaunch = false): Promise<void> {
   if (want === headed && ctx && !relaunch) return;
   const urls = [...pages.entries()].filter(([, p]) => !p.isClosed()).map(([id, p]) => [id, p.url()] as const);
-  await closeContext();
-  headed = want;
-  for (const [id, url] of urls) {
-    const page = await pageFor(id);
-    if (/^https?:/.test(url)) await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => {});
-    await capture(id);
+  switching++;
+  try {
+    await closeContext();
+    headed = want;
+    for (const [id, url] of urls) {
+      const page = await pageFor(id);
+      if (/^https?:/.test(url)) await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => {});
+      await capture(id);
+    }
+    if (want && !urls.length) await context();
+  } finally {
+    switching--;
+    touch();
   }
-  if (want && !urls.length) await context();
 }
+// Above zero while the browser is being relaunched with its tabs, when it briefly has none.
+let switching = 0;
 
 // --- Teach a task --------------------------------------------------------------------------
 // The user demonstrates a workflow in the visible browser while a small script in the page notes each
@@ -279,9 +306,54 @@ export async function closePage(botId: string) {
   shots.delete(botId);
   const page = pages.get(botId);
   pages.delete(botId);
+  lastActive.delete(botId);
   if (page && !page.isClosed()) await page.close().catch(() => {});
 }
 export async function shutdownBrowser() { await closeContext(); }
+
+// --- Closing an idle browser ---------------------------------------------------------------
+// Chrome and every Bot's tab used to stay open for the life of the server, with whatever page a routine
+// left loaded still running. A tab nobody has used for IDLE_MIN minutes is closed, and when none is left
+// the browser itself is closed, so the Chrome process exits. Cookies are saved on that close (closeContext),
+// so sign-ins survive; the next browser tool launches it again.
+// Nothing is closed while the user has the visible window ("Take control"), while a recording is in
+// progress, while a launch is pending, or while any Bot is working.
+const idleMin = Number(process.env.BOTCLAW_BROWSER_IDLE_MIN);
+export const IDLE_MIN = Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 10;
+const IDLE_MS = IDLE_MIN * 60_000;
+
+type Running = { isRunning: (botId: string) => boolean; anyRunning: () => boolean };
+let sweeping = false;
+
+async function sweepIdle(running: Running) {
+  if (sweeping) return;
+  sweeping = true;
+  try {
+    // A Bot at work is using its tab even when one step takes a long time: its idle time starts when it stops.
+    for (const id of pages.keys()) if (running.isRunning(id)) touch(id);
+    const hold = () => headed || !!recording || !!launching || !!closing || switching > 0 || running.anyRunning();
+    if (!ctx || hold()) return;
+    const now = Date.now();
+    for (const id of [...pages.keys()]) {
+      // A tab with no time against it counts as just used, never as expired.
+      if (now - (lastActive.get(id) ?? now) < IDLE_MS) continue;
+      await closePage(id);
+      if (hold()) return;   // something started while the tab was closing
+    }
+    if (!ctx || pages.size > 0 || Date.now() - lastUse < IDLE_MS || hold()) return;
+    await closeContext();
+    console.log(`[browser] ${new Date().toISOString()} closed after ${IDLE_MIN} minutes with no use; it opens again when a Bot next needs it`);
+  } catch (e) {
+    console.warn(`[browser] ${new Date().toISOString()} idle check failed: ${String((e as Error)?.message ?? e)}`);
+  } finally {
+    sweeping = false;
+  }
+}
+
+/** Start closing idle tabs and the idle browser. The caller says which Bots are working (agent.ts imports this file's users, so it cannot be imported here). */
+export function startIdleSweeper(running: Running) {
+  setInterval(() => void sweepIdle(running), Math.min(60_000, IDLE_MS / 2)).unref();
+}
 
 // --- What the model sees -------------------------------------------------------------------
 // A text view of the page: its visible text plus a numbered list of things that can be clicked or typed
