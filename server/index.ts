@@ -140,7 +140,8 @@ server.listen(PORT, "127.0.0.1", () => {
   startWatching();
   startBackups();
   startChannels();
-  startIdleSweeper({ isRunning, anyRunning });
+  // The Browser panel hears that its page is gone. (A phone's stream does not carry browser events; see phone-policy.ts.)
+  startIdleSweeper({ isRunning, anyRunning, onClosed: () => bus.emit("event", { botId: "*", type: "browser" }) });
   applyPhoneAccess();
   console.log(`KodeBots is running at http://localhost:${PORT}`);
 });

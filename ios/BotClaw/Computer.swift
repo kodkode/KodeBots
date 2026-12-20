@@ -48,6 +48,15 @@ struct ComputerView: View {
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .refreshable { await reload() }
         .task(id: pulse) { await reload() }
+        // The Mac closes a page nobody has used for ten minutes, and a phone is not sent the Mac's browser events,
+        // so while this screen is open it looks again every half minute.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                if Task.isCancelled { return }
+                if model.online { await reload() }
+            }
+        }
     }
 
     private func reload() async {

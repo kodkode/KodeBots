@@ -322,12 +322,18 @@ const idleMin = Number(process.env.BOTCLAW_BROWSER_IDLE_MIN);
 export const IDLE_MIN = Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 10;
 const IDLE_MS = IDLE_MIN * 60_000;
 
-type Running = { isRunning: (botId: string) => boolean; anyRunning: () => boolean };
+type Running = {
+  isRunning: (botId: string) => boolean;
+  anyRunning: () => boolean;
+  /** Called after tabs were closed, so the interface can show that no page is open any more. */
+  onClosed?: () => void;
+};
 let sweeping = false;
 
 async function sweepIdle(running: Running) {
   if (sweeping) return;
   sweeping = true;
+  let closed = false;
   try {
     // A Bot at work is using its tab even when one step takes a long time: its idle time starts when it stops.
     for (const id of pages.keys()) if (running.isRunning(id)) touch(id);
@@ -338,6 +344,7 @@ async function sweepIdle(running: Running) {
       // A tab with no time against it counts as just used, never as expired.
       if (now - (lastActive.get(id) ?? now) < IDLE_MS) continue;
       await closePage(id);
+      closed = true;
       if (hold()) return;   // something started while the tab was closing
     }
     if (!ctx || pages.size > 0 || Date.now() - lastUse < IDLE_MS || hold()) return;
@@ -347,6 +354,7 @@ async function sweepIdle(running: Running) {
     console.warn(`[browser] ${new Date().toISOString()} idle check failed: ${String((e as Error)?.message ?? e)}`);
   } finally {
     sweeping = false;
+    if (closed) try { running.onClosed?.(); } catch {}
   }
 }
 
