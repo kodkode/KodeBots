@@ -45,6 +45,8 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   All of its traffic goes through a filtering proxy inside the app that refuses this Mac and the local
   network. The browser is off per Bot by default; each website is approved by hostname, separately for
   reading and for clicking or typing. Bots cannot type into password, one-time-code or payment fields.
+  The browser does not stay open: a Bot's tab is closed after 10 minutes without use, and when no tab is left
+  Chrome itself exits, with its cookies saved first. The next browser step opens it again.
 - `server/connectors.ts`, `server/connector-tools.ts`: connectors to apps and services through MCP servers,
   either a remote URL (fixed token header, or OAuth sign-in) or a command run on this Mac. Only you add
   connectors, under "Connectors"; tick them per Bot under Details. Every call shows an approval card with the
@@ -139,6 +141,10 @@ and team sharing. (This early list is superseded by Status below.)
   approved site reaches the next site before its card appears.
 - Sign-ins are kept in `data/browser-profile` and `data/browser-cookies.json`. Delete both to sign out everywhere.
 - "Take control" opens a "Google Chrome for Testing" window, and is only available while no Bot is working.
+- A page a Bot left open is closed 10 minutes after the Bot stops, and the browser with it once no page is
+  left. Sign-ins survive (cookies are saved on that close), but anything else on the page does not: a form
+  half filled in, or where the Bot had scrolled to. The Bot's next step starts on a new, blank tab. Nothing is
+  closed while any Bot is working, while the "Take control" window is open, or while a task is being recorded.
 
 ## Connecting Gmail, Google Calendar and Slack
 
@@ -168,6 +174,8 @@ connector with the URL, open "Sign-in (OAuth) options" and paste the client ID a
 - Your own copy runs with `npm start` on port 8787: it builds the interface and serves that fixed build.
 - A separate development copy: `BOTCLAW_DEV=1 BOTCLAW_DATA=/some/scratch/dir PORT=8790 node server/index.ts`.
   It has its own data folder, so testing never touches real Bots or keys.
+- `BOTCLAW_BROWSER_IDLE_MIN` sets how many minutes the Bots' browser may sit unused before it is closed
+  (default 10; fractions work, for testing).
 - `scripts/security-check.ts` re-tests the sandbox, the web server guards and the browser address filter
   against a running development copy. Run it after changing anything in `server/`.
 - `DESIGN.md` is the visual reference the interface follows.
@@ -257,6 +265,22 @@ on later, so it is its own piece of work), image models from providers other tha
 card before you answer (OpenRouter prices some models per picture and others per token).
 Left out on purpose, on the owner's word (December 12): CarPlay and an iPad layout ("maybe in the future"), and
 voice chat (below).
+
+Fixed (December 19): the Bots' browser closes when idle (`server/browser.ts`; it is the server's, so it
+covers the Mac interface and the iPhone app alike). Before, Chrome for Testing and every Bot's tab stayed open
+for the life of the server: it ran from December 17 to 19 and reached about 4 GB, mostly from the page Gekko's
+daily routine left loaded, whose tab had crashed seven times since December 11.
+- Tested on a throwaway data folder with the idle time set to six seconds: the browser stayed open while a Bot
+  was marked as working and while the window was visible, closed once idle, wrote its log line, and a
+  session-only cookie was saved and came back on the next launch.
+- Security check, with the stand-ins for pictures, Apple and app watches switched on: 123 checks pass and 1
+  fails, the same one as in round 12 below. The vault sign-in check printed its "skipped" line even with
+  `BOTCLAW_TEST_PAGES=1`; why was not found.
+- On the real copy, December 20: the routine ran at 08:00 and the log shows the browser closed at 08:11, with
+  no Chrome for Testing process left.
+- Not tested: that nothing closes during a recording or while a launch is pending (the code holds off, but no
+  test exercised it). Not checked: whether an open browser panel in the interface notices that its tab was
+  closed, since the close sends no event to the interface.
 
 Built (December 13, Grok Bot features, round 12), in the Mac interface and the iPhone app alike:
 - Live values on a Page, as in Grok Bot ("numbers that update from your connected apps when someone opens the
