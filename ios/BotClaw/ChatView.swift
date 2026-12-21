@@ -381,6 +381,7 @@ struct Composer: View {
     var dictate: (() -> Void)? = nil
     var dictating = false
     @FocusState private var typing: Bool
+    @Environment(\.layoutDirection) private var around
 
     var body: some View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -392,7 +393,9 @@ struct Composer: View {
                 HStack(alignment: .bottom, spacing: 2) {
                     TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(Theme.faint), axis: .vertical)
                         .lineLimit(1...6).focused($typing).font(.callout).foregroundStyle(Theme.text)
-                        .modifier(Reading(direction: draft.readingDirection))   // Hebrew is typed from the right
+                        // Hebrew is typed from the right. Only the alignment changes: the field itself stays as it
+                        // is, so the keyboard stays up when the first letter decides the side.
+                        .multilineTextAlignment(draft.readingDirection.map { $0 != around } == true ? .trailing : .leading)
                         .padding(.leading, 18).padding(.trailing, 4).padding(.vertical, 14)
                     if let dictate, dictating || !ready || text.isEmpty {
                         Button(action: dictate) {

@@ -266,7 +266,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
       if (d.origin === "routine" || (d.origin === "webhook" && d.started === "watch")) return (
         <details className="trace started" data-item={item.id}>
           <summary><span>{d.origin === "routine" ? "Routine" : "Watch"} · {d.routineName}</span></summary>
-          <div className="msg user auto">{withMentions(d.text)}</div>
+          <div className="msg user auto" dir="auto">{withMentions(d.text)}</div>
         </details>
       );
       return (
@@ -277,7 +277,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
           {d.origin === "webhook" && <div className="tag">{d.started === "watch" ? "Watch" : "Webhook"} · {d.routineName}</div>}
           {d.origin === "bot" && <div className="tag">From {d.from}</div>}
           {d.via && <div className="tag via">via {d.via}</div>}
-          {withMentions(d.text)}
+          <div dir="auto">{withMentions(d.text)}</div>
           {d.files?.some(isImageName) && <Pictures paths={d.files.filter(isImageName)} />}
           {d.files?.some((f: string) => !isImageName(f)) && <div className="filecards">{d.files.filter((f: string) => !isImageName(f)).map((f: string) => <FileCard key={f} path={f} name={f.replace(/^uploads\/[a-z0-9]+-/, "")} />)}</div>}
         </div>
@@ -289,7 +289,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
         <div className={"msg bot handoff" + (d.reaction ? " reacted" : "")} data-item={item.id}>
           {bar}
           <div className="tag">{d.to ? `Sent to ${d.to}` : `Answer from ${d.from}`}</div>
-          {d.text}
+          <div dir="auto">{d.text}</div>
         </div>
       );
     case "thinking":
@@ -854,7 +854,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
         <div className="composer">
           <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
-          <textarea ref={input} value={draft} rows={1} placeholder={`Message ${bot.name.trim()}`} spellCheck={document.documentElement.dataset.spell !== "off"}
+          <textarea ref={input} dir="auto" value={draft} rows={1} placeholder={`Message ${bot.name.trim()}`} spellCheck={document.documentElement.dataset.spell !== "off"}
             onChange={(e) => onDraft(e.target.value, e.target.selectionStart)}
             onPaste={(e) => { const imgs = [...e.clipboardData.files]; if (imgs.length) { e.preventDefault(); void addFiles(imgs); } }}
             onKeyDown={(e) => {

@@ -183,10 +183,17 @@ export const Md = memo(function Md({ children, filters, onButton }: {
 });
 const PLUGINS = [remarkGfm];
 function mdComponents(filters: boolean, onButton?: (b: PageButton) => void): Components {
+  // Each block starts from the side its own language reads from: Hebrew from the right, English from the left,
+  // also when one message holds both. A list takes its side from its first words, so its numbers and bullets
+  // sit there too. Code always reads from the left.
+  const auto = (Tag: "p" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote") =>
+    ({ node, ...props }: any) => <Tag dir="auto" {...props} />;
   return {
+        p: auto("p"), li: auto("li"), ul: auto("ul"), ol: auto("ol"), blockquote: auto("blockquote"),
+        h1: auto("h1"), h2: auto("h2"), h3: auto("h3"), h4: auto("h4"), h5: auto("h5"), h6: auto("h6"),
         // Tables, strikethrough and task lists come from GitHub-flavoured Markdown. A wide table scrolls
         // inside its own box rather than stretching the message.
-        table: ({ children }) => filters ? <FilterTable>{children}</FilterTable> : <div className="md-table"><table>{children}</table></div>,
+        table: ({ children }) => filters ? <FilterTable>{children}</FilterTable> : <div className="md-table"><table dir="auto">{children}</table></div>,
         // A ```chart block is drawn as a chart (see chart.ts); anything else stays code.
         pre: ({ node, children }) => {
           const code = (node as any)?.children?.[0];
@@ -202,7 +209,7 @@ function mdComponents(filters: boolean, onButton?: (b: PageButton) => void): Com
             const b = readButton(String(code.children?.[0]?.value ?? ""));
             if (b) return <p className="page-button"><button className="primary" onClick={() => onButton(b)}><Icon name="play" size={12} /> {b.label}</button></p>;
           }
-          return <pre>{children}</pre>;
+          return <pre dir="ltr">{children}</pre>;
         },
         img: ({ src, alt }) => <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer noopener">[image: {alt || "open"}]</a>,
         a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
@@ -248,7 +255,7 @@ function FilterTable({ children }: { children: ReactNode }) {
   return (
     <div className="md-table-wrap">
       {rows > 6 && <input className="md-filter" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${rows} rows`} aria-label="Filter table rows" />}
-      <div className="md-table"><table ref={box}>{children}</table></div>
+      <div className="md-table"><table ref={box} dir="auto">{children}</table></div>
     </div>
   );
 }

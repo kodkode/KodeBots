@@ -581,12 +581,12 @@ struct Reading: ViewModifier {
     var fill = false
     @Environment(\.layoutDirection) private var around
 
+    // One shape whatever the direction: a view that changed shape when its text changed direction would be
+    // made anew, and a text field made anew loses the keyboard.
     func body(content: Content) -> some View {
-        if let direction, direction != around {
-            if fill { content.frame(maxWidth: .infinity, alignment: .leading).environment(\.layoutDirection, direction) }
-            else { content.environment(\.layoutDirection, direction) }
-        } else {
-            content
-        }
+        let differs = direction != nil && direction != around
+        content
+            .frame(maxWidth: fill && differs ? .infinity : nil, alignment: .leading)
+            .environment(\.layoutDirection, direction ?? around)
     }
 }

@@ -224,7 +224,7 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
         <div className="composer">
           <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
-          <textarea ref={input} value={draft} rows={1} placeholder={`Message ${group.name}`} spellCheck={document.documentElement.dataset.spell !== "off"}
+          <textarea ref={input} dir="auto" value={draft} rows={1} placeholder={`Message ${group.name}`} spellCheck={document.documentElement.dataset.spell !== "off"}
             onChange={(e) => { setDraft(e.target.value); const m = /(^|\s)@([\w-]*)$/.exec(e.target.value.slice(0, e.target.selectionStart)); setMention(m ? { query: m[2], index: 0 } : null); }}
             onPaste={(e) => { const pasted = [...e.clipboardData.files]; if (pasted.length) { e.preventDefault(); void addFiles(pasted); } }}
             onKeyDown={(e) => {
