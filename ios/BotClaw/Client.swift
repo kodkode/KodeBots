@@ -101,18 +101,33 @@ final class Client: @unchecked Sendable {
 
     /// Which way requests are going now, finding out first if that is not known.
     func route() async -> Reach {
-        await way.current { [connection, token, way] in
+        await way.current { [connection, token, way, far] in
             // Without a tunnel address there is only one way.
-            guard await way.remote != nil else { return .home }
-            // Is the Mac itself in reach? A quick, pinned question; any answer from the real Mac counts.
-            let pinner = Pinner(expected: connection.fingerprint)
-            let probe = URLSession(configuration: .ephemeral, delegate: pinner, delegateQueue: nil)
-            defer { probe.invalidateAndCancel() }
-            guard let url = URL(string: "https://\(connection.host):\(connection.port)/m/ping") else { return .away }
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 2.5
-            if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-            return (try? await probe.data(for: request)) != nil ? .home : .away
+            guard let remote = await way.remote else { return .home }
+            // Ask both ways at once and go with whichever answers first, so being away never waits on home.
+            return await withTaskGroup(of: Reach?.self) { group in
+                group.addTask {   // home: a quick, pinned question; any answer from the real Mac counts
+                    let pinner = Pinner(expected: connection.fingerprint)
+                    let probe = URLSession(configuration: .ephemeral, delegate: pinner, delegateQueue: nil)
+                    defer { probe.invalidateAndCancel() }
+                    guard let url = URL(string: "https://\(connection.host):\(connection.port)/m/ping") else { return nil }
+                    var request = URLRequest(url: url)
+                    request.timeoutInterval = 2.5
+                    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+                    return (try? await probe.data(for: request)) != nil ? .home : nil
+                }
+                group.addTask {   // away: the same question through the tunnel
+                    guard let url = URL(string: remote + "/m/ping") else { return nil }
+                    var request = URLRequest(url: url)
+                    request.timeoutInterval = 10
+                    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+                    return (try? await far.data(for: request)) != nil ? .away : nil
+                }
+                for await answer in group {
+                    if let answer { group.cancelAll(); return answer }
+                }
+                return .away
+            }
         }
     }
 
