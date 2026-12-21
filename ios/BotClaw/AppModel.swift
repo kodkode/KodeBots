@@ -21,7 +21,9 @@ final class AppModel: ObservableObject {
     @Published var items: [String: [ChatItem]] = [:]
     /// Chats that have older messages than the ones loaded.
     @Published var more: [String: Bool] = [:]
-    @Published var streaming: [String: String] = [:]
+    /// Messages that came in while the app was open and have not been drawn yet: a chat shows each of them
+    /// arriving, once. Not published: nothing redraws when it changes.
+    var fresh: Set<String> = []
     @Published var activity: [String: String] = [:]
     @Published var online = false
     /// Which way the Mac is being reached: straight to it at home, or through its tunnel from away.
@@ -110,7 +112,7 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "connection")
         BotShelf.clear()
         connection = nil
-        bots = []; groups = []; items = [:]; groupItems = [:]; extras = [:]; streaming = [:]; online = false; route = nil
+        bots = []; groups = []; items = [:]; groupItems = [:]; extras = [:]; fresh = []; online = false; route = nil
     }
 
     /// iOS said where Apple reaches this phone.
@@ -497,21 +499,24 @@ final class AppModel: ObservableObject {
                 return
             }
             var list = items[botId] ?? []
-            if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
+            if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else {
+                list.append(item)
+                if fresh.count > 60 { fresh.removeAll() }
+                fresh.insert(item.id)
+            }
             if items[botId] != nil { items[botId] = list }
-            if item.kind == "assistant" { streaming[botId] = nil }
             if item.kind == "approval" || item.kind == "secure_form" { LiveStatus.heard(botId: botId, phase: item.status == "pending" ? "needs" : "working") }
             Notifier.consider(item, bot: bots.first { $0.id == botId }, toldByMac: toldByMac)
             if ["assistant", "user", "approval", "secure_form", "error"].contains(item.kind) { Task { await refresh() } }
         case "delta":
-            if event.kind == "clear" { streaming[botId] = nil }
-            else if event.kind == "text", let text = event.text { streaming[botId, default: ""] += text }
+            // An answer is shown whole, when it is finished: the words on their way are not drawn.
+            break
         case "activity":
             activity[botId] = event.text
         case "status":
             // The run you started is over: a later run of the same Bot (a routine, say) is not what you were waiting for.
             if event.running == false, lastSentTo == botId { lastSentTo = nil }
-            if event.running == false { streaming[botId] = nil; activity[botId] = nil; LiveStatus.heard(botId: botId, phase: event.outcome == "error" || event.outcome == "skipped" ? "problem" : event.outcome == "stopped" ? "stopped" : "done") }
+            if event.running == false { activity[botId] = nil; LiveStatus.heard(botId: botId, phase: event.outcome == "error" || event.outcome == "skipped" ? "problem" : event.outcome == "stopped" ? "stopped" : "done") }
             Task { await refresh() }
         default: break
         }

@@ -96,7 +96,13 @@ struct ChatView: View {
     /// The conversation with a time stamp wherever more than half an hour passed, as on the Mac.
     private var rows: [Row] {
         var out: [Row] = [], last = 0.0
-        for entry in withSteps(items) {
+        // While the Bot works, its thinking and its steps stay out of the chat: the line at the bottom says what
+        // it is doing. They take their place, folded, once the run is over.
+        var shown = items
+        if bot?.running == true, let asked = items.lastIndex(where: { $0.kind == "user" }) {
+            shown = Array(items[...asked]) + items[(asked + 1)...].filter { $0.kind != "thinking" && $0.kind != "tool" }
+        }
+        for entry in withSteps(shown) {
             if entry.first.ts - last > 30 * 60 * 1000 { out.append(.stamp(entry.first.ts)) }
             last = entry.last.ts
             out.append(.entry(entry))
@@ -132,19 +138,26 @@ struct ChatView: View {
                                 Text(stampText(ts)).font(.tiny).foregroundStyle(Theme.muted)
                                     .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 2)
                             case .entry(.item(let item)):
-                                ItemRow(item: item, bot: bot).id(item.id)
+                                VStack(alignment: .leading, spacing: 8) { ItemRow(item: item, bot: bot) }
+                                    .modifier(Arriving(id: item.id, mine: item.kind == "user"))
+                                    .id(item.id)
                             case .entry(.steps(let steps)):
                                 StepsRow(steps: steps, bot: bot).id("steps-" + steps[0].id)
                             }
                         }
-                        if let text = model.streaming[botId], !text.isEmpty {
-                            Bubble(mine: false) { MarkdownText(text, keep: false) }
-                        } else if bot?.running == true, !waitingOnCard, let bot {
+                        // The answer is not written out as it comes: the Bot's face and moving dots say it is
+                        // working, and the finished answer arrives in one piece.
+                        if bot?.running == true, !waitingOnCard, let bot {
                             HStack(spacing: 8) {
                                 BotAvatar(bot: bot, size: 22)
+                                WorkingDots()
                                 Text(model.activity[botId] ?? "Working").font(.small).foregroundStyle(Theme.muted)
+                                    .contentTransition(.opacity).animation(.easeInOut(duration: 0.2), value: model.activity[botId])
                             }
                             .padding(.leading, 4).padding(.top, 2)
+                            .transition(.opacity)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(bot.name): \(model.activity[botId] ?? "Working")")
                         }
                         if let bot, bot.queued > 0 {
                             Text("\(bot.queued) message\(bot.queued == 1 ? "" : "s") waiting for \(bot.name) to finish")
@@ -163,11 +176,10 @@ struct ChatView: View {
                 // short one, iOS keeps the request and pushes the whole conversation down when an alert next opens.
                 .onScrollGeometryChange(for: Bool.self) { g in g.contentSize.height > g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom } action: { _, now in
                     overflows = now
-                    if now { proxy.scrollTo("end", anchor: .bottom) }
+                    if now { toLatest(proxy) }
                 }
                 // Only a message that arrives while the chat is open slides into view; the first load does not.
-                .onChange(of: items.last?.id) { if overflows && placed { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
-                .onChange(of: model.streaming[botId]) { if overflows { proxy.scrollTo("end", anchor: .bottom) } }
+                .onChange(of: items.last?.id) { if overflows && placed { withAnimation(.easeOut(duration: 0.3)) { toLatest(proxy) } } }
                 // Keep the latest in view when the keyboard comes up, whether for a message or for a sign-in form,
                 // and when photos or files are added above the message field.
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
@@ -179,9 +191,11 @@ struct ChatView: View {
                 .task {
                     // Opened before, its messages are already here: show them at once, at the latest, while the
                     // newest are fetched. Opened for the first time: the same once they have come.
+                    // What came in before this chat was opened is not shown arriving: only what comes from now on.
+                    model.fresh.subtract(items.map(\.id))
                     if !items.isEmpty { await place(proxy) }
                     await model.open(botId)
-                    if !placed { await place(proxy) }
+                    if !placed { model.fresh.subtract(items.map(\.id)); await place(proxy) }
                 }
             }
             // Anything put here from outside (a link, Siri, "Add to chat") lands in the message field.
@@ -272,6 +286,13 @@ extension ChatView {
         withAnimation(.easeOut(duration: 0.18)) { placed = true }
     }
 
+    /// Brings the latest into view. An answer that has just arrived is shown from its first line, so a long one
+    /// is read from the top; a short one sits at the end as before. Anything else goes to the end.
+    fileprivate func toLatest(_ proxy: ScrollViewProxy) {
+        if placed, let last = items.last, last.kind == "assistant" { proxy.scrollTo(last.id, anchor: .top) }
+        else { proxy.scrollTo("end", anchor: .bottom) }
+    }
+
     /// The microphone in the message field: what you say is written into the field, for you to read and send.
     fileprivate func toggleDictation() {
         if dictation.on { dictation.stop(); return }
@@ -293,6 +314,50 @@ extension ChatView {
         uploading += 1
         defer { uploading -= 1 }
         if let file = await model.attach(botId, name: name, data: data) { attached.append(Attachment(file: file, thumb: thumb)) }
+    }
+}
+
+/// A message that arrives while its chat is open grows into place from its own corner and fades in, once.
+/// Messages already there when the chat opens, and ones scrolled back into view, are simply shown.
+struct Arriving: ViewModifier {
+    let id: String
+    let mine: Bool
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var waiting = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(waiting && !still ? 0.88 : 1, anchor: mine ? .bottomTrailing : .bottomLeading)
+            .offset(y: waiting && !still ? 16 : 0)
+            .opacity(waiting ? 0 : 1)
+            .onAppear {
+                guard model.fresh.remove(id) != nil else { return }
+                waiting = true
+                DispatchQueue.main.async {
+                    withAnimation(still ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.8)) { waiting = false }
+                }
+            }
+    }
+}
+
+/// Three dots that rise one after another while a Bot works. They hold still when Reduce Motion is on.
+struct WorkingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var up = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { n in
+                Circle().fill(Theme.muted).frame(width: 6, height: 6)
+                    .offset(y: up ? -3 : 2).opacity(up ? 1 : 0.4)
+                    .animation(still ? nil : .easeInOut(duration: 0.45).repeatForever(autoreverses: true).delay(Double(n) * 0.15), value: up)
+            }
+        }
+        .padding(.horizontal, 11).padding(.vertical, 10)
+        .background(Theme.bubble, in: Capsule())
+        .onAppear { if !still { up = true } }
+        .accessibilityHidden(true)
     }
 }
 
