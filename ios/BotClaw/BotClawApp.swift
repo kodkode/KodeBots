@@ -20,6 +20,7 @@ struct BotClawApp: App {
             Group {
                 if model.isPaired { BotsView() } else { PairingView() }
             }
+            .toasts()
             .environmentObject(model)
             .onReceive(Push.shared.$address) { model.push(address: $0) }
             .onOpenURL { Links.open($0); Handoffs.take() }

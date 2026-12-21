@@ -53,4 +53,8 @@ enum Haptics {
     static var on: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
     @MainActor static func tap() { if on { UIImpactFeedbackGenerator(style: .light).impactOccurred() } }
     @MainActor static func done() { if on { UINotificationFeedbackGenerator().notificationOccurred(.success) } }
+    /// Something arrived or settled into place: softer than a tap.
+    @MainActor static func soft() { if on { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7) } }
+    /// Something did not go through.
+    @MainActor static func warn() { if on { UINotificationFeedbackGenerator().notificationOccurred(.warning) } }
 }

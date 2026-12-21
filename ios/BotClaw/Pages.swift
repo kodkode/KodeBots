@@ -68,7 +68,7 @@ struct PageView: View {
                     }
                     MarkdownText(page.content, filters: true, onButton: { pressing = $0 }, liveShown: liveShown).foregroundStyle(Theme.text).textSelection(.enabled)
                 } else {
-                    Text("Loading…").font(.reading).foregroundStyle(Theme.muted)
+                    LoadingNote().frame(maxWidth: .infinity).padding(.top, 60)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(18).padding(.bottom, liveChoice == "ask" ? 190 : started == nil ? 24 : 120)

@@ -14,7 +14,8 @@ targets:
         CFBundleDisplayName: KodeBots
         CFBundleShortVersionString: "0.1"
         CFBundleVersion: "1"
-        UILaunchScreen: {}
+        # The launch screen is the page's own colour in both themes, so opening the app never flashes another shade.
+        UILaunchScreen: { UIColorName: LaunchBackground }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSSupportsLiveActivities: true
         NSLocalNetworkUsageDescription: KodeBots connects to the KodeBots app on your Mac over your local network.

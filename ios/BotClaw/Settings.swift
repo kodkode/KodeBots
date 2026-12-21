@@ -247,7 +247,8 @@ private struct UsagePage: View {
             DetailSection(title: "Last 7 days by Bot") {
                 let rows = byBot, most = max(0.0001, rows.map(\.cost).max() ?? 0)
                 if rows.isEmpty {
-                    Text(report == nil ? "Loading…" : "Nothing used yet.").font(.small).foregroundStyle(Theme.muted).padding(.leading, 6)
+                    if report == nil { LoadingNote().padding(.leading, 6) }
+                    else { Text("Nothing used yet.").font(.small).foregroundStyle(Theme.muted).padding(.leading, 6) }
                 } else {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in

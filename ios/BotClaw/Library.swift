@@ -60,7 +60,7 @@ struct LibraryView: View {
                 .padding(.top, 6).padding(.bottom, 10)
 
                 if entries == nil {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 70)
+                    LoadingNote().frame(maxWidth: .infinity).padding(.top, 70)
                 } else if shown.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "square.stack").font(.system(size: 28)).foregroundStyle(Theme.trim)

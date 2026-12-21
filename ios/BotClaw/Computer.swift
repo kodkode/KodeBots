@@ -18,23 +18,24 @@ struct ComputerView: View {
                 DetailSection(title: "Browser") {
                     VStack(alignment: .leading, spacing: 10) {
                         if bot?.browser != true {
-                            Text("The browser is off for \(bot?.name ?? "this Bot"). Turn it on under Details.").font(.small).foregroundStyle(Theme.muted)
+                            EmptyRow(symbol: "globe", text: "The browser is off for \(bot?.name ?? "this Bot"). Turn it on under Details.")
                         } else if status.headed {
-                            Text("The Bots' browser is open as a window on your Mac, for you to sign in or do a step yourself. Hand it back there when you are done.")
-                                .font(.small).foregroundStyle(Theme.muted)
+                            EmptyRow(symbol: "macwindow", text: "The Bots' browser is open as a window on your Mac, for you to sign in or do a step yourself. Hand it back there when you are done.")
                         } else {
-                            Text(status.open && status.url != "about:blank" && !status.url.isEmpty ? status.url : "No page open yet.")
-                                .font(.small).foregroundStyle(Theme.muted).lineLimit(2).textSelection(.enabled)
+                            if status.open && status.url != "about:blank" && !status.url.isEmpty {
+                                Text(status.url).font(.small).foregroundStyle(Theme.muted).lineLimit(2).textSelection(.enabled).padding(.leading, 6)
+                            } else {
+                                EmptyRow(symbol: "globe", text: "No page open yet.")
+                            }
                             if let shot {
                                 Image(uiImage: shot).resizable().scaledToFit()
                                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.line))
                                     .accessibilityLabel("What \(bot?.name ?? "the Bot")'s browser shows")
                             }
-                            Text("To take control of the browser or teach a task, use KodeBots on the Mac.").font(.tiny).foregroundStyle(Theme.faint)
+                            Text("To take control of the browser or teach a task, use KodeBots on the Mac.").font(.tiny).foregroundStyle(Theme.faint).padding(.leading, 6)
                         }
                     }
-                    .padding(.leading, 4)
                 }
                 DetailSection(title: "Files", note: "the workspace all Bots share") {
                     FolderList(path: ".")
@@ -75,7 +76,7 @@ struct FolderList: View {
         Group {
             if let listing {
                 if listing.entries.isEmpty {
-                    Text("Nothing here yet.").font(.small).foregroundStyle(Theme.muted).padding(.leading, 4)
+                    EmptyRow(symbol: "folder", text: path == "." ? "Nothing here yet. Files your Bots save appear here." : "This folder is empty.")
                 } else {
                     VStack(spacing: 0) {
                         ForEach(Array(listing.entries.enumerated()), id: \.element.id) { index, entry in
@@ -91,7 +92,7 @@ struct FolderList: View {
                     .card(padding: 0)
                 }
             } else {
-                Text("Loading…").font(.small).foregroundStyle(Theme.muted).padding(.leading, 4)
+                LoadingNote().frame(maxWidth: .infinity).padding(.top, 40)
             }
         }
         .task { listing = await model.fetch("/files?path=\(Self.query(path))", as: FileListing.self) }
@@ -141,7 +142,8 @@ struct FileView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
-                    Text(failed ? "This file could not be opened. It may have been moved or deleted." : "Loading…").font(.reading).foregroundStyle(Theme.muted)
+                    if failed { Text("This file could not be opened. It may have been moved or deleted.").font(.reading).foregroundStyle(Theme.muted) }
+                    else { LoadingNote().frame(maxWidth: .infinity).padding(.top, 40) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(18).padding(.bottom, 24)

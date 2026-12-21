@@ -133,7 +133,7 @@ struct RoutineView: View {
                         Spacer()
                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
                     }
-                    .fieldBox()
+                    .fieldBox(inCard: true)
                 }
                 if when == .daily {
                     DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute).font(.reading).foregroundStyle(Theme.text)
@@ -145,7 +145,7 @@ struct RoutineView: View {
                     Picker("Who calls it", selection: $source) { ForEach(Source.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                         .pickerStyle(.menu).tint(Theme.text)
                     if source == .linear {
-                        TextField("Linear's signing secret", text: $secret).font(.callout).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox()
+                        TextField("Linear's signing secret", text: $secret).font(.callout).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox(inCard: true)
                     }
                     Text("What it sends reaches the Bot as data, never as your instruction, and counts toward your daily cap. At most 30 runs an hour.")
                         .font(.small).foregroundStyle(Theme.muted)
@@ -167,14 +167,14 @@ struct RoutineView: View {
         let inner = RoundedRectangle(cornerRadius: 14, style: .continuous)
         if !watchesApp {
             FormField(label: "Address") {
-                TextField("https://example.com/prices", text: $url).font(.callout).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox().background(Theme.bg, in: inner)
+                TextField("https://example.com/prices", text: $url).font(.callout).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox(inCard: true)
             }
         }
         Stepper(value: $every, in: (watchesApp ? 10 : 15)...10080, step: every < 60 ? 5 : 30) {
             Text(every % 60 == 0 ? "Checked every \(every / 60) hour\(every == 60 ? "" : "s")" : "Checked every \(every) minutes").font(.reading).foregroundStyle(Theme.text)
         }
         FormField(label: "Only when the new text mentions") {
-            TextField("in stock, or empty for anything new", text: $contains).font(.callout).fieldBox().background(Theme.bg, in: inner)
+            TextField("in stock, or empty for anything new", text: $contains).font(.callout).fieldBox(inCard: true)
         }
         Text(watchesApp ? "Which app is watched is changed on the Mac. What is new reaches the Bot as data, never as your instruction, and each run counts toward your daily cap."
              : "Your Mac reads the page itself: not signed in, and without running the page's scripts, so a page that needs a login or fills in after loading cannot be watched. Up to 5 pages in all. What is there when you save counts as seen. What is new reaches the Bot as data, never as your instruction, and each run counts toward your daily cap. To watch a connected app instead, set it up on the Mac.")
@@ -191,13 +191,13 @@ struct RoutineView: View {
     /// An email's or a Slack message's filters: words to find, anywhere, ignoring case. Empty matches all.
     @ViewBuilder private var filters: some View {
         if when == .email || routine?.kind == "email" {
-            FormField(label: "From contains") { TextField("billing@vendor.com, or empty for anyone", text: $from).font(.callout).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox().background(Theme.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
-            FormField(label: "Subject contains") { TextField("invoice", text: $subject).font(.callout).fieldBox().background(Theme.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            FormField(label: "From contains") { TextField("billing@vendor.com, or empty for anyone", text: $from).font(.callout).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox(inCard: true) }
+            FormField(label: "Subject contains") { TextField("invoice", text: $subject).font(.callout).fieldBox(inCard: true) }
             Text("For mail sent to the Bots' mailbox by anyone other than you, whose sender the mail server verified. Your own mail still goes to chat.")
                 .font(.small).foregroundStyle(Theme.muted)
         } else {
-            FormField(label: "Channel") { TextField("#support, or empty for any", text: $channel).font(.callout).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox().background(Theme.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
-            FormField(label: "Message contains") { TextField("urgent", text: $contains).font(.callout).fieldBox().background(Theme.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            FormField(label: "Channel") { TextField("#support, or empty for any", text: $channel).font(.callout).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox(inCard: true) }
+            FormField(label: "Message contains") { TextField("urgent", text: $contains).font(.callout).fieldBox(inCard: true) }
             Text("For messages in Slack channels the KodeBots Slack app was invited to.").font(.small).foregroundStyle(Theme.muted)
         }
     }

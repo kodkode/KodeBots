@@ -29,6 +29,12 @@ final class AppModel: ObservableObject {
     /// Which way the Mac is being reached: straight to it at home, or through its tunnel from away.
     @Published var route: Reach?
     @Published var error: String?
+    /// A short confirmation shown for a moment ("Copied").
+    @Published var toast: Toast?
+    func confirm(_ text: String, symbol: String = "checkmark") {
+        Haptics.tap()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { toast = Toast(text: text, symbol: symbol) }
+    }
     /// Bots' pictures, by Bot and by when the picture was set, so a new picture is fetched and an old one is not.
     @Published var pictures: [String: UIImage] = [:]
 
@@ -442,7 +448,13 @@ final class AppModel: ObservableObject {
 
     private func report(_ error: Error) {
         if error is CancellationError { return }   // a request the app dropped itself, for example when a screen closed
-        if case ClientError.unreachable = error { online = false }   // the Mac saying no is not the Mac being away
+        // The Mac being out of reach is not something to dismiss, and the app keeps trying by itself: a line at the
+        // top of the screen says so (ConnectionBanner) for as long as it lasts. Only a real answer raises an alert.
+        if case ClientError.unreachable = error {
+            if online { Haptics.warn() }
+            online = false
+            return
+        }
         let message = error.localizedDescription
         if message.contains("no longer paired") || message.contains("not paired") { unpair() }
         self.error = message
@@ -497,7 +509,11 @@ final class AppModel: ObservableObject {
             guard let item = event.item else { return }
             guard item.groupId.isEmpty else {
                 if var list = groupItems[item.groupId] {
-                    if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
+                    if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else {
+                        list.append(item)
+                        if fresh.count > 60 { fresh.removeAll() }
+                        fresh.insert(item.id)
+                    }
                     groupItems[item.groupId] = list
                 }
                 Task { await refresh() }

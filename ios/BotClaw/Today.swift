@@ -23,7 +23,7 @@ struct TodayView: View {
                          + Text(" · \(dollars(report.spent)) spent today").foregroundStyle(share >= 0.8 ? Theme.warn : Theme.muted))
                             .font(.small).foregroundStyle(Theme.muted)
                     } else {
-                        Text("Loading…").font(.small).foregroundStyle(Theme.muted)
+                        LoadingNote().padding(.top, 4)
                     }
                 }
                 .padding(.horizontal, 6)

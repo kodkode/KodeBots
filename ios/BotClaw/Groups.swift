@@ -15,6 +15,9 @@ struct GroupChatView: View {
     @State private var newName = ""
     @State private var confirmDelete = false
     @State private var overflows = false
+    /// True while the conversation is scrolled well back from its latest message.
+    @State private var away = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var attached: [Attachment] = []
     @State private var uploading = 0
     @State private var editingMembers = false
@@ -34,7 +37,13 @@ struct GroupChatView: View {
     /// into one line, as in a Bot's own chat.
     private var rows: [Row] {
         var out: [Row] = [], lastTs = 0.0, lastSpeaker = ""
-        for entry in withSteps(items) {
+        // As in a Bot's own chat: while the Bots work, their thinking and steps stay out of the conversation, and
+        // the line at the bottom says who is working. They take their place, folded, once the turn is over.
+        var shown = items
+        if group?.running == true, let asked = items.lastIndex(where: { $0.kind == "user" }) {
+            shown = Array(items[...asked]) + items[(asked + 1)...].filter { $0.kind != "thinking" && $0.kind != "tool" }
+        }
+        for entry in withSteps(shown) {
             let item = entry.first
             var row = Row(entry: entry)
             if item.ts - lastTs > 30 * 60 * 1000 { row.stamp = item.ts }
@@ -52,7 +61,8 @@ struct GroupChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        if items.isEmpty, let group {
+                        // Shown once the Mac has answered, so a group with messages never opens on this first.
+                        if items.isEmpty, model.groupItems[groupId] != nil, let group {
                             VStack(spacing: 10) {
                                 HStack(spacing: -10) { ForEach(members) { BotAvatar(bot: $0, size: 48) } }
                                 Text(group.name).font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text)
@@ -73,34 +83,72 @@ struct GroupChatView: View {
                                 .padding(.leading, 4).padding(.top, 4)
                             }
                             switch row.entry {
-                            case .item(let item): ItemRow(item: item, bot: model.bots.first { $0.id == item.botId }).id(item.id)
+                            case .item(let item):
+                                VStack(alignment: .leading, spacing: 8) { ItemRow(item: item, bot: model.bots.first { $0.id == item.botId }) }
+                                    .modifier(Arriving(id: item.id, mine: item.kind == "user"))
+                                    .id(item.id)
                             case .steps(let steps): StepsRow(steps: steps, bot: model.bots.first { $0.id == steps[0].botId }).id(row.id)
                             }
                         }
+                        // The same line as in a Bot's own chat: the faces of whoever is working, and moving dots.
                         let working = members.filter(\.running)
                         if !working.isEmpty {
                             HStack(spacing: 8) {
-                                HStack(spacing: -6) { ForEach(working) { BotAvatar(bot: $0, size: 20) } }
-                                Text("\(working.map(\.name).joined(separator: ", ")) working").font(.small).foregroundStyle(Theme.muted)
+                                HStack(spacing: -6) { ForEach(working) { BotAvatar(bot: $0, size: 22) } }
+                                WorkingDots()
+                                Text(working.count == 1 ? (model.activity[working[0].id] ?? "Working") : "Working").font(.small).foregroundStyle(Theme.muted)
                             }
                             .padding(.leading, 4).padding(.top, 2)
+                            .transition(.opacity)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(working.map(\.name).joined(separator: ", ")) working")
                         }
-                        Color.clear.frame(height: 1).id("end")
+                        Color.clear.frame(height: 12).id("end")
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 2)
                 }
+                // Messages fade out under the top bar and above the message field instead of being cut off.
+                .edgeFade(top: 14, bottom: 16)
+                // Scrolled back through the conversation: a round button brings the latest back.
+                .overlay(alignment: .bottom) {
+                    if away {
+                        Button { withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } } label: {
+                            RoundIcon(symbol: "arrow.down", size: 38)
+                        }
+                        .buttonStyle(PressStyle())
+                        .padding(.bottom, 10)
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
+                        .accessibilityLabel("Go to the latest message")
+                    }
+                }
+                .onScrollGeometryChange(for: Bool.self) { g in
+                    g.contentSize.height - g.contentOffset.y - g.containerSize.height + g.contentInsets.bottom > 420
+                } action: { _, now in withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { away = now } }
+                // While the Mac is out of reach a line says so under the top bar. It is an inset of the conversation,
+                // not a row above it: a view above the conversation, even an empty one, pushes its first message down.
+                .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
                 .scrollDismissesKeyboard(.interactively)
                 // As in a Bot's chat: scrolling to the end is only asked for once the conversation is taller than the screen.
                 .onScrollGeometryChange(for: Bool.self) { g in g.contentSize.height > g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom } action: { _, now in
                     overflows = now
                     if now { proxy.scrollTo("end", anchor: .bottom) }
                 }
-                .onChange(of: items.last?.id) { if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
+                .onChange(of: items.last?.id) {
+                    if overflows { withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
+                    // An answer landing in the open chat is felt as well as seen.
+                    if scenePhase == .active, items.last?.kind == "assistant", model.fresh.contains(items.last?.id ?? "") { Haptics.soft() }
+                }
                 .onChange(of: attached.count + uploading) {
                     Task { try? await Task.sleep(for: .milliseconds(150)); if overflows { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
                 }
-                .task { await model.openGroup(groupId) }
+                .task {
+                    // What came in before this chat was opened is not shown arriving: only what comes from now on.
+                    model.fresh.subtract(items.map(\.id))
+                    await model.openGroup(groupId)
+                }
             }
+            // The Mac is back in reach: fetch what was said meanwhile.
+            .onChange(of: model.online) { if model.online { Task { await model.openGroup(groupId) } } }
             .onChange(of: draft) { Drafts.save(Drafts.key(group: groupId), draft) }
             Composer(placeholder: "Message \(group?.name ?? "the group")", draft: $draft, running: group?.running == true,
                      send: { text in
@@ -111,10 +159,11 @@ struct GroupChatView: View {
                              // If it did not go out, put the message back so nothing typed or attached is lost.
                              if await model.call("POST", "/groups/\(groupId)/messages", ["text": text, "files": going.map(\.file.path)]) == nil {
                                  attached = going; if draft.isEmpty { draft = text }
+                                 if !model.online { Haptics.warn(); model.confirm("Not sent: can't reach your Mac", symbol: "wifi.slash") }
                              }
                          }
                      },
-                     stop: { Task { await model.call("POST", "/groups/\(groupId)/stop") } },
+                     stop: { Haptics.tap(); Task { await model.call("POST", "/groups/\(groupId)/stop") } },
                      above: attached.isEmpty && uploading == 0 ? nil : AnyView(AttachmentStrip(attached: $attached, uploading: uploading)),
                      leading: AnyView(AttachButton(room: 10 - attached.count - uploading) { name, data, thumb in await attach(name, data, thumb) }),
                      hasAttachments: !attached.isEmpty, busy: uploading > 0)

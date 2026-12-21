@@ -18,7 +18,10 @@ struct PillButtonStyle: ButtonStyle {
             .foregroundStyle(foreground)
             .background(background, in: Capsule())
 
-            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
+            // A pill gives a little under the finger and springs back, so a tap is felt to land.
+            .opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
             .contentShape(Capsule())
     }
 
@@ -130,10 +133,13 @@ private struct CardModifier: ViewModifier {
 }
 
 private struct FieldModifier: ViewModifier {
+    /// Inside a card the box takes the page's colour, so it still reads as a box on the card's grey.
+    var inCard = false
     @Environment(\.onSheet) private var onSheet
     func body(content: Content) -> some View {
         content.padding(.horizontal, 14).padding(.vertical, 13)
-            .background(onSheet ? Theme.sheetField : Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(inCard ? (onSheet ? Theme.sheet : Theme.bg) : (onSheet ? Theme.sheetField : Theme.surface),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -151,7 +157,7 @@ extension View {
     }
 
     /// A text field in a form: a grey box with no outline.
-    func fieldBox() -> some View { modifier(FieldModifier()) }
+    func fieldBox(inCard: Bool = false) -> some View { modifier(FieldModifier(inCard: inCard)) }
 
     /// How every sheet in the app is presented, after the reference's "Create New Bot": a grey page with
     /// large corners, its own round close button and title instead of a navigation bar.
@@ -194,7 +200,112 @@ struct RowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(configuration.isPressed ? Theme.raised.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            // The highlight comes at once and leaves gently, as a row does in iOS's own lists.
+            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.25), value: configuration.isPressed)
     }
+}
+
+/// For round buttons and other small controls: the face shrinks a little while pressed and springs back.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.65), value: configuration.isPressed)
+    }
+}
+
+/// Shown while something is being fetched from the Mac: three moving dots and, if it helps, a word. One look
+/// for every screen that waits, in place of a bare "Loading…".
+struct LoadingNote: View {
+    var text = ""
+    var body: some View {
+        HStack(spacing: 10) {
+            WorkingDots()
+            if !text.isEmpty { Text(text).font(.small).foregroundStyle(Theme.muted) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text.isEmpty ? "Loading" : text)
+    }
+}
+
+extension View {
+    /// Content that scrolls under the top bar or the message field fades out there instead of being cut off.
+    func edgeFade(top: CGFloat = 18, bottom: CGFloat = 18) -> some View {
+        mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: top)
+                Rectangle().fill(.black)
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: bottom)
+            }
+        }
+    }
+}
+
+/// A line at the top of a screen while the Mac cannot be reached. It appears only after the Mac has been out of
+/// reach for a few seconds, so opening the app or changing network never flashes it, and it goes by itself when
+/// the Mac answers again. It takes the place of an alert: nothing has to be dismissed.
+struct ConnectionBanner: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var shown = false
+
+    var body: some View {
+        // A stack, not a Group: with nothing in it a Group is no view at all, and the timer below would never start.
+        VStack(spacing: 0) {
+            if shown {
+                HStack(spacing: 8) {
+                    Image(systemName: "wifi.slash").font(.system(size: 12, weight: .semibold))
+                    Text("Can't reach your Mac. Trying again…").font(.system(.footnote, weight: .medium)).lineLimit(1)
+                }
+                .foregroundStyle(Theme.warn)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Theme.warnBg, in: Capsule())
+                .padding(.bottom, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .task(id: model.online) {
+            if model.online { withAnimation(.snappy(duration: 0.25)) { shown = false }; return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled, !model.online { withAnimation(.snappy(duration: 0.3)) { shown = true } }
+        }
+    }
+}
+
+/// A word that appears for a moment at the bottom of the screen ("Copied"), then goes.
+struct Toast: Equatable, Identifiable {
+    let id = UUID()
+    let text: String
+    var symbol = "checkmark"
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+}
+private struct ToastModifier: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if let toast = model.toast {
+                Label(toast.text, systemImage: toast.symbol)
+                    .font(.system(.footnote, weight: .semibold)).foregroundStyle(Theme.onSolid)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Theme.solid, in: Capsule()).floatShadow()
+                    .padding(.bottom, 96)
+                    // It rises a little into place and fades where it stands, never sliding across the message field.
+                    .transition(.offset(y: 14).combined(with: .opacity))
+                    .id(toast.id)
+                    .task(id: toast.id) {
+                        try? await Task.sleep(for: .seconds(1.6))
+                        if !Task.isCancelled, model.toast == toast { withAnimation(.easeIn(duration: 0.2)) { model.toast = nil } }
+                    }
+                    .accessibilityAddTraits(.isStaticText)
+            }
+        }
+    }
+}
+extension View {
+    /// Where short confirmations ("Copied") show. Put once, on the whole app.
+    func toasts() -> some View { modifier(ToastModifier()) }
 }
 
 /// A thin line between rows inside a card.
@@ -248,6 +359,19 @@ struct DetailSection<Content: View>: View {
             .padding(.leading, 6)
             content
         }
+    }
+}
+
+/// What a section says when it has nothing to show: an icon and a line, in the card its rows would sit in.
+struct EmptyRow: View {
+    let symbol: String
+    let text: String
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.faint).frame(width: 20)
+            Text(text).font(.small).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .card(padding: 16)
     }
 }
 

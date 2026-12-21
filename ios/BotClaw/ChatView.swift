@@ -70,6 +70,8 @@ struct ChatView: View {
     @State private var typing = false
     @State private var loadingEarlier = false
     @State private var overflows = false
+    /// True while the conversation is scrolled well back from its latest message.
+    @State private var away = false
     /// False until the chat's messages are in and it sits at the latest: until then it is not shown, so opening a
     /// chat never shows the conversation rolling down to the end.
     @State private var placed = false
@@ -123,11 +125,15 @@ struct ChatView: View {
                                 .buttonStyle(PillButtonStyle(kind: .quiet)).disabled(loadingEarlier)
                                 .frame(maxWidth: .infinity).padding(.bottom, 6)
                         }
-                        if items.isEmpty, let bot {
+                        // Not laid out while the chat is still being fetched: it would take up room the messages
+                        // then do not, and a short conversation would open pushed down the screen.
+                        if items.isEmpty, placed || model.items[botId] != nil, let bot {
                             VStack(spacing: 10) {
                                 BotAvatar(bot: bot, size: 72)
                                 Text(bot.name).font(.system(.title3, weight: .semibold)).foregroundStyle(Theme.text)
-                                Text("Give \(bot.name) one job: what you want back, where to look, and when to check with you.")
+                                // A chat that could not be fetched is not an empty one, and does not say it is.
+                                Text(model.items[botId] == nil ? "This conversation will show as soon as your Mac is reachable."
+                                     : "Give \(bot.name) one job: what you want back, where to look, and when to check with you.")
                                     .font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity).padding(.top, 90).padding(.horizontal, 30)
@@ -163,11 +169,32 @@ struct ChatView: View {
                             Text("\(bot.queued) message\(bot.queued == 1 ? "" : "s") waiting for \(bot.name) to finish")
                                 .font(.tiny).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
                         }
-                        Color.clear.frame(height: 1).id("end")
+                        // The end is a little taller than nothing, so the latest message stops clear of the fade.
+                        Color.clear.frame(height: 12).id("end")
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 2)
                     .opacity(placed ? 1 : 0)
                 }
+                // Messages fade out under the top bar and above the message field instead of being cut off.
+                .edgeFade(top: 14, bottom: 16)
+                // Scrolled back through the conversation: a round button brings the latest back.
+                .overlay(alignment: .bottom) {
+                    if away {
+                        Button { withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } } label: {
+                            RoundIcon(symbol: "arrow.down", size: 38)
+                        }
+                        .buttonStyle(PressStyle())
+                        .padding(.bottom, 10)
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
+                        .accessibilityLabel("Go to the latest message")
+                    }
+                }
+                .onScrollGeometryChange(for: Bool.self) { g in
+                    g.contentSize.height - g.contentOffset.y - g.containerSize.height + g.contentInsets.bottom > 420
+                } action: { _, now in withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { away = now } }
+                // While the Mac is out of reach a line says so under the top bar. It is an inset of the conversation,
+                // not a row above it: a view above the conversation, even an empty one, pushes its first message down.
+                .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
                 // A chat opens at its latest message, and rows measured late above it do not move what is on screen.
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 .defaultScrollAnchor(.bottom, for: .sizeChanges)
@@ -179,7 +206,11 @@ struct ChatView: View {
                     if now { toLatest(proxy) }
                 }
                 // Only a message that arrives while the chat is open slides into view; the first load does not.
-                .onChange(of: items.last?.id) { if overflows && placed { withAnimation(.easeOut(duration: 0.3)) { toLatest(proxy) } } }
+                .onChange(of: items.last?.id) {
+                    if overflows && placed { withAnimation(.easeOut(duration: 0.3)) { toLatest(proxy) } }
+                    // An answer landing in the open chat is felt as well as seen.
+                    if placed, scenePhase == .active, items.last?.kind == "assistant" { Haptics.soft() }
+                }
                 // Keep the latest in view when the keyboard comes up, whether for a message or for a sign-in form,
                 // and when photos or files are added above the message field.
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
@@ -198,6 +229,8 @@ struct ChatView: View {
                     if !placed { model.fresh.subtract(items.map(\.id)); await place(proxy) }
                 }
             }
+            // The Mac is back in reach: fetch what was said meanwhile, or the chat itself if it never loaded.
+            .onChange(of: model.online) { if model.online { Task { await model.open(botId) } } }
             // Anything put here from outside (a link, Siri, "Add to chat") lands in the message field.
             .onChange(of: draft) { Drafts.save(Drafts.key(bot: botId), draft) }
             .onReceive(NotificationCenter.default.publisher(for: Prefill.arrived)) { note in
@@ -218,6 +251,7 @@ struct ChatView: View {
                              // If it did not go out, put the message back so nothing typed or attached is lost.
                              if !(await model.send(text, files: going.map(\.file.path), to: botId, replyTo: answering?.id)) {
                                  attached = going; replyTo = answering; if draft.isEmpty { draft = text }
+                                 if !model.online { Haptics.warn(); model.confirm("Not sent: can't reach your Mac", symbol: "wifi.slash") }
                              }
                          }
                      },
@@ -405,19 +439,28 @@ struct Composer: View {
                                 .frame(width: 40, height: 50).contentShape(Rectangle())
                         }
                         .accessibilityLabel(dictating ? "Stop dictation" : "Start dictation")
+                        .buttonStyle(PressStyle())
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
+                    // Send and Stop grow in and out of the field's end rather than blinking in.
                     Group {
                         if running && !ready {
-                            Button(action: stop) { face("stop.fill") }.accessibilityLabel("Stop")
+                            Button { Haptics.tap(); stop() } label: { face("stop.fill") }.accessibilityLabel("Stop")
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
                         } else if ready {
                             Button { draft = ""; send(text) } label: { face("arrow.up") }.accessibilityLabel("Send")
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     }
+                    .buttonStyle(PressStyle())
                     .padding(.trailing, 6)
                 }
             }
             .frame(minHeight: 50)
             .background(RoundedRectangle(cornerRadius: 25, style: .continuous).fill(Theme.float).floatShadow())
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: ready)
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: running)
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: dictating)
         }
         .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 8)
         .background(Theme.bg)
@@ -473,7 +516,7 @@ struct Bubble<Content: View>: View {
                     } label: { Label("React", systemImage: "face.smiling") }
                     if let reply { Button { reply(item) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") } }
                     if let text = item.text, !text.isEmpty {
-                        Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                        Button { UIPasteboard.general.string = text; model.confirm("Copied") } label: { Label("Copy", systemImage: "doc.on.doc") }
                         if let select { Button { select(item) } label: { Label("Select text", systemImage: "text.cursor") } }
                     }
                     if item.reaction != nil { Button(role: .destructive) { react(item, nil) } label: { Label("Remove reaction", systemImage: "xmark") } }
@@ -635,9 +678,9 @@ struct ApprovalCard: View {
             }
             HStack(spacing: 8) {
                 if !item.macOnly {
-                    Button("Allow once") { Task { await model.decide(item.id, allow: true) } }.buttonStyle(PillButtonStyle(kind: .primary))
+                    Button("Allow once") { Haptics.done(); Task { await model.decide(item.id, allow: true) } }.buttonStyle(PillButtonStyle(kind: .primary))
                 }
-                Button("Deny") { Task { await model.decide(item.id, allow: false) } }.buttonStyle(PillButtonStyle())
+                Button("Deny") { Haptics.tap(); Task { await model.decide(item.id, allow: false) } }.buttonStyle(PillButtonStyle())
             }
             .padding(.top, 2)
             Text(item.macOnly ? "To allow this, answer on the Mac." : item.canAlways ? "To always allow this, answer on the Mac." : "This one asks every time.").font(.tiny).foregroundStyle(Theme.faint)

@@ -51,6 +51,8 @@ struct BotsView: View {
         NavigationStack(path: $nav.path) {
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    // Only once there are Bots to show: before that, the placeholders already say it.
+                    if !model.bots.isEmpty { ConnectionBanner() }
                     if !wanted.isEmpty {
                         if shows(.bots) { ForEach(matches) { row($0) } }
                         if shows(.groups) {
@@ -132,6 +134,9 @@ struct BotsView: View {
                     }
                 }
                 .padding(.bottom, 24)
+                // A Bot that moves up the list, starts working or gets a new message does so in one smooth motion.
+                .animation(.snappy(duration: 0.3), value: model.bots)
+                .animation(.snappy(duration: 0.3), value: model.groups)
             }
             .scrollDismissesKeyboard(.immediately)
             .task(id: wanted) {
@@ -181,12 +186,32 @@ struct BotsView: View {
             }
             #if DEBUG
             // For automated checks: "-openBot <name>" opens that Bot's chat, "-openSettings 1" the settings sheet.
-            .onChange(of: model.bots.count) {
-                if nav.path.isEmpty, let name = UserDefaults.standard.string(forKey: "openBot"), let bot = model.bots.first(where: { $0.name == name }) {
+            // "-openScreen today|library|computer|routine|group|newBot|newGroup|search" opens that screen (for the
+            // named Bot where it needs one).
+            .onChange(of: model.bots.count, initial: true) {
+                let d = UserDefaults.standard
+                if nav.path.isEmpty, let name = d.string(forKey: "openBot"), let bot = model.bots.first(where: { $0.name == name }) {
                     // "-openDetails 1" goes on to that Bot's details.
-                    nav.path = UserDefaults.standard.bool(forKey: "openDetails") ? [.chat(bot.id), .details(bot.id)] : [.chat(bot.id)]
+                    switch d.string(forKey: "openScreen") ?? "" {
+                    case "library": nav.path = [.library(bot.id)]
+                    case "computer": nav.path = [.computer(bot.id)]
+                    case "routine": nav.path = [.routine(bot: bot.id, id: nil)]
+                    default: nav.path = d.bool(forKey: "openDetails") ? [.chat(bot.id), .details(bot.id)] : [.chat(bot.id)]
+                    }
                 }
-                if UserDefaults.standard.bool(forKey: "openSettings") { showSettings = true }
+                if nav.path.isEmpty, !model.bots.isEmpty {
+                    switch d.string(forKey: "openScreen") ?? "" {
+                    case "today": nav.path = [.today]
+                    case "group": if let group = model.groups.first { nav.path = [.group(group.id)] }
+                    case "newBot": newBot = true
+                    case "newGroup": newGroup = true
+                    case "search": searching = true; query = d.string(forKey: "openQuery") ?? "a"
+                    default: break
+                    }
+                }
+                if d.bool(forKey: "openSettings") { showSettings = true }
+                // "-demoToast 1" shows the short confirmation that Copy and the like give.
+                if d.bool(forKey: "demoToast"), !model.bots.isEmpty { model.confirm("Copied") }
             }
             #endif
         }
@@ -241,12 +266,14 @@ struct BotsView: View {
         VStack(spacing: 12) {
             HStack(spacing: 6) {
                 Button { showSettings = true } label: { ProfileFace(online: model.online) }
+                    .buttonStyle(PressStyle())
                     .accessibilityLabel(model.online ? "Settings. Connected to your Mac" : "Settings. Looking for your Mac")
                 Spacer(minLength: 8)
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { searching.toggle() }
                     if searching { searchFocused = true } else { query = ""; scope = .all }
-                } label: { RoundIcon(symbol: searching ? "xmark" : "magnifyingglass") }
+                } label: { RoundIcon(symbol: searching ? "xmark" : "magnifyingglass").contentTransition(.symbolEffect(.replace)) }
+                    .buttonStyle(PressStyle())
                     .accessibilityLabel(searching ? "Close search" : "Search")
                 Menu {
                     Button("New Bot", systemImage: "plus.circle") { newBot = true }
