@@ -392,6 +392,7 @@ struct Composer: View {
                 HStack(alignment: .bottom, spacing: 2) {
                     TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(Theme.faint), axis: .vertical)
                         .lineLimit(1...6).focused($typing).font(.callout).foregroundStyle(Theme.text)
+                        .modifier(Reading(direction: draft.readingDirection))   // Hebrew is typed from the right
                         .padding(.leading, 18).padding(.trailing, 4).padding(.vertical, 14)
                     if let dictate, dictating || !ready || text.isEmpty {
                         Button(action: dictate) {
@@ -533,6 +534,7 @@ struct ItemRow: View {
                             NavigationLink(value: Route.file(path)) { FileChip(path: path) }.buttonStyle(.plain)
                         }
                     }
+                    .modifier(Reading(direction: (item.text ?? "").readingDirection))
                 }
             } else if item.origin == "routine" || (item.origin == "webhook" && item.started == "watch") {
                 // A routine or a watch sends the same instructions every run: one line, and a tap shows them.
@@ -543,6 +545,7 @@ struct ItemRow: View {
                     Text(item.origin == "bot" ? "From \(item.from ?? "a Bot")" : "\(item.origin == "webhook" ? (item.started == "watch" ? "Watch" : "Webhook") : "Routine") · \(item.routineName ?? "")")
                         .font(.tiny).foregroundStyle(Theme.muted)
                     Text(item.text ?? "").font(.reading).foregroundStyle(Theme.text)
+                        .modifier(Reading(direction: (item.text ?? "").readingDirection, fill: true))
                 }
                 .padding(.horizontal, 13).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.trim.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
@@ -560,7 +563,7 @@ struct ItemRow: View {
             Bubble(mine: false, item: item) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.to.map { "Sent to \($0)" } ?? item.from.map { "Answer from \($0)" } ?? "Bot message").font(.caption2).foregroundStyle(Theme.muted)
-                    Text(item.text ?? "")
+                    Text(item.text ?? "").modifier(Reading(direction: (item.text ?? "").readingDirection, fill: true))
                 }
             }
         case "thinking":

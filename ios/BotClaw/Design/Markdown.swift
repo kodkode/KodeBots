@@ -96,9 +96,23 @@ struct MarkdownText: View {
         return n
     }
 
+    /// Which way the text as a whole reads: the way of its first block of words.
+    private var direction: LayoutDirection? { blocks.lazy.compactMap(\.direction).first }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(blocks) { block in
+                // Each block starts from the side its own language starts from: Hebrew from the right, English
+                // from the left, also when one message holds both.
+                piece(block).modifier(Reading(direction: block.direction, fill: true))
+            }
+        }
+        .modifier(Reading(direction: direction))
+        .font(.reading)
+        .tint(Theme.mention)
+    }
+
+    @ViewBuilder private func piece(_ block: Block) -> some View {
                 switch block.kind {
                 case .heading(let level):
                     Text(block.text).font(.system(level <= 1 ? .headline : .subheadline, weight: .semibold))
@@ -137,10 +151,6 @@ struct MarkdownText: View {
                         Text(block.text).padding(.leading, CGFloat(block.indent) * 16 + (block.indent > 0 ? 21 : 0))
                     }
                 }
-            }
-        }
-        .font(.reading)
-        .tint(Theme.mention)
     }
 
     struct Block: Identifiable {
@@ -155,12 +165,15 @@ struct MarkdownText: View {
         var alignments: [HorizontalAlignment] = []
         var tableID: Int?
         var rowIDs: [Int] = []
+        /// Which way its words read, set once when the text is parsed. Code always reads from the left; a table,
+        /// a line and a block with no letters in it go the way of the text around them.
+        var direction: LayoutDirection?
     }
 
     static func parse(_ source: String) -> [Block] {
         let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: true, interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
         guard let parsed = try? AttributedString(markdown: source, options: options) else {
-            return [Block(id: 0, kind: .paragraph, text: AttributedString(source))]
+            return [Block(id: 0, kind: .paragraph, text: AttributedString(source), direction: source.readingDirection)]
         }
         var blocks: [Block] = []
         var lastIntent: PresentationIntent?
@@ -236,7 +249,15 @@ struct MarkdownText: View {
                 blocks[i].text = text
             }
         }
-        return blocks.isEmpty ? [Block(id: 0, kind: .paragraph, text: AttributedString(source))] : blocks
+        if blocks.isEmpty { blocks = [Block(id: 0, kind: .paragraph, text: AttributedString(source))] }
+        for i in blocks.indices {
+            switch blocks[i].kind {
+            case .code: blocks[i].direction = .leftToRight
+            case .table, .rule: break
+            default: blocks[i].direction = String(blocks[i].text.characters).readingDirection
+            }
+        }
+        return blocks
     }
 
     /// Where a run sits if it is inside a table: which table, which row (its identity; the header comes first) and which column.
@@ -532,6 +553,40 @@ private struct ChartBlock: View {
             Chart(points) { p in
                 BarMark(x: .value("Label", p.label), y: .value("Value", p.value)).foregroundStyle(by: .value("Series", p.series)).position(by: .value("Series", p.series))
             }
+        }
+    }
+}
+
+extension StringProtocol {
+    /// Which way a text reads, by its first letter that has a direction of its own, as Unicode's rule for plain
+    /// text has it: right to left for Hebrew, Arabic and the other scripts written that way, left to right for
+    /// any other letter. Nil when it holds no letters (numbers, emoji, punctuation).
+    var readingDirection: LayoutDirection? {
+        for scalar in unicodeScalars {
+            switch scalar.value {
+            case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF:
+                if scalar.properties.isAlphabetic { return .rightToLeft }
+            default:
+                if scalar.properties.isAlphabetic { return .leftToRight }
+            }
+        }
+        return nil
+    }
+}
+
+/// Lays its content out the way its text reads, when that is not the way of what surrounds it. With `fill`, the
+/// content also takes the full width, so that it starts from its own side; without, it keeps its own width.
+struct Reading: ViewModifier {
+    let direction: LayoutDirection?
+    var fill = false
+    @Environment(\.layoutDirection) private var around
+
+    func body(content: Content) -> some View {
+        if let direction, direction != around {
+            if fill { content.frame(maxWidth: .infinity, alignment: .leading).environment(\.layoutDirection, direction) }
+            else { content.environment(\.layoutDirection, direction) }
+        } else {
+            content
         }
     }
 }
