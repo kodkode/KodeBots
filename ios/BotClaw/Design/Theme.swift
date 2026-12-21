@@ -54,7 +54,7 @@ extension UIColor {
     }
 }
 
-/// The colour your own messages take in a Bot's chat, in light mode: that Bot's colour. Group chats leave it unset.
+/// The colour your own messages take in a Bot's chat: that Bot's colour. Group chats leave it unset.
 private struct MineTint: EnvironmentKey { static let defaultValue: String? = nil }
 extension EnvironmentValues {
     var mineTint: String? { get { self[MineTint.self] } set { self[MineTint.self] = newValue } }
@@ -69,6 +69,17 @@ extension Theme {
         func lin(_ c: UInt64) -> Double { let v = Double(c) / 255; return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         let lum = 0.2126 * lin((value >> 16) & 0xff) + 0.7152 * lin((value >> 8) & 0xff) + 0.0722 * lin(value & 0xff)
         return 1.05 / (lum + 0.05) >= 3 ? .white : Color(hex: "#141414")
+    }
+}
+
+extension Theme {
+    /// True for a colour so dark it would vanish on the dark page. The same rule as a Bot's face (AvatarView).
+    static func inky(hex: String?) -> Bool {
+        guard let hex else { return false }
+        var value: UInt64 = 0
+        Scanner(string: hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))).scanHexInt64(&value)
+        let r = Double((value >> 16) & 0xff), g = Double((value >> 8) & 0xff), b = Double(value & 0xff)
+        return 0.299 * r + 0.587 * g + 0.114 * b < 40
     }
 }
 

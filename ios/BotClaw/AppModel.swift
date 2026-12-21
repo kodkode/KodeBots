@@ -60,6 +60,8 @@ final class AppModel: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: "connection"),
            let saved = try? JSONDecoder().decode(Connection.self, from: data), let token = TokenStore.load() {
             connect(saved, token: token)
+            // What the home screen last showed is shown again at once, while the Mac is being reached.
+            if let last = HomeShelf.load() { bots = last.bots.values; groups = last.groups?.values ?? [] }
         }
         #if DEBUG
         // For automated checks in the simulator: pair from launch arguments instead of the pairing screen.
@@ -111,6 +113,7 @@ final class AppModel: ObservableObject {
         TokenStore.clear()
         UserDefaults.standard.removeObject(forKey: "connection")
         BotShelf.clear()
+        HomeShelf.clear()
         connection = nil
         bots = []; groups = []; items = [:]; groupItems = [:]; extras = [:]; fresh = []; online = false; route = nil
     }
@@ -160,7 +163,9 @@ final class AppModel: ObservableObject {
     func refresh() async {
         guard let client else { return }
         do {
-            let state = try await client.send("GET", "/m/api/state", as: StateResponse.self)
+            let answer = try await client.get("/m/api/state")
+            let state = try JSONDecoder().decode(StateResponse.self, from: answer)
+            HomeShelf.save(answer)
             bots = state.bots.values
             if BotShelf.save(bots) { KodeBotsShortcuts.updateAppShortcutParameters() }
             groups = state.groups?.values ?? []
@@ -520,5 +525,48 @@ final class AppModel: ObservableObject {
             Task { await refresh() }
         default: break
         }
+    }
+}
+
+/// The home screen as the Mac last described it, kept on this phone so the app opens on your Bots at once instead
+/// of on an empty page while it reaches the Mac. It is replaced by the Mac's answer as soon as that comes, and
+/// removed when the phone is unpaired. Kept out of backups and unreadable until the phone is first unlocked.
+enum HomeShelf {
+    private static var file: URL? {
+        guard let folder = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
+        return folder.appendingPathComponent("home.json")
+    }
+    @MainActor private static var saved: Data?
+
+    /// Only the Bots and the group chats are kept: what the home screen draws. The Mac's settings, providers and
+    /// connected apps are not written to the phone.
+    @MainActor static func save(_ answer: Data) {
+        guard answer != saved, let file else { return }
+        saved = answer
+        Task.detached(priority: .utility) {
+            guard let whole = try? JSONSerialization.jsonObject(with: answer) as? [String: Any], let bots = whole["bots"] else { return }
+            var kept: [String: Any] = ["bots": bots]
+            if let groups = whole["groups"] { kept["groups"] = groups }
+            guard let data = try? JSONSerialization.data(withJSONObject: kept) else { return }
+            try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            var target = file, keep = URLResourceValues()
+            keep.isExcludedFromBackup = true
+            try? target.setResourceValues(keep)
+        }
+    }
+
+    /// No Bot is shown as working from memory: whether one is, only the Mac can say.
+    static func load() -> StateResponse? {
+        guard let file, let data = try? Data(contentsOf: file),
+              var whole = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let bots = whole["bots"] as? [[String: Any]] {
+            whole["bots"] = bots.map { bot in var bot = bot; bot["running"] = false; bot["queued"] = 0; return bot }
+        }
+        guard let calm = try? JSONSerialization.data(withJSONObject: whole) else { return nil }
+        return try? JSONDecoder().decode(StateResponse.self, from: calm)
+    }
+
+    static func clear() {
+        if let file { try? FileManager.default.removeItem(at: file) }
     }
 }

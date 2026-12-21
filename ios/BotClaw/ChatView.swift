@@ -451,8 +451,9 @@ struct Bubble<Content: View>: View {
     @Environment(\.replyAction) private var reply
     @Environment(\.selectAction) private var select
     var body: some View {
-        // In light mode, in a Bot's own chat, yours is in that Bot's colour, as on the Mac.
-        let colored = mine && scheme == .light ? tint : nil
+        // In a Bot's own chat, yours is in that Bot's colour, in the light theme and the dark one. A colour so
+        // dark that it would vanish on the dark page keeps the grey bubble there.
+        let colored = mine && !(scheme == .dark && Theme.inky(hex: tint)) ? tint : nil
         content
             .font(.reading)
             .foregroundStyle(colored.map { Theme.on(hex: $0) } ?? (mine ? Theme.onBubbleUser : Theme.text))

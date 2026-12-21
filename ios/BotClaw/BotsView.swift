@@ -127,7 +127,8 @@ struct BotsView: View {
                             .buttonStyle(.plain)
                             if showHidden { ForEach(hidden) { row($0) } }
                         }
-                        if model.bots.isEmpty { emptyNote }
+                        // Nothing to show yet and the Mac not reached: moving placeholders, not a bare line of text.
+                        if model.bots.isEmpty { if model.online { emptyNote } else { ReachingMac() } }
                     }
                 }
                 .padding(.bottom, 24)
@@ -292,6 +293,45 @@ struct BotsView: View {
             : "Looking for your Mac…"
         Text(text).font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(.top, 60).padding(.horizontal, 30)
+    }
+}
+
+/// Shown on the home screen while the Mac has not been reached and there is nothing kept from last time: rows in
+/// the shape of the Bots to come, softly pulsing one after another. If it takes more than a moment, a line says
+/// what the app is waiting for. The rows hold still when Reduce Motion is on.
+struct ReachingMac: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var lit = false
+    @State private var slow = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<5, id: \.self) { n in
+                HStack(spacing: 17) {
+                    Circle().fill(Theme.raised).frame(width: 48, height: 48)
+                    VStack(alignment: .leading, spacing: 9) {
+                        Capsule().fill(Theme.raised).frame(width: CGFloat([120, 90, 140, 100, 115][n]), height: 13)
+                        Capsule().fill(Theme.surface).frame(width: CGFloat([210, 170, 230, 150, 190][n]), height: 11)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 22).padding(.vertical, 18)
+                .opacity(lit ? 1 : 0.45)
+                .animation(still ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true).delay(Double(n) * 0.12), value: lit)
+            }
+            if slow {
+                Text("Looking for your Mac…").font(.reading).foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity).padding(.top, 18).padding(.horizontal, 30)
+                    .transition(.opacity)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Looking for your Mac")
+        .onAppear { if !still { lit = true } }
+        .task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { slow = true } }
+        }
     }
 }
 
