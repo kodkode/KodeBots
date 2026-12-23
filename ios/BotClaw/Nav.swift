@@ -7,6 +7,9 @@ enum Route: Hashable {
     /// A routine of a Bot; no id means a new one.
     case routine(bot: String, id: String?)
     case page(bot: String, id: String)
+    /// What a Page held before, and one of those versions.
+    case pageVersions(bot: String, page: String)
+    case pageVersion(bot: String, page: String, id: String)
     case group(String)
     /// What waits for you, what ran without you, the latest replies and Pages.
     case today
@@ -21,6 +24,9 @@ enum Route: Hashable {
 
 @MainActor
 final class Nav: ObservableObject {
-    @Published var path: [Route] = []
+    /// The keyboard goes before another screen opens. Left up, iOS brought it back on the way back, over the message field.
+    @Published var path: [Route] = [] {
+        didSet { if path.count > oldValue.count { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) } }
+    }
     func home() { path = [] }
 }

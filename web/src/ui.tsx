@@ -3,7 +3,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chartSvg, readChart } from "./chart.ts";
 import { callKey, readButton, readLive, type LiveValue, type PageButton } from "./page-button.ts";
-import type { Bot } from "./api.ts";
+import { api, door, type Bot } from "./api.ts";
 
 // Avatars in the style the reference app uses: a flat shape in the Bot's colour with two tilted white
 // eye bars. The shapes are drawn here from scratch; an uploaded picture replaces the face.
@@ -86,6 +86,8 @@ const ICONS: Record<string, ReactNode> = {
   download: <path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19.5h14" />,
   copy: <><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5" /></>,
   pin: <path d="M9 4h6l-1 6 3 3H7l3-3ZM12 13v7" />,
+  pencil: <path d="M4.5 19.5 5.500 15 16 4.500l3.500 3.500L9 18.500ZM13.500 7l3.500 3.500" />,
+  folder: <path d="M3.500 7A1.500 1.500 0 0 1 5 5.500h4.500l2 2.500H19A1.500 1.500 0 0 1 20.500 9.500V17a1.500 1.500 0 0 1-1.500 1.500H5A1.500 1.500 0 0 1 3.500 17Z" />,
   link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.700-5.700l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.700 5.700l1-1" /></>,
   image: <><rect x="3.5" y="5" width="17" height="14" rx="2.500" /><circle cx="9" cy="10" r="1.6" /><path d="m5 17 5-4.500 4 3.500 2.500-2 3 2.500" /></>,
   phone: <path d="M6.5 4h3l1.5 4-2 1.500a11 11 0 0 0 5.500 5.500l1.500-2 4 1.500v3a1.500 1.500 0 0 1-1.500 1.500A14.500 14.500 0 0 1 5 5.500 1.500 1.500 0 0 1 6.500 4Z" />,
@@ -173,8 +175,8 @@ export function Toggle({ checked, onChange, label, hint }: { checked: boolean; o
 // A remote image is a request to whatever address the Bot wrote, with whatever it put in that address,
 // so images are shown as a link the user can choose to open instead.
 export const Md = memo(function Md({ children, filters, onButton }: {
-  children: string; /** In a Page: a long table gets a filter box. */ filters?: boolean;
-  /** In a Page: a ```button block is drawn as a button that calls this. Anywhere else it stays code. */ onButton?: (b: PageButton) => void;
+  children: string; /** In a Page: a long table gets a filter box, and button and live blocks are drawn. */ filters?: boolean;
+  /** In a Page: what its buttons call. Without it (an earlier version of a Page) they are drawn but cannot be pressed. */ onButton?: (b: PageButton) => void;
 }) {
   // The same components every time, so a table's filter keeps what was typed while the Page refreshes.
   const press = useRef(onButton); press.current = onButton;
@@ -205,9 +207,9 @@ function mdComponents(filters: boolean, onButton?: (b: PageButton) => void): Com
             const v = readLive(String(code.children?.[0]?.value ?? ""));
             if (v) return <LiveTile v={v} />;
           }
-          if (onButton && code?.properties?.className?.includes?.("language-button")) {
+          if (filters && code?.properties?.className?.includes?.("language-button")) {
             const b = readButton(String(code.children?.[0]?.value ?? ""));
-            if (b) return <p className="page-button"><button className="primary" onClick={() => onButton(b)}><Icon name="play" size={12} /> {b.label}</button></p>;
+            if (b) return <p className="page-button"><button className="primary" disabled={!onButton} onClick={onButton && (() => onButton(b))}><Icon name="play" size={12} /> {b.label}</button></p>;
           }
           return <pre dir="ltr">{children}</pre>;
         },
@@ -328,6 +330,7 @@ export function Viewer({ paths, start = 0, onClose }: { paths: string[]; start?:
       <div className="viewer-bar">
         <span className="lightbox-name">{path}{paths.length > 1 ? `  ·  ${at + 1} of ${paths.length}` : ""}</span>
         <span className="viewer-note" role="status">{note}</span>
+        {!door.limited && <button className="round" onClick={() => void reveal(path).catch((e) => say(e.message))} aria-label="Show in Finder" title="Show in Finder"><Icon name="folder" /></button>}
         <button className="round" onClick={copy} aria-label="Copy image" title="Copy image"><Icon name="copy" /></button>
         <a className="round as-button" href={imageUrl(path)} download={path.split("/").pop()} aria-label="Save image" title="Save image"><Icon name="download" /></a>
         <button className="round" onClick={onClose} aria-label="Close" title="Close (Esc)"><Icon name="x" /></button>
@@ -348,12 +351,20 @@ export function Viewer({ paths, start = 0, onClose }: { paths: string[]; start?:
 
 export const fileSize = (n: number) => n < 1000 ? `${n} bytes` : n < 1_000_000 ? `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)} KB` : `${(n / 1_000_000).toFixed(1)} MB`;
 
+const reveal = (path: string) => api("POST", "/api/files/reveal", { path });
+/** Opens Finder with this file picked out. Left out when the app is used from another Mac: Finder would open where nobody sees it. */
+export function ShowInFinder({ path, onError }: { path: string; onError: (m: string) => void }) {
+  if (door.limited) return null;
+  return <button onClick={() => void reveal(path).catch((e) => onError(e.message))}>Show in Finder</button>;
+}
+
 /** A file from the workspace, opened from a card or the Library: a picture large, text as text (Markdown drawn),
  *  anything else by its name and size. */
 export function FilePreview({ path, onClose }: { path: string; onClose: () => void }) {
   const [file, setFile] = useState<{ size: number; binary: boolean; truncated: boolean; content: string; image: boolean } | null>(null);
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
+  const [unshown, setUnshown] = useState(""); // why Finder did not open
   useEffect(() => {
     let live = true;
     fetch(`/api/files?path=${encodeURIComponent(path)}`).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error || "cannot read"); return d; })
@@ -370,8 +381,14 @@ export function FilePreview({ path, onClose }: { path: string; onClose: () => vo
       {file && (file.binary
         ? <p className="muted">This file is not text, so it cannot be shown here. It is in the Bots' workspace at <code>{path}</code>.</p>
         : /\.(md|markdown)$/i.test(name) ? <article className="page-view file-view"><Md>{file.content}</Md></article> : <pre className="file-view">{file.content}</pre>)}
-      {file?.truncated && <p className="muted small">Only the first part is shown.</p>}
-      {file && !file.binary && <div className="row end"><button onClick={() => { void navigator.clipboard.writeText(file.content).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }); }}>{copied ? "Copied" : "Copy text"}</button></div>}
+      {file?.truncated && !file.binary && <p className="muted small">Only the first part is shown.</p>}
+      {unshown && <p className="error" role="alert">{unshown}</p>}
+      {file && (
+        <div className="row end">
+          <ShowInFinder path={path} onError={setUnshown} />
+          {!file.binary && <button onClick={() => { void navigator.clipboard.writeText(file.content).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }); }}>{copied ? "Copied" : "Copy text"}</button>}
+        </div>
+      )}
     </Modal>
   );
 }

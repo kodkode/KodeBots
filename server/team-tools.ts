@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { all, get, run, uid } from "./db.ts";
+import { savePage } from "./pages.ts";
 import { tool, type BotRow } from "./tool-types.ts";
 
 // Set by agent.ts at startup; avoids a circular import of the run loop.
@@ -79,10 +80,7 @@ export const TEAM_TOOLS = [
     input: z.object({ title: z.string().min(1).max(120), content: z.string().max(200_000).describe("The whole Page in Markdown") }),
     summarize: (i) => i.title,
     run: async (i, ctx) => {
-      const existing = get("SELECT id FROM pages WHERE bot_id = ? AND title = ? COLLATE NOCASE", ctx.bot.id, i.title);
-      if (existing) run("UPDATE pages SET content = ?, updated = ? WHERE id = ?", i.content, Date.now(), existing.id);
-      else run("INSERT INTO pages (id, bot_id, title, content, updated) VALUES (?, ?, ?, ?, ?)", uid(), ctx.bot.id, i.title, i.content, Date.now());
-      return `Page "${i.title}" ${existing ? "updated" : "created"}. The user can open it under Pages.`;
+      return `Page "${i.title}" ${savePage(ctx.bot.id, i.title, i.content)}. The user can open it under Pages.`;
     },
   }),
   tool({

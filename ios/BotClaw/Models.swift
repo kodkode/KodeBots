@@ -172,6 +172,8 @@ struct ChatItem: Identifiable, Hashable {
     /// Your message, written while the Bot worked: `waiting` for its turn, or `unsent` when the work was stopped before it.
     var waiting = false
     var unsent = false
+    /// An error whose message can be taken up again ("Try again").
+    var retry = false
     /// No Bot has read it, so it can still be taken back.
     var notRead: Bool { waiting || unsent }
 }
@@ -220,7 +222,7 @@ extension ChatItem: Decodable {
     }
     enum DataKeys: String, CodingKey {
         case text, origin, routineName, started, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
-        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links, macOnly, waiting, unsent
+        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links, macOnly, waiting, unsent, retry
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -254,7 +256,7 @@ extension ChatItem: Decodable {
         edited = d.flag(.edited)
         macOnly = d.flag(.macOnly)
         canAlways = d.contains(.rule)
-        waiting = d.flag(.waiting); unsent = d.flag(.unsent)
+        waiting = d.flag(.waiting); unsent = d.flag(.unsent); retry = d.flag(.retry)
     }
 }
 
@@ -384,6 +386,21 @@ struct Page: Decodable, Identifiable, Hashable {
     var shared: Bool? = nil
     var shareUrl: String? = nil
 }
+/// What a Page held before: when that was written, by whom, and, once opened, the text itself.
+struct PageVersion: Decodable, Identifiable, Hashable {
+    let id: String
+    let ts: Double
+    let by: String
+    let title: String
+    let content: String
+    enum CodingKeys: String, CodingKey { case id, ts, by, title, content }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        ts = c.number(.ts); by = c.text(.by); title = c.text(.title); content = c.text(.content)
+    }
+}
+struct PageVersions: Decodable { let versions: LenientList<PageVersion> }
 struct MemoryNote: Decodable, Identifiable, Hashable { let id: String; let text: String }
 struct Rule: Decodable, Identifiable, Hashable { let id: String; let kind: String; let pattern: String }
 
@@ -407,6 +424,8 @@ struct Uploaded: Decodable, Hashable, Identifiable {
     let image: Bool
     var id: String { path }
     enum CodingKeys: String, CodingKey { case path, name, image }
+    /// A file that is in the workspace already, to go out with another message.
+    init(path: String, name: String, image: Bool) { self.path = path; self.name = name; self.image = image }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         path = try c.decode(String.self, forKey: .path); name = c.text(.name); image = c.flag(.image)

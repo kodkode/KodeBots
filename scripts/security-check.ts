@@ -80,6 +80,8 @@ console.log("-- Bot behaviour (mock model)");
   };
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const mk = async (name: string, extra = {}) => (await call("POST", "/api/bots", { name, provider_id: "mock", model: "mock", auto_review: false, ...extra })).json.id as string;
+  // Left by a run that was cut short: with two of a name, a Bot cannot tell which one to hand work to.
+  for (const left of (await call("GET", "/api/state")).json.bots) if (/^Sec[ABC]$/.test(left.name)) await call("DELETE", `/api/bots/${left.id}`);
   const a = await mk("SecA"), b = await mk("SecB", { browser: true }), c = await mk("SecC");
   const items = async (id: string) => (await call("GET", `/api/bots/${id}`)).json.items as any[];
   const say = (id: string, text: string) => call("POST", `/api/bots/${id}/messages`, { text });
@@ -459,6 +461,8 @@ console.log("-- Bot behaviour (mock model)");
         for (const p of ["../../botclaw.db", "/etc/passwd", "uploads/../../", "phone-check-link/passwd"]) {
           const r = await phone("GET", `/m/api/files?path=${encodeURIComponent(p)}`, token);
           if (r.status !== 400) leaks.push(`${p} ${r.status}`);
+          const whole = await phone("GET", `/m/api/files/raw?path=${encodeURIComponent(p)}`, token);
+          if (whole.status !== 404) leaks.push(`whole file ${p} ${whole.status}`);
         }
         try { fsMod.unlinkSync(link); } catch {}
         check("a phone can look inside the workspace and nowhere else", leaks.length === 0 && (await phone("GET", "/m/api/files?path=.", token)).status === 200, leaks.join(", "));
@@ -472,6 +476,8 @@ console.log("-- Bot behaviour (mock model)");
         for (const p of [".phone-check", ".phone-check/token", "phone-check-alias/token", "Library", ".tmp"]) {
           const r = await phone("GET", `/m/api/files?path=${encodeURIComponent(p)}`, token);
           if (r.status !== 400 || r.text.includes("phone-check-token")) hiddenOpen.push(`${p} ${r.status}`);
+          const whole = await phone("GET", `/m/api/files/raw?path=${encodeURIComponent(p)}`, token);
+          if (whole.status !== 404 || whole.text.includes("phone-check-token")) hiddenOpen.push(`whole file ${p} ${whole.status}`);
         }
         const onMac = await status("/api/files?path=.phone-check/token");
         try { fsMod.unlinkSync(`${DATA_DIR}/workspace/phone-check-alias`); } catch {}

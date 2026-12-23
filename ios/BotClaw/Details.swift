@@ -176,10 +176,10 @@ struct BotDetailsView: View {
 
     private var bot: Bot? { model.bots.first { $0.id == botId } }
     private var extras: BotExtras { model.extras[botId] ?? BotExtras() }
-    private static let ruleKinds = ["connector": "Use", "command": "Run", "site-read": "Read", "site-act": "Click and type on", "phone": "On your iPhone:", "image": "Create"]
+    private static let ruleKinds = ["connector": "Use", "command": "Run", "site-read": "Read", "site-act": "Click and type on", "phone": "On your iPhone:", "image": "Create", "search": "Search"]
 
     var body: some View {
-        ScrollView {
+        ScrollViewReader { proxy in ScrollView {
             if let bot {
                 VStack(alignment: .leading, spacing: 28) {
                     header(bot)
@@ -199,6 +199,10 @@ struct BotDetailsView: View {
                 .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 28)
             }
         }
+        // iOS brings the field itself above the keyboard, but not the Save button under a note.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            withAnimation { proxy.scrollTo(NoteEditor.end, anchor: .bottom) }
+        } }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
@@ -398,16 +402,17 @@ struct BotDetailsView: View {
     private var memory: some View {
         DetailSection(title: "Memory") {
             if extras.memory.isEmpty {
-                Text("Nothing saved yet. Ask the Bot to remember something.").font(.small).foregroundStyle(Theme.muted).padding(.leading, 4)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(extras.memory.enumerated()), id: \.element.id) { index, note in
-                        if index > 0 { Hairline() }
-                        line(note.text, action: "Forget") { await model.call("DELETE", "/memory/\(note.id)", detailsOf: botId) }
-                    }
-                }
-                .card(padding: 0)
+                Text("Nothing saved yet. Ask the Bot to remember something, or add a note yourself.").font(.small).foregroundStyle(Theme.muted).padding(.leading, 4)
             }
+            VStack(spacing: 0) {
+                ForEach(extras.memory) { note in
+                    NoteRow(botId: botId, note: note)
+                    Hairline()
+                }
+                NewNoteRow(botId: botId)
+            }
+            .card(padding: 0)
+            Text("Changes apply from the next new chat.").font(.tiny).foregroundStyle(Theme.muted).padding(.leading, 4)
         }
     }
 
@@ -434,6 +439,7 @@ struct BotDetailsView: View {
             return "\(parts.last == "change" ? "change" : "read") \(app == "location" ? "where it is" : app == "timer" ? "timers and alarms" : app == "home" ? "Apple Home accessories" : app)"
         }
         if rule.kind == "image" { return "pictures, without asking" }
+        if rule.kind == "search" { return "the web, without asking" }
         guard rule.kind == "connector", let colon = rule.pattern.firstIndex(of: ":") else { return rule.pattern }
         let name = model.connectors.first { rule.pattern.hasPrefix($0.id + ":") }?.name ?? "?"
         return "\(name) · \(rule.pattern[rule.pattern.index(after: colon)...])"
@@ -482,6 +488,100 @@ struct BotDetailsView: View {
             Button(action) { Task { await run() } }.font(.small).foregroundStyle(Theme.muted)
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
+    }
+}
+
+/// One thing a Bot remembers. Edit turns the row into a field; the words leave it only once the Mac has them.
+private struct NoteRow: View {
+    @EnvironmentObject private var model: AppModel
+    let botId: String
+    let note: MemoryNote
+    @State private var editing = false
+    @State private var text = ""
+
+    var body: some View {
+        if editing {
+            NoteEditor(text: $text, placeholder: "Note", unchanged: note.text, close: { editing = false }) {
+                if await model.call("PATCH", "/memory/\(note.id)", ["text": $0], detailsOf: botId) != nil { editing = false }
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                Text(note.text).font(.reading).foregroundStyle(Theme.text)
+                    .modifier(Reading(direction: note.text.readingDirection, fill: true))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Edit") { text = note.text; editing = true }.accessibilityLabel("Edit note")
+                Button("Forget") { Task { await model.call("DELETE", "/memory/\(note.id)", detailsOf: botId) } }.accessibilityLabel("Forget note")
+            }
+            .font(.small).foregroundStyle(Theme.muted)
+            .padding(.horizontal, 14).padding(.vertical, 11)
+        }
+    }
+}
+
+/// The last row under Memory: a note you write yourself.
+private struct NewNoteRow: View {
+    @EnvironmentObject private var model: AppModel
+    let botId: String
+    @State private var open = false
+    @State private var text = ""
+
+    var body: some View {
+        if open {
+            NoteEditor(text: $text, placeholder: "Something this Bot should always know", close: { open = false; text = "" }) {
+                if await model.call("POST", "/bots/\(botId)/memory", ["text": $0], detailsOf: botId) != nil { open = false; text = "" }
+            }
+        } else {
+            Button { open = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "plus").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.muted).frame(width: 20)
+                    Text("Add a note").font(.reading).foregroundStyle(Theme.text)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 15).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// The field a note is written in, with Save and Cancel under it.
+private struct NoteEditor: View {
+    static let end = "note-end"
+    @Binding var text: String
+    let placeholder: String
+    var unchanged: String? = nil
+    let close: () -> Void
+    let save: (String) async -> Void
+    @State private var saving = false
+    @FocusState private var typing: Bool
+    @Environment(\.layoutDirection) private var around
+
+    var body: some View {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let length = words.utf16.count   // counted as the Mac counts
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(Theme.faint), axis: .vertical)
+                .lineLimit(2...10).font(.callout).foregroundStyle(Theme.text).focused($typing)
+                // Hebrew is typed from the right, as in the message field.
+                .multilineTextAlignment(text.readingDirection.map { $0 != around } == true ? .trailing : .leading)
+                .fieldBox(inCard: true).disabled(saving).accessibilityLabel("Note")
+            HStack(spacing: 8) {
+                if length > 1000 {
+                    Text("\(length) characters. A note holds up to 1000.").font(.tiny).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Button("Cancel", action: close).buttonStyle(PillButtonStyle()).disabled(saving)
+                Button(saving ? "Saving…" : "Save") {
+                    saving = true
+                    Task { await save(words); saving = false }
+                }
+                .buttonStyle(PillButtonStyle(kind: .primary)).disabled(saving || words.isEmpty || length > 1000 || words == unchanged)
+            }
+        }
+        .padding(12)
+        // Where the screen scrolls to while this note is being typed.
+        .overlay(alignment: .bottom) { if typing { Color.clear.frame(height: 1).id(Self.end) } }
+        .onAppear { typing = true }
     }
 }
 

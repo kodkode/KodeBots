@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// A photo or file already sent to the Mac, waiting to go out with the next message.
 struct Attachment: Identifiable {
     let file: Uploaded
-    let thumb: UIImage?
+    var thumb: UIImage?
     var id: String { file.path }
 }
 

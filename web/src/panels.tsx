@@ -1,10 +1,10 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { api, door, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
+import { api, door, upload, type Bot, type Detail, type PageVersion, type Routine, type State } from "./api.ts";
 import { ask } from "./chat.tsx";
 import { addComment, describePart, useComments } from "./comments.ts";
 import { DAYS } from "./schedule-words.ts";
-import { isCall, liveFingerprint, livesIn, type PageButton } from "./page-button.ts";
-import { Avatar, COLORS, FilePreview, Icon, LiveContext, Md, Modal, liveKey, type LiveShown, SHAPES, Toggle, Viewer, dollars, fileSize, imageUrl } from "./ui.tsx";
+import { buttonsIn, isCall, liveFingerprint, livesIn, type PageButton } from "./page-button.ts";
+import { Avatar, COLORS, FilePreview, Icon, LiveContext, Md, Modal, liveKey, type LiveShown, SHAPES, ShowInFinder, Toggle, Viewer, dollars, fileSize, imageUrl, timeLabel, useAutoGrow } from "./ui.tsx";
 
 export type PanelTab = "computer" | "pages" | "library" | "details";
 type Common = { bot: Bot; detail: Detail; state: State; refresh: () => Promise<void>; onError: (m: string) => void };
@@ -217,8 +217,9 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
           </div>
         )}
         {review && <TeachReview bot={bot} steps={review} onClose={() => setReview(null)} onError={onError} refresh={refresh} />}
+        {data && !data.dir && !door.limited && <div><ShowInFinder path={path} onError={onError} /></div>}
         {data && !data.dir && (data.image ? <img className="file-picture" src={`/api/files/image?path=${encodeURIComponent(path)}`} alt={path} />
-          : data.binary ? <p className="muted small">Binary file, {data.size} bytes.</p>
+          : data.binary ? <p className="muted small">This file is not text, so it cannot be shown here. {fileSize(data.size)}.</p>
           : <><pre className="filebody">{data.content}</pre>{data.truncated && <p className="muted small">Showing the first 100 KB.</p>}</>)}
       </section>
     </div>
@@ -238,11 +239,73 @@ function printPage(title: string) {
   setTimeout(done, 60_000);
 }
 
+/** A Page's text as it is drawn: a first heading that only repeats the title is left out. */
+const pageBody = (content: string, title: string) => content.replace(/^\s*# (.*)\n?/, (line: string, t: string) => (t.trim() === title.trim() ? "" : line));
+
+/** The earlier versions of a Page: the list, and one of them to read or restore. Its buttons and live values are
+ *  drawn but do nothing: they belong to a text the Page no longer holds. */
+function PageVersions({ page, bot, onBack, onRestored, onError }: { page: any; bot: Bot; onBack: () => void; onRestored: (v: PageVersion) => void; onError: (m: string) => void }) {
+  const [list, setList] = useState<PageVersion[] | null>(null);
+  const [err, setErr] = useState("");
+  const [shown, setShown] = useState<(PageVersion & { content: string }) | null>(null);
+  const [busy, setBusy] = useState(false);
+  const url = `/api/pages/${page.id}/versions`;
+  // Read again when the Page changes: what it held until then has just become a version.
+  useEffect(() => {
+    let live = true;
+    api("GET", url).then((r) => { if (live) { setList(r.versions); setErr(""); } }).catch((e) => { if (live) setErr(e.message); });
+    return () => { live = false; };
+  }, [url, page.updated]);
+  const about = (v: { ts: number; by: PageVersion["by"] }) => [timeLabel(v.ts), v.by === "you" ? "You" : v.by === "bot" ? bot.name.trim() : ""].filter(Boolean).join(" · ");
+  const open = (v: PageVersion) => {
+    if (busy) return;
+    setBusy(true);
+    api("GET", `${url}/${v.id}`).then((r) => setShown({ ...v, ...r })).catch((e) => onError(e.message)).finally(() => setBusy(false));
+  };
+  const restore = (v: PageVersion) => {
+    setBusy(true);
+    api("POST", `${url}/${v.id}/restore`, {}).then(() => onRestored(v), (e) => { onError(e.message); setBusy(false); });
+  };
+
+  if (shown) {
+    return (
+      <div className="panel-body">
+        <div className="row between">
+          <button key="versions" className="link" autoFocus onClick={() => setShown(null)}>← Earlier versions</button>
+          <button className="primary" disabled={busy} onClick={() => restore(shown)}>Restore this version</button>
+        </div>
+        <p className="muted small">{about(shown)}{livesIn(shown.content).length || buttonsIn(shown.content).length ? ". Buttons and live values work only on the Page as it is now." : ""}</p>
+        <article className="page-view"><h1 dir="auto">{shown.title}</h1><LiveContext.Provider value={null}><Md filters>{pageBody(shown.content, shown.title)}</Md></LiveContext.Provider></article>
+      </div>
+    );
+  }
+  return (
+    <div className="panel-body">
+      <div className="row between"><button key="page" className="link" autoFocus onClick={onBack}>← Back to the Page</button></div>
+      <section>
+        <h3>Earlier versions</h3>
+        {err ? <p className="error">{err}</p> : !list ? <p className="muted small">Loading…</p>
+          : list.length === 0 ? <p className="muted small">No earlier versions yet. One is kept each time this Page changes.</p>
+          : <p className="muted small">One is kept each time this Page changes, up to 30.</p>}
+        <div className="files">
+          {(list ?? []).map((v) => (
+            <button key={v.id} className="file page" onClick={() => open(v)}>
+              <span><Icon name="clock" size={14} /> {about(v)}</span>{v.title.trim() !== page.title.trim() && <span dir="auto" className="muted clamp1">{v.title}</span>}
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & { openId?: string | null; onOpened?: () => void }) {
   const [open, setOpen] = useState<any>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: "", content: "" });
   const [sharing, setSharing] = useState(false);
+  // The id of the Page whose earlier versions are on screen, so opening another Page leaves them.
+  const [history, setHistory] = useState<string | null>(null);
   // Commenting: click a part of the Page (or select a few words), say what should change, and it waits above the
   // message box to go with the next message.
   const [commenting, setCommenting] = useState(false);
@@ -261,7 +324,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
     setCommenting((on) => !on); setTarget(null);
   };
   const toggleRef = useRef(toggleCommenting); toggleRef.current = toggleCommenting;
-  const pageOpen = !!open && !editing;
+  const pageOpen = !!open && !editing && history !== open.id;
   useEffect(() => {
     if (!pageOpen) { setCommenting(false); setTarget(null); return; }
     const key = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "c") { e.preventDefault(); toggleRef.current(); } };
@@ -286,13 +349,13 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
   const [asking, setAsking] = useState<PageButton | null>(null);
   const [pressing, setPressing] = useState(false);
   const noteTimer = useRef<number | undefined>(undefined);
+  // A newer note is not cleared by an older one's timer.
+  const done = (text: string) => { clearTimeout(noteTimer.current); setStarted(text); noteTimer.current = window.setTimeout(() => setStarted(""), 8000); };
   const pressButton = (b: PageButton) => { if (open) setAsking(b); };
   const runButton = () => {
     const b = asking;
     if (!open || !b || pressing) return;
     setPressing(true);
-    // A newer note is not cleared by an older one's timer.
-    const done = (text: string) => { clearTimeout(noteTimer.current); setStarted(text); noteTimer.current = window.setTimeout(() => setStarted(""), 8000); };
     (isCall(b)
       ? api("POST", `/api/pages/${open.id}/call`, { connector: b.connector, tool: b.tool, arguments: b.arguments })
         // The call may have changed what the Page's live values read: read them again, past the minute's cache.
@@ -345,7 +408,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
   };
   const liveNames = useMemo(() => [...new Map(lives.map((v) => [`${v.connector.toLowerCase()}\n${v.tool}`, `${v.connector} · ${v.tool}`])).values()], [lives]);
   // A Page found by a search, or picked on Today, opens straight away.
-  useEffect(() => { if (openId) { void load(openId); onOpened?.(); } }, [openId]); // eslint-disable-line
+  useEffect(() => { if (openId) { setHistory(null); void load(openId); onOpened?.(); } }, [openId]); // eslint-disable-line
   // A Bot may rewrite the open Page while it is on screen: follow it unless the user is editing.
   const updated = detail.pages.find((p) => p.id === open?.id)?.updated;
   useEffect(() => { if (open && updated && updated !== open.updated && !editing) void load(open.id); }, [updated]); // eslint-disable-line
@@ -365,6 +428,10 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
       </div>
     );
   }
+  if (history === open.id) {
+    return <PageVersions page={open} bot={bot} onError={onError} onBack={() => setHistory(null)}
+      onRestored={(v) => { setHistory(null); done(`Restored the version from ${timeLabel(v.ts)}. What it replaced is under Versions.`); void load(open.id).then(refresh).catch((e) => onError(e.message)); }} />;
+  }
   return (
     <div className="panel-body">
       <div className="row between">
@@ -381,6 +448,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
               <button className={commenting ? "active" : ""} onClick={toggleCommenting} title="Click a part of the Page, or select a few words, and say what should change (Cmd+Shift+C)">{commenting ? "Done commenting" : "Comment"}</button>
               <button onClick={() => { setDraft({ title: open.title, content: open.content }); setEditing(true); }}>Edit</button>
               <button onClick={() => printPage(open.title)} title="Print this Page, or save it as a PDF">PDF</button>
+              <button onClick={() => { setSharing(false); setHistory(open.id); }} title="See what this Page held before, and bring it back">Versions</button>
               {lives.length > 0 && liveChoice !== "ask" && (
                 <button className={liveChoice === "on" ? "active" : ""} aria-pressed={liveChoice === "on"} onClick={() => chooseLive(liveChoice === "on" ? "off" : "on")}
                   title={liveChoice === "on" ? "This Page shows values read from your apps just now. Click to show the saved ones." : "This Page shows the values saved with it. Click to read them from your apps."}>
@@ -438,7 +506,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
               ) : <span className="comment-on">Click the heading, table, chart or paragraph you want changed{waiting.length ? `. ${waiting.length} comment${waiting.length === 1 ? "" : "s"} will go with your next message.` : "."}</span>}
             </div>
           )}
-          <article ref={article} className={"page-view" + (commenting ? " commenting" : "")} onClickCapture={pickPart}><LiveContext.Provider value={liveShown}><Md filters onButton={pressButton}>{open.content.replace(/^\s*# (.*)\n?/, (line: string, t: string) => (t.trim() === open.title.trim() ? "" : line))}</Md></LiveContext.Provider></article>
+          <article ref={article} className={"page-view" + (commenting ? " commenting" : "")} onClickCapture={pickPart}><LiveContext.Provider value={liveShown}><Md filters onButton={pressButton}>{pageBody(open.content, open.title)}</Md></LiveContext.Provider></article>
           {liveChoice === "ask" && lives.length > 0 && (
             <div className="note page-result live-ask" role="group" aria-label="Live data">
               <span>This Page can show values read from your apps just now: {liveNames.slice(0, 4).join(", ")}{liveNames.length > 4 ? ` and ${liveNames.length - 4} more` : ""}. Until then it shows the values saved with it.</span>
@@ -526,7 +594,7 @@ function Fold({ title, on, open, children }: { title: string; on: boolean; open?
   return <details className="fold" open={open}><summary>{title}</summary><div className="form">{children}</div></details>;
 }
 
-const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "site-read": "Read", "site-act": "Click and type on", phone: "On your iPhone:", image: "Create" };
+const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "site-read": "Read", "site-act": "Click and type on", phone: "On your iPhone:", image: "Create", search: "Search" };
 /** A saved answer for one of the phone's apps is stored as "<app>:read" or "<app>:change". */
 const phoneRule = (pattern: string) => { const [app, what] = pattern.split(":"); return `${what === "change" ? "change" : "read"} ${app === "location" ? "where it is" : app === "timer" ? "timers and alarms" : app === "home" ? "Apple Home accessories" : app === "health" ? "Apple Health data" : app}`; };
 const fmt = (ts: number) => new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -750,10 +818,61 @@ export function AvatarPicker({ bot, onChange, onUpload, name, onName }: {
 // Every time zone this browser knows, for a Bot's daily routines.
 const ZONES: string[] = (() => { try { return (Intl as any).supportedValuesOf("timeZone"); } catch { return []; } })();
 
+/** One note being written or changed. What is typed is held by the list, which may be drawn again meanwhile. */
+function NoteForm({ text, set, gone, onSave, onCancel, onError }: { text: string; set: (t: string) => void; /** The note was replaced or forgotten while it was being changed. */ gone?: boolean; onSave: (text: string) => Promise<void>; onCancel: () => void; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(box, text);
+  useEffect(() => { const el = box.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, []);
+  return (
+    <form className="form" onSubmit={(e) => { e.preventDefault(); if (busy || !text.trim()) return; setBusy(true); void onSave(text.trim()).catch((err) => onError(err.message)).finally(() => setBusy(false)); }}>
+      <textarea ref={box} dir="auto" rows={2} maxLength={1000} value={text} readOnly={busy} onChange={(e) => set(e.target.value)} aria-label="Note" placeholder="One fact or preference to remember" />
+      {gone && <p className="muted small">This note was changed or forgotten meanwhile. Saving adds yours as a new one.</p>}
+      <div className="row end"><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button className="primary" disabled={busy || !text.trim()}>Save</button></div>
+    </form>
+  );
+}
+
+const NEW_NOTE = "new";
+/** What the Bot remembers. `drafts` holds the notes being changed, by id (a new one under NEW_NOTE). */
+function MemoryNotes({ bot, notes, drafts, setDrafts, refresh, onError }: {
+  bot: Bot; notes: Detail["memory"]; drafts: Record<string, string>; setDrafts: React.Dispatch<React.SetStateAction<Record<string, string>>>; refresh: () => Promise<void>; onError: (m: string) => void;
+}) {
+  const set = (id: string, text: string) => setDrafts((cur) => ({ ...cur, [id]: text }));
+  const drop = (id: string) => setDrafts(({ [id]: _, ...rest }) => rest);
+  // The list is read again after a failure too: the note may be gone. Failing to read it is not a failed save.
+  const save = (id: string, isNew: boolean) => async (text: string) => {
+    try { await (isNew ? api("POST", `/api/bots/${bot.id}/memory`, { text }) : api("PATCH", `/api/memory/${id}`, { text })); }
+    catch (e) { await refresh().catch(() => {}); throw e; }
+    await refresh().catch(() => {});
+    drop(id);
+  };
+  // One list for both: a note that goes away while it is being changed keeps its box, and does not take the focus again.
+  const gone = Object.keys(drafts).filter((id) => id !== NEW_NOTE && !notes.some((m) => m.id === id));
+  const rows = [...notes.map((m) => ({ ...m, gone: false })), ...gone.map((id) => ({ id, text: "", gone: true }))];
+  const form = (id: string, isNew: boolean) => <NoteForm key={id} text={drafts[id]} set={(t) => set(id, t)} gone={isNew && id !== NEW_NOTE} onSave={save(id, isNew)} onCancel={() => drop(id)} onError={onError} />;
+  return (
+    <section>
+      <div className="row between"><h3>Memory</h3><button className="pill" disabled={NEW_NOTE in drafts} onClick={() => set(NEW_NOTE, "")}>Add a note</button></div>
+      {NEW_NOTE in drafts && form(NEW_NOTE, true)}
+      {notes.length === 0 && !(NEW_NOTE in drafts) && <p className="muted small">Nothing saved yet. Ask the Bot to remember something, or add a note.</p>}
+      {rows.map((m) => m.id in drafts ? form(m.id, m.gone) : (
+        <div className="line" key={m.id}>
+          <span dir="auto" className="grow">{m.text}</span>
+          <button className="link" onClick={() => set(m.id, m.text)}>Edit</button>
+          <button className="link" onClick={() => void api("DELETE", `/api/memory/${m.id}`).then(refresh).catch((e) => onError(e.message))}>Forget</button>
+        </div>
+      ))}
+      <p className="muted small">Changes apply from the next “New chat”.</p>
+    </section>
+  );
+}
+
 function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
   const call = (method: string, url: string, body?: unknown) => api(method, url, body).then((r) => refresh().then(() => r)).catch((e) => { onError(e.message); throw e; });
   const quiet = (p: Promise<unknown>) => { p.catch(() => {}); };
   const [openRoutine, setOpenRoutine] = useState<string | null>(null); // routine id, or "new"
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({}); // kept here, so that looking at a routine loses none
   const [copied, setCopied] = useState(false);
   const [template, setTemplate] = useState<string | null>(null);
   const patch = (body: Record<string, unknown>) => quiet(call("PATCH", `/api/bots/${bot.id}`, body));
@@ -837,11 +956,7 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
         </div>
       </section>
 
-      <section>
-        <h3>Memory</h3>
-        {detail.memory.length === 0 && <p className="muted small">Nothing saved yet. Ask the Bot to remember something.</p>}
-        {detail.memory.map((m) => <div className="line" key={m.id}><span>{m.text}</span><button className="link" onClick={() => quiet(call("DELETE", `/api/memory/${m.id}`))}>Forget</button></div>)}
-      </section>
+      <MemoryNotes bot={bot} notes={detail.memory} drafts={noteDrafts} setDrafts={setNoteDrafts} refresh={refresh} onError={onError} />
 
       <section>
         <h3>Always allowed</h3>
@@ -849,7 +964,7 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
         {detail.rules.map((r) => (
           <div className="line" key={r.id}>
             <span><span className="muted">{RULE_KIND[r.kind] ?? r.kind}</span> <code>{r.kind === "connector"
-              ? `${state.connectors.find((c) => r.pattern.startsWith(c.id + ":"))?.name ?? "?"} · ${r.pattern.slice(r.pattern.indexOf(":") + 1)}` : r.kind === "phone" ? phoneRule(r.pattern) : r.kind === "image" ? "pictures, without asking" : r.pattern}</code></span>
+              ? `${state.connectors.find((c) => r.pattern.startsWith(c.id + ":"))?.name ?? "?"} · ${r.pattern.slice(r.pattern.indexOf(":") + 1)}` : r.kind === "phone" ? phoneRule(r.pattern) : r.kind === "image" ? "pictures, without asking" : r.kind === "search" ? "the web, without asking" : r.pattern}</code></span>
             <button className="link" onClick={() => quiet(call("DELETE", `/api/rules/${r.id}`))}>Remove</button>
           </div>
         ))}

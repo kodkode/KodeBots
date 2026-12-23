@@ -10,6 +10,7 @@ struct BotClawApp: App {
     @State private var lingering = UIBackgroundTaskIdentifier.invalid
 
     init() {
+        FileCopy.sweep(before: .now)   // copies of files that were opened or shared last time
         // The buttons on dictation's Live Activity run here, in the app (BotActivity.swift).
         ActivityButtons.sendDictation = { await SiriDictation.shared.send() }
         ActivityButtons.cancelDictation = { await SiriDictation.shared.cancel() }

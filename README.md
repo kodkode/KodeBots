@@ -34,6 +34,12 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
 
 - `server/agent.ts`: the agent loop. Calls the model, runs the tools it asks for, shows approval cards.
 - `server/tools.ts`: what a Bot can do: shell, files, memory, skills, routines.
+- `server/search.ts`: the `web_search` tool. Each search is a small Claude request of its own (`claude-haiku-5-5`)
+  with Anthropic's web search on, so it works for a Bot on any model and needs the Claude key. It asks first, costs about
+  a cent plus tokens, and counts toward the daily cap. `BOTCLAW_SEARCH` points tests at a stand-in.
+- `server/pages.ts`: saving Pages, and the earlier versions kept each time one changes (30, plus your own latest).
+- `server/work-routes.ts`: the web routes for Pages, memory notes, whole files and "Try again". They are part of the
+  list in `server/api.ts`, in a file of their own because Bitdefender took `api.ts` for a virus with them in it.
 - `server/sandbox.ts`: shell commands run under a macOS sandbox profile. They can read and write only
   `data/workspace`. Your home folder, this app's code, its database and saved keys are not readable.
   Network is off per Bot unless you turn it on.
@@ -178,7 +184,9 @@ connector with the URL, open "Sign-in (OAuth) options" and paste the client ID a
   (default 10; fractions work, for testing).
 - `scripts/security-check.ts` re-tests the sandbox, the web server guards and the browser address filter
   against a running development copy. Run it after changing anything in `server/`.
-- `scripts/behaviour-check.ts` does the same for messages that wait their turn, schedules, fresh runs and read marks.
+- `scripts/behaviour-check.ts` does the same for messages that wait their turn, schedules, fresh runs, read marks,
+  trying again, Page history, memory, files and web search (it needs the copy started with
+  `BOTCLAW_SEARCH=http://127.0.0.1:8963`, as `.claude/launch.json` does).
 - `DESIGN.md` is the visual reference the interface follows.
 
 ## Status (kept current)
@@ -207,6 +215,25 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
+
+Built (December 23, second batch from the review of both apps):
+- iPhone: any file from the workspace opens on the phone (PDF, recording, zip and whatever else iOS can show) and can be shared
+  or saved, up to 100 MB. Files are fetched whole over the same pinned connection; hidden files stay on the Mac. On
+  the Mac a file has "Show in Finder"; it is never opened from the app, since what a Bot made could be a program.
+- Web search for Bots on any model: `server/search.ts`, above. The Mac's card also offers "Always allow web searches".
+  Auto Review, where it is on, may answer the card.
+- "Try again" on an error, while it is the last thing in the chat. The Bot carries on from where it stopped; a routine
+  runs again. "Edit and send again" puts one of your messages back in the message box and sends it as a new message (the old
+  one stays). One the Bot has not read yet is taken out of the chat instead.
+- Earlier versions of a Page: read one, and restore it. What it replaced is kept too, so a restore can be undone.
+- Memory: add a note and change one, in both apps. A Bot can replace a note or remove a wrong one.
+- Fixed on the way: on the iPhone the message field sat behind the keyboard after coming back to a chat left with the
+  keyboard up; the server stopped if another program held the database for a moment (it now waits up to five seconds).
+- The Bots' tools changed, so each Bot starts a new conversation at its next message (memory carries over).
+Tested on the test copy with the test model, the Mac interface in a browser and the iPhone 18 Pro simulator, and with
+both check scripts in full. The search service was a stand-in on this Mac.
+Not tested: a real web search; "Show in Finder" was sent without an error but the Finder window was not looked at;
+files on a real iPhone or away from home; a video or a locked PDF; the Mac app's own window.
 
 Built (December 23, first batch from the review of both apps):
 - Messages sent while a Bot works are no longer lost. They sit at the end of the chat as "Waiting for … to finish" with

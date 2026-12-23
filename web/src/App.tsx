@@ -261,7 +261,7 @@ export function App() {
           setDetail((d) => d && { ...d, items: placed(d.items, item) });
           if (item.kind === "tool" && item.data.status !== "running") {
             setTick((t) => t + 1);
-            if (/^page_|^remember|^create_|^save_/.test(item.data.tool)) refresh().catch(() => {});
+            if (/^page_|^remember|^forget|^create_|^save_/.test(item.data.tool)) refresh().catch(() => {});
           }
         }
         if (item.kind === "approval" && item.data.status === "pending") { soon(); if (bot) notify(bot, `Needs your OK to ${item.data.title}.`); }

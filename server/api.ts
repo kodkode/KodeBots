@@ -31,6 +31,7 @@ import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
 import { backupNow, backupStatus, revealBackup } from "./backup.ts";
+import { workRoutes } from "./work-routes.ts";
 
 // What the app can be asked to do. Two doors lead here: the web server on this Mac (index.ts), which serves
 // every route to this Mac's own browser tabs, and the phone door (mobile.ts), which serves a named few.
@@ -47,7 +48,7 @@ export class HttpError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
-async function body(req: http.IncomingMessage): Promise<any> {
+export async function body(req: http.IncomingMessage): Promise<any> {
   if (!/^application\/json/.test(req.headers["content-type"] ?? "")) throw new HttpError(415, "JSON only");
   let raw = "";
   for await (const chunk of req) {
@@ -56,12 +57,12 @@ async function body(req: http.IncomingMessage): Promise<any> {
   }
   return raw ? JSON.parse(raw) : {};
 }
-const parse = <S extends z.ZodType>(schema: S, value: unknown): z.infer<S> => {
+export const parse = <S extends z.ZodType>(schema: S, value: unknown): z.infer<S> => {
   const r = schema.safeParse(value);
   if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
   return r.data;
 };
-const botOr404 = (id: string) => {
+export const botOr404 = (id: string) => {
   const bot = get<BotRow>("SELECT * FROM bots WHERE id = ?", id);
   if (!bot) throw new HttpError(404, "no such bot");
   return bot;
@@ -250,7 +251,7 @@ const containing = (q: string) => "%" + q.replace(/[\\%_]/g, (c) => "\\" + c) + 
 /** Who is asking: this Mac's own browser tab, or a paired phone. A few routes answer a phone more narrowly. */
 export type Caller = { via: "web" } | { via: "phone"; device: { id: string; name: string; kind: string } };
 /** A route may answer with bytes (a picture) instead of JSON. */
-export type Raw = { raw: Buffer; type: string; cache: string };
+export type Raw = { raw: Buffer; type: string; cache: string; name?: string }; // a name makes it a download
 type Route = (m: RegExpMatchArray, req: http.IncomingMessage, url: URL, who: Caller) => Promise<unknown> | unknown;
 
 // Every route has a name. The phone door (mobile.ts) serves only the names listed in phone-policy.ts,
@@ -261,6 +262,7 @@ countUnreadWith(() =>
   + all<Group>("SELECT * FROM groups").map(groupSummary).filter((g) => g.unread).length);
 
 export const routes: [name: string, method: string, pattern: RegExp, handler: Route][] = [
+  ...workRoutes,
   ["state", "GET", /^\/api\/state$/, (_m, _req, _url, who) => ({
     bots: all<BotRow>("SELECT * FROM bots ORDER BY created").map(botSummary),
     groups: all<Group>("SELECT * FROM groups ORDER BY created").map(groupSummary),
@@ -403,6 +405,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     stopBot(m[1]);
     void closePage(m[1]);
     run("DELETE FROM routine_runs WHERE routine_id IN (SELECT id FROM routines WHERE bot_id = ?)", m[1]);
+    run("DELETE FROM page_versions WHERE page_id IN (SELECT id FROM pages WHERE bot_id = ?)", m[1]);
     for (const t of ["items", "memory", "rules", "routines", "bot_connectors", "pages", "inbox", "usage", "group_members"]) run(`DELETE FROM ${t} WHERE bot_id = ?`, m[1]);
     fs.rmSync(path.join(AVATARS, m[1]), { force: true });
     forgetPages(m[1]);
@@ -662,12 +665,6 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     return { shareUrl: `${away}/p/${shareToken(m[1])}` };
   }],
   ["pages.unshare", "DELETE", /^\/api\/pages\/([\w-]+)\/share$/, (m) => { stopSharing(m[1]); return {}; }],
-  ["pages.put", "PUT", /^\/api\/pages\/([\w-]+)$/, async (m, req) => {
-    const p = parse(z.object({ title: z.string().min(1).max(120), content: z.string().max(200_000) }), await body(req));
-    run("UPDATE pages SET title = ?, content = ?, updated = ? WHERE id = ?", p.title, p.content, Date.now(), m[1]);
-    return {};
-  }],
-  ["pages.delete", "DELETE", /^\/api\/pages\/([\w-]+)$/, (m) => { run("DELETE FROM pages WHERE id = ?", m[1]); return {}; }],
   // A button on a Page runs one routine of the Bot that owns the Page, and only a routine the Page holds a button for.
   // Both apps ask "Run routine ... ?" before calling this.
   ["pages.button", "POST", /^\/api\/pages\/([\w-]+)\/button$/, async (m, req) => {
@@ -1070,7 +1067,7 @@ export function findRoute(method: string, pathname: string) {
 export function writeAnswer(res: http.ServerResponse, out: unknown) {
   if (out && typeof out === "object" && Buffer.isBuffer((out as Raw).raw)) {
     const r = out as Raw;
-    res.writeHead(200, { "content-type": r.type, "x-content-type-options": "nosniff", "cache-control": r.cache }).end(r.raw);
+    res.writeHead(200, { "content-type": r.type, "x-content-type-options": "nosniff", "cache-control": r.cache, ...(r.name ? { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(r.name).replace(/'/g, "%27")}` } : {}) }).end(r.raw);
   } else {
     // A long answer (a chat's messages, the Library) goes out compressed when the asker takes that: about an
     // eighth of the size, which is what a phone away from home waits for. Done off the main thread.

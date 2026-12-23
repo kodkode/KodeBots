@@ -22,16 +22,19 @@ export const PHONE_ALLOW = new Set([
   "approvals.decide", // allow once or deny; "always" is refused
   "bots.routines.create", "routines.patch", "routines.run", "routines.delete",
   "pages.get", "pages.put", "pages.delete",
+  "pages.versions", "pages.version", "pages.restore", // what a Page held before, and putting that back: the phone can already write Pages
   "pages.live", // reads a Page's live values, each through a tool the person already lets that Bot always use: no new power
   "pages.call", // one call in a connected app that the Page holds a button for, after the person saw all of it and chose Run: an "allow once"
   "pages.button", "phoneRequests.open", "phoneRequests.claim", "phoneRequests.answer", // runs a routine the Page holds a button for; the phone could already run any routine (routines.run)
   "pages.share", "pages.unshare", // a read-only link to a Page, through the tunnel. The phone app asks for Face ID before making one.
   "memory.delete", "rules.delete", "skills.delete",
+  "bots.memory.create", "memory.patch", // a Bot's notes, written by you; the phone can already change its job
   "groups.create", "groups.get", "groups.patch", "groups.delete", "groups.messages", "groups.read", "groups.stop",
   "bots.upload",        // a photo or file to attach to a message; it lands in the workspace's uploads folder
   "bots.avatar.get", "bots.avatar.put", // a Bot's picture
   "secureForms.answer", // type a login for a Bot's sign-in form. Saving it to the vault is refused: the vault stays on the Mac.
   "files.get",          // read-only look at the Bots' workspace: folder listings and the start of a text file. Hidden files and Library are left out.
+  "files.raw",          // one whole file from the workspace, up to 100 MB, to open or share; hidden files and Library are left out
   "files.image",        // an image from the workspace, for a chat or the file viewer; hidden files and Library are left out
   "bots.seen.shot",     // the picture on a link card: a page a Bot's browser opened, as it looked then
   "bots.browser.shot",  // the latest picture of what a Bot's browser shows
@@ -39,6 +42,7 @@ export const PHONE_ALLOW = new Set([
   "search",             // finds messages and Pages by their words; the phone could read all of them already
   "today",              // what waits for an OK, routine runs, latest replies and Pages, read-only
   "items.react",
+  "items.retry",        // the message or routine that ended in an error, once more
   "items.send", "items.remove", // send again, or take out of the chat, a message of yours that no Bot has read yet
   "teams.create",
   "bots.template",      // a Bot's job, look and routines as a template to share; never memory, chats, logins or webhooks
@@ -67,7 +71,7 @@ const MAC_ONLY: Record<string, string> = {
   "computer.reset": "wipes the Bots' workspace", "browser.signout": "signs the Bots' browser out everywhere",
   "browser.mode": "shows a window on the Mac's screen",
   "backups.get": "where backups are kept on the Mac", "backups.create": "copies the keys, push key and tunnel sign-in",
-  "backups.reveal": "opens Finder on the Mac's screen", "teach.start": "records on the Mac's screen", "teach.stop": "records on the Mac's screen",
+  "backups.reveal": "opens Finder on the Mac's screen", "files.reveal": "opens Finder on the Mac's screen", "teach.start": "records on the Mac's screen", "teach.stop": "records on the Mac's screen",
 };
 
 /** Routes the phone app does not use yet. Each moves to PHONE_ALLOW with the screen that needs it. */
