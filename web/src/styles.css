@@ -761,3 +761,18 @@ button.as-text { border: 0; background: none; padding: 0; text-align: left; font
 .page-live.on .live-state::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #35b46a; margin-right: 5px; vertical-align: 1px; }
 .live-ask { max-height: none; } .live-ask .row { gap: 8px; }
 @media print { .live-ask, .page-result { display: none; } }
+
+/* A message no Bot has read yet: waiting its turn, or stopped before it. */
+.msg.user.unread { opacity: 0.6; }
+.notread { align-self: flex-end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: -4px; font-size: 13px; color: var(--muted); }
+.notread .link { font-size: 13px; font-weight: 550; color: var(--text); }
+/* The days a routine runs on. */
+.daypick { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.daypick button { padding: 6px 0; font-size: 12.5px; color: var(--muted); }
+.daypick button.on { background: var(--text); border-color: var(--text); color: var(--bg); }
+.row.when { flex-wrap: wrap; }
+.row.when select.whole { flex: 1 0 100%; }
+/* A switch beside its word keeps its size; ".row > input" would stretch or squeeze it like a text field. */
+.row > input[role="switch"] { flex: none; width: 34px; }
+.row.between.routine-top { flex-wrap: wrap; }
+.routine-top > .row { flex: none; flex-wrap: nowrap; }

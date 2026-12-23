@@ -367,7 +367,7 @@ struct DraftCard: View {
                 Button(edited ? "Send with my edits" : "Send") {
                     busy = true; Haptics.tap()
                     let edits = Dictionary(uniqueKeysWithValues: item.draft.filter { $0.editable }.map { ($0.key, value($0)) })
-                    Task { await model.decide(item.id, allow: true, edits: edits); busy = false }
+                    Task { if await model.decide(item.id, allow: true, edits: edits) { Haptics.done() }; busy = false }
                 }
                 .buttonStyle(PillButtonStyle(kind: .primary))
             }

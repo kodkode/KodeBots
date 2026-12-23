@@ -163,10 +163,7 @@ struct NewBotSheet: View {
         let body = values.body.merging(["color": color, "shape": shape]) { $1 }
         guard let made = await model.call("POST", "/bots", body, as: Created.self) else { return }
         if let routine = template?.routine, addRoutine {
-            var schedule: [String: Any] = ["type": routine.schedule.type]
-            if let time = routine.schedule.time { schedule["time"] = time }
-            if let minutes = routine.schedule.minutes { schedule["minutes"] = minutes }
-            await model.call("POST", "/bots/\(made.id)/routines", ["name": routine.name, "prompt": routine.prompt, "kind": "schedule", "schedule": schedule])
+            await model.call("POST", "/bots/\(made.id)/routines", ["name": routine.name, "prompt": routine.prompt, "kind": "schedule", "schedule": routine.schedule.body])
         }
         dismiss()
         created(made.id)
@@ -177,7 +174,7 @@ struct NewBotSheet: View {
 /// instructions to a Bot; it starts with network and browser off and its routines paused, as on the Mac.
 struct ImportTemplateView: View {
     struct Shared: Decodable {
-        struct Routine: Decodable { let name: String; let prompt: String; let schedule: Schedule }
+        struct Routine: Decodable { let name: String; let prompt: String; let schedule: Schedule; let fresh: Bool? }
         struct Skill: Decodable { let name: String; let description: String; let body: String }
         let kodebots: String
         let name: String
@@ -220,7 +217,7 @@ struct ImportTemplateView: View {
                             Text("Routines (start paused)").font(.tiny.weight(.semibold)).foregroundStyle(Theme.muted)
                             ForEach(routines, id: \.name) { r in
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(r.name) · \(r.schedule.type == "daily" ? "every day at \(r.schedule.time ?? "")" : "every \(r.schedule.minutes ?? 0) minutes")").font(.small.weight(.medium))
+                                    Text("\(r.name) · \(r.schedule.words)\(r.fresh == true ? " · each run starts fresh" : "")").font(.small.weight(.medium))
                                     Text(r.prompt).font(.tiny).foregroundStyle(Theme.muted)
                                 }
                             }

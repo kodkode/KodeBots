@@ -7,7 +7,7 @@ import { z } from "zod";
 import { connectorsFor } from "./connectors.ts";
 import { all, get, run, zoneFor } from "./db.ts";
 import { resolveInWorkspace, workspaceRoot } from "./sandbox.ts";
-import { describeSchedule, nextRun, scheduleSchema, type Schedule } from "./schedule.ts";
+import { describeSchedule, firstRun, nextRun, scheduleSchema, type Schedule } from "./schedule.ts";
 import { tool } from "./tool-types.ts";
 
 export const CARD_TOOLS = [
@@ -40,6 +40,7 @@ export const CARD_TOOLS = [
     }),
     summarize: (i) => `${i.name} — ${describeSchedule(i.schedule)}`,
     run: async (i, ctx) => {
+      firstRun(i.schedule, zoneFor(ctx.bot.timezone)); // a one-time suggestion for a time already past is refused here
       ctx.post("suggestion", { name: i.name, prompt: i.prompt, schedule: i.schedule, scheduleText: describeSchedule(i.schedule, zoneFor(ctx.bot.timezone)), why: i.why, status: "pending" });
       return "Suggested. The card is in the chat; it becomes a routine only if the person chooses Add. Do not create it yourself.";
     },
@@ -91,35 +92,39 @@ export const CARD_TOOLS = [
     run: async (_i, ctx) => {
       const { describeWatch, watchOf } = await import("./watch.ts"); // loaded here: watch.ts needs the agent, which needs this list
       return all("SELECT * FROM routines WHERE bot_id = ? ORDER BY rowid", ctx.bot.id).map((r) =>
-        `${r.name}${r.enabled ? "" : " (paused)"} — ${r.kind === "schedule" ? describeSchedule(JSON.parse(r.schedule) as Schedule, zoneFor(ctx.bot.timezone)) : r.kind === "watch" ? `runs when there is something ${describeWatch(watchOf(r), ctx.bot.id)}` : `started by ${r.kind}`}\n  ${String(r.prompt).slice(0, 600)}`).join("\n\n") || "(no routines yet)";
+        `${r.name}${r.enabled ? "" : " (paused)"}${r.fresh ? " (each run starts fresh)" : ""} — ${r.kind === "schedule" ? describeSchedule(JSON.parse(r.schedule) as Schedule, zoneFor(ctx.bot.timezone)) : r.kind === "watch" ? `runs when there is something ${describeWatch(watchOf(r), ctx.bot.id)}` : `started by ${r.kind}`}\n  ${String(r.prompt).slice(0, 600)}`).join("\n\n") || "(no routines yet)";
     },
   }),
   tool({
     name: "update_routine",
     description:
-      "Change one of this Bot's own routines, found by its current name: its name, its instruction, its schedule, or " +
-      "whether it is paused. Give only what should change. The person approves each change. Routines started by a " +
+      "Change one of this Bot's own routines, found by its current name: its name, its instruction, its schedule, " +
+      "whether each run starts fresh (as for create_routine), or whether it is paused. Give only what should change. The person approves each change. Routines started by a " +
       "webhook, an email, Slack or a watch keep their trigger; only their name, instruction and pause can change here. " +
       "For a watch, how often it checks and the words it waits for can change too, never what it watches.",
     input: z.object({
       routine: z.string().trim().min(1).max(80).describe("The routine's current name"),
       name: z.string().trim().min(1).max(80).optional(), prompt: z.string().trim().min(1).max(20000).optional(),
-      schedule: scheduleSchema.optional(), paused: z.boolean().optional(),
+      schedule: scheduleSchema.optional(), paused: z.boolean().optional(), fresh: z.boolean().optional(),
       minutes: z.number().int().min(10).max(10080).optional().describe("For a watch: how often it checks; 15 or more for a page, 10 or more for an app"),
       mentions: z.string().trim().max(200).optional().describe("For a watch: run only when the new text contains these words; empty for anything new"),
     }),
     gate: (i) => ({
       title: `change the routine “${i.routine}”`,
-      summary: [i.name && `New name: ${i.name}`, i.schedule && `When: ${describeSchedule(i.schedule)}`, i.paused !== undefined && (i.paused ? "Pause it" : "Resume it"), i.minutes && `Check every ${i.minutes} minutes`, i.mentions !== undefined && (i.mentions ? `Only when the new text mentions “${i.mentions}”` : "Run for anything new"), i.prompt && `New instruction:\n${i.prompt}`].filter(Boolean).join("\n") || "(nothing to change)",
+      summary: [i.name && `New name: ${i.name}`, i.schedule && `When: ${describeSchedule(i.schedule)}`, i.paused !== undefined && (i.paused ? "Pause it" : "Resume it"), i.fresh !== undefined && (i.fresh ? "Start each run fresh, without this chat" : "Continue this chat in each run"), i.minutes && `Check every ${i.minutes} minutes`, i.mentions !== undefined && (i.mentions ? `Only when the new text mentions “${i.mentions}”` : "Run for anything new"), i.prompt && `New instruction:\n${i.prompt}`].filter(Boolean).join("\n") || "(nothing to change)",
       review: false,
     }),
     summarize: (i) => i.routine,
     run: async (i, ctx) => {
+      const { isSpent } = await import("./scheduler.ts"); // loaded here: scheduler.ts needs the agent, which needs this list
       const r = get("SELECT * FROM routines WHERE bot_id = ? AND lower(name) = lower(?)", ctx.bot.id, i.routine);
       if (!r) return `No routine named "${i.routine}". Use list_routines to see their names.`;
       if (r.builtin) return "That routine is kept by the app (the daily check-in); the person changes it under the Bot's details.";
       const schedule = r.kind === "schedule" && i.schedule ? i.schedule : (JSON.parse(r.schedule) as Schedule);
-      const enabled = i.paused === undefined ? !!r.enabled : !i.paused;
+      const zone = zoneFor(ctx.bot.timezone);
+      // A one-time routine that has run is off; giving it a new time switches it on again.
+      const enabled = i.paused === undefined ? !!r.enabled || (!!i.schedule && isSpent(r as any)) : !i.paused;
+      if (r.kind === "schedule" && enabled && (i.schedule || !r.enabled)) firstRun(schedule, zone); // refuses a time already past
       if ((i.minutes !== undefined || i.mentions !== undefined) && r.kind !== "watch") return `"${r.name}" is not a watch, so it has no check interval or words to wait for. Nothing was changed.`;
       if (r.kind === "watch" && (i.minutes !== undefined || i.mentions !== undefined)) {
         const { cleanWatch, watchOf } = await import("./watch.ts"); // loaded here: watch.ts needs the agent, which needs this list
@@ -129,10 +134,10 @@ export const CARD_TOOLS = [
       }
       // A watch that paused itself starts clean when it is switched back on (as in the routine form).
       if (r.kind === "watch" && enabled && !r.enabled) run("UPDATE routines SET watch_state = json_remove(watch_state, '$.error', '$.churn') WHERE id = ?", r.id);
-      run("UPDATE routines SET name = ?, prompt = ?, schedule = ?, enabled = ?, next_run = ? WHERE id = ?",
+      run("UPDATE routines SET name = ?, prompt = ?, schedule = ?, enabled = ?, next_run = ?, fresh = ? WHERE id = ?",
         i.name ?? r.name, i.prompt ?? r.prompt, JSON.stringify(schedule), enabled ? 1 : 0,
-        r.kind === "schedule" && enabled ? nextRun(schedule, Date.now(), zoneFor(ctx.bot.timezone)) : null, r.id);
-      return `Routine "${i.name ?? r.name}" updated${r.kind === "schedule" ? `: ${describeSchedule(schedule, zoneFor(ctx.bot.timezone))}` : ""}${enabled ? "" : " (paused)"}.`;
+        r.kind === "schedule" && enabled ? nextRun(schedule, Date.now(), zone) ?? r.next_run : null, (i.fresh ?? !!r.fresh) ? 1 : 0, r.id);
+      return `Routine "${i.name ?? r.name}" updated${r.kind === "schedule" ? `: ${describeSchedule(schedule, zone)}` : ""}${enabled ? "" : " (paused)"}.`;
     },
   }),
   tool({

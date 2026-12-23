@@ -279,6 +279,8 @@ struct Toast: Equatable, Identifiable {
     let id = UUID()
     let text: String
     var symbol = "checkmark"
+    /// Something that did not work stays long enough to be read.
+    var seconds: Double { symbol == "wifi.slash" ? 3.5 : 1.6 }
     static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
 }
 private struct ToastModifier: ViewModifier {
@@ -295,7 +297,7 @@ private struct ToastModifier: ViewModifier {
                     .transition(.offset(y: 14).combined(with: .opacity))
                     .id(toast.id)
                     .task(id: toast.id) {
-                        try? await Task.sleep(for: .seconds(1.6))
+                        try? await Task.sleep(for: .seconds(toast.seconds))
                         if !Task.isCancelled, model.toast == toast { withAnimation(.easeIn(duration: 0.2)) { model.toast = nil } }
                     }
                     .accessibilityAddTraits(.isStaticText)
@@ -304,7 +306,7 @@ private struct ToastModifier: ViewModifier {
     }
 }
 extension View {
-    /// Where short confirmations ("Copied") show. Put once, on the whole app.
+    /// Where short messages ("Copied", "Not saved…") show: on the whole app, and on each sheet, which covers the app.
     func toasts() -> some View { modifier(ToastModifier()) }
 }
 

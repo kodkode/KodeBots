@@ -52,8 +52,8 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   connectors, under "Connectors"; tick them per Bot under Details. Every call shows an approval card with the
   connector, the tool and the full arguments. Secrets are stored encrypted in `data/secrets.enc` and removed from
   anything shown to a model. A command connector runs with your own access, outside the Bots' sandbox.
-- `server/scheduler.ts`: routines (every N minutes, daily at a time, or when a local webhook is called with
-  the routine's key). Unattended runs stop at the daily spending cap (dollars, see `server/costs.ts`). Their approval cards wait 30 minutes,
+- `server/scheduler.ts`: routines (every N minutes, daily at a time on every day or on chosen days, once on a
+  date, or when a local webhook is called with the routine's key). Unattended runs stop at the daily spending cap (dollars, see `server/costs.ts`). Their approval cards wait 30 minutes,
   then expire. Saved "always allow" answers and Auto Review (if switched on for that Bot) do apply to
   routines and webhooks; they never apply to work started by another Bot's message.
 - `server/vault.ts`: saved website logins for the Bots' browser, in the same encrypted file as the keys.
@@ -178,6 +178,7 @@ connector with the URL, open "Sign-in (OAuth) options" and paste the client ID a
   (default 10; fractions work, for testing).
 - `scripts/security-check.ts` re-tests the sandbox, the web server guards and the browser address filter
   against a running development copy. Run it after changing anything in `server/`.
+- `scripts/behaviour-check.ts` does the same for messages that wait their turn, schedules, fresh runs and read marks.
 - `DESIGN.md` is the visual reference the interface follows.
 
 ## Status (kept current)
@@ -206,6 +207,30 @@ meeting bots (needs a speech-to-text service and an account for the bot), team s
 
 WhatsApp: skipped for now by choice (official route needs a business number and a public address; the
 unofficial one risks a ban).
+
+Built (December 23, first batch from the review of both apps):
+- Messages sent while a Bot works are no longer lost. They sit at the end of the chat as "Waiting for … to finish" with
+  Remove. Stop leaves them as "Not sent" with Send and Remove. After a restart, those from the last hour are sent and
+  older ones are marked "Not sent".
+- Routines can run on chosen days of the week, or once on a date (it then switches itself off and reads "finished"; a
+  later date switches it on again). A Bot can set these from chat too, and is now told today's date and the time.
+- "Start fresh each run" on a routine: each run starts a new conversation, without the chat, so its cost does not grow
+  with the chat. Memory and Pages are still there, and the chat is told what the last run reported. Off by default,
+  also on every routine made before this.
+- Claude Opus 5.6 and Sonnet 5.6 are in the model list with their prices. Opus 5.6 needs an Anthropic organization with
+  30-day data retention. Bots keep the model they have.
+- Read marks: a reply counts as read only when its chat is in front of you (not behind Today, in an unfocused window or
+  with the phone app in the background), "Mark as unread" holds until you open the chat, and both apps update together.
+- Mac: after its live connection drops, it fetches what it missed. `@` finds names in Hebrew and any other alphabet, and
+  email drafts in Hebrew start from the right. Sending while dictating ends the dictation (iPhone too).
+- iPhone: an approval card shows up to 16 lines, then "Show all of it". A save that fails keeps what you wrote (Pages,
+  a Bot's setup, routines, review rules) and says "Not saved: can't reach your Mac", also on sheets.
+- The Bots' tools changed, so each Bot starts a new conversation at its next message (memory carries over).
+Tested on the test copy with the test model, the Mac interface in a browser and the iPhone 18 Pro simulator: each item
+above except the ones below, both check scripts in full, and the release script's "a Bot is working" stop on its own.
+Not tested: a call to the real 5.6 models; a full release with the new stop; sending while
+dictating on the iPhone, and with real speech on the Mac (there it was scripted); the Mac app's own
+window (the same interface was tested in a browser).
 
 Built (December 12, Grok Bot features, round 8):
 - A Bot can create a picture (`server/images.ts`, the `create_image` tool), as Grok Bot does: ask for a picture, an
@@ -1151,7 +1176,8 @@ voice chat act as if that was heard.
 
 - `scripts/release.sh` copies the last git commit into `.release/`, installs its dependencies there, builds the
   interface, downloads the matching Bots' browser into `data/browsers` (about 380 MB, once per Playwright
-  version) and restarts the app from that copy. Your data stays in `data/`. Editing the source never changes
+  version) and restarts the app from that copy. A restart cuts off whatever a Bot is doing, so it stops, before the
+  build and again before the restart, when one is working; `scripts/release.sh --now` goes ahead anyway. Your data stays in `data/`. Editing the source never changes
   the running app until you run this again.
 - `scripts/tunnel.sh setup <address>` makes the Cloudflare tunnel for phones that are away and starts it at
   login; `on`, `off`, `status` and `remove` do what they say. `remove` leaves the DNS record for you to delete.

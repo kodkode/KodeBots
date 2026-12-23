@@ -46,6 +46,10 @@ final class AppModel: ObservableObject {
     /// The Mac has this phone's address and a key to use it with: it does the notifying, not this phone.
     var toldByMac: Bool { macCanPush && Notifier.wanted && pushSaid?.isEmpty == false }
 
+    /// The chat on screen right now: a Bot's own, or a group's. Behind another screen it is not.
+    var showing: String?
+    var showingGroup: String?
+
     private var client: Client?
     private var eventTask: Task<Void, Never>?
     private let network = NWPathMonitor()
@@ -151,6 +155,9 @@ final class AppModel: ObservableObject {
         Task {
             if await client.recheck() { listen() }
             await refresh()
+            // What was said while the app was away, in the chat it comes back to.
+            if let showing { await open(showing, going: false) }
+            if let showingGroup { await openGroup(showingGroup, going: false) }
             await takeWaitingPhoneRequests()
         }
     }
@@ -191,14 +198,27 @@ final class AppModel: ObservableObject {
         } catch { report(error) }
     }
 
-    func open(_ botId: String) async {
+    /// Counts a chat as read when it is really in front of you. Going to it (`going`) also ends "Mark as unread";
+    /// otherwise that holds, and nothing is asked of the Mac when there is nothing new.
+    private func read(_ botId: String, going: Bool) async {
+        guard let client, UIApplication.shared.applicationState != .background else { return }
+        if !going { guard UIApplication.shared.applicationState == .active, showing == botId, (bots.first { $0.id == botId }?.readAt ?? 0) >= 0 else { return } }
+        _ = try? await client.send("POST", "/m/api/bots/\(botId)/read", body: [:])
+    }
+    private func readGroup(_ id: String, going: Bool) async {
+        guard let client, UIApplication.shared.applicationState != .background else { return }
+        if !going { guard UIApplication.shared.applicationState == .active, showingGroup == id, (groups.first { $0.id == id }?.readAt ?? 0) >= 0 else { return } }
+        _ = try? await client.send("POST", "/m/api/groups/\(id)/read", body: [:])
+    }
+
+    func open(_ botId: String, going: Bool = true) async {
         guard let client else { return }
         do {
             let answer = try await client.send("GET", "/m/api/bots/\(botId)?limit=\(pageSize)", as: BotResponse.self)
             items[botId] = answer.items.values
             more[botId] = answer.more ?? false
             keep(answer)
-            _ = try? await client.send("POST", "/m/api/bots/\(botId)/read", body: [:])   // opening a chat reads it
+            await read(botId, going: going)   // opening a chat reads it
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "demoChat") { items[botId, default: []] += Self.demoItems(botId) }
             #endif
@@ -310,7 +330,7 @@ final class AppModel: ObservableObject {
             await refresh()
             if let botId { await reloadDetails(botId) }
             return answer
-        } catch { report(error); return nil }
+        } catch { report(error, lost: method == "GET" ? nil : "Not saved"); return nil }
     }
 
     /// One request that only reads, sent by itself (a Page's live values): no error is shown and nothing is reloaded.
@@ -338,11 +358,11 @@ final class AppModel: ObservableObject {
 
     // MARK: Group chats
 
-    func openGroup(_ id: String) async {
+    func openGroup(_ id: String, going: Bool = true) async {
         guard let client else { return }
         do {
             groupItems[id] = try await client.send("GET", "/m/api/groups/\(id)", as: GroupResponse.self).items.values
-            _ = try? await client.send("POST", "/m/api/groups/\(id)/read", body: [:])
+            await readGroup(id, going: going)
         } catch { report(error) }
     }
 
@@ -388,7 +408,7 @@ final class AppModel: ObservableObject {
         do {
             _ = try await client.send(method, path, body: method == "DELETE" ? nil : body)
             await refresh()
-        } catch { report(error) }
+        } catch { report(error, lost: "Not done") }
     }
 
     /// The Bot you last wrote to, and when: what a Live Activity is about if you leave while it works.
@@ -429,30 +449,34 @@ final class AppModel: ObservableObject {
 
     func stop(_ botId: String) async {
         guard let client else { return }
-        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/stop", body: [:]) } catch { report(error) }
+        do { _ = try await client.send("POST", "/m/api/bots/\(botId)/stop", body: [:]) } catch { report(error, lost: "Not stopped") }
     }
 
     /// `edits` are your changes to a draft's editable fields; they are sent only with "allow".
-    func decide(_ itemId: String, allow: Bool, edits: [String: String]? = nil) async {
-        guard let client else { return }
+    /// Returns whether the Mac took the answer.
+    @discardableResult
+    func decide(_ itemId: String, allow: Bool, edits: [String: String]? = nil) async -> Bool {
+        guard let client else { return false }
         var body: [String: Any] = ["decision": allow ? "once" : "deny"]
         if allow, let edits, !edits.isEmpty { body["edits"] = edits }
-        do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: body) } catch { report(error) }
+        do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: body); return true } catch { report(error, lost: "Not answered"); return false }
     }
 
     /// Keep a draft of an outgoing message instead of sending it: it becomes a Page, with what was changed here.
     func saveDraft(_ itemId: String, edits: [String: String]) async {
         guard let client else { return }
-        do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: ["decision": "save", "edits": edits]) } catch { report(error) }
+        do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: ["decision": "save", "edits": edits]) } catch { report(error, lost: "Not saved") }
     }
 
-    private func report(_ error: Error) {
+    /// `lost` is what did not happen, for something you asked for: said at once, since the line at the top may already be there.
+    private func report(_ error: Error, lost: String? = nil) {
         if error is CancellationError { return }   // a request the app dropped itself, for example when a screen closed
         // The Mac being out of reach is not something to dismiss, and the app keeps trying by itself: a line at the
         // top of the screen says so (ConnectionBanner) for as long as it lasts. Only a real answer raises an alert.
         if case ClientError.unreachable = error {
             if online { Haptics.warn() }
             online = false
+            if let lost { confirm("\(lost): can't reach your Mac", symbol: "wifi.slash") }
             return
         }
         let message = error.localizedDescription
@@ -503,32 +527,25 @@ final class AppModel: ObservableObject {
         if event.type == "phone_request" { if let id = event.id { takePhoneRequest(id) }; return }
         guard let botId = event.botId else { return }
         // Group chats arrive on the same stream. Their turns do not belong in a Bot's own chat.
-        if let group = event.groupId, !group.isEmpty { if event.type == "status" { Task { await refresh() } }; return }
+        if let group = event.groupId, !group.isEmpty { if event.type == "status" { Task { if event.running == false { await readGroup(group, going: false) }; await refresh() } }; return }
         switch event.type {
+        case "read":   // a chat was read, or marked as unread, here or in another app
+            Task { await refresh() }
+        case "removed":
+            if let id = event.id { items[botId]?.removeAll { $0.id == id } }
         case "item":
             guard let item = event.item else { return }
             guard item.groupId.isEmpty else {
-                if var list = groupItems[item.groupId] {
-                    if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else {
-                        list.append(item)
-                        if fresh.count > 60 { fresh.removeAll() }
-                        fresh.insert(item.id)
-                    }
-                    groupItems[item.groupId] = list
-                }
-                Task { await refresh() }
+                if let list = groupItems[item.groupId] { groupItems[item.groupId] = placed(item, in: list) }
+                Task { if item.kind == "assistant" { await readGroup(item.groupId, going: false) }; await refresh() }
                 return
             }
-            var list = items[botId] ?? []
-            if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else {
-                list.append(item)
-                if fresh.count > 60 { fresh.removeAll() }
-                fresh.insert(item.id)
-            }
-            if items[botId] != nil { items[botId] = list }
+            if let list = items[botId] { items[botId] = placed(item, in: list) }
             if item.kind == "approval" || item.kind == "secure_form" { LiveStatus.heard(botId: botId, phase: item.status == "pending" ? "needs" : "working") }
             Notifier.consider(item, bot: bots.first { $0.id == botId }, toldByMac: toldByMac)
-            if ["assistant", "user", "approval", "secure_form", "error"].contains(item.kind) { Task { await refresh() } }
+            if ["assistant", "user", "approval", "secure_form", "error"].contains(item.kind) {
+                Task { if item.kind == "assistant" || item.kind == "error" { await read(botId, going: false) }; await refresh() }
+            }
         case "delta":
             // An answer is shown whole, when it is finished: the words on their way are not drawn.
             break
@@ -538,9 +555,23 @@ final class AppModel: ObservableObject {
             // The run you started is over: a later run of the same Bot (a routine, say) is not what you were waiting for.
             if event.running == false, lastSentTo == botId { lastSentTo = nil }
             if event.running == false { activity[botId] = nil; LiveStatus.heard(botId: botId, phase: event.outcome == "error" || event.outcome == "skipped" ? "problem" : event.outcome == "stopped" ? "stopped" : "done") }
-            Task { await refresh() }
+            Task { if event.running == false { await read(botId, going: false) }; await refresh() }
         default: break
         }
+    }
+
+    /// An item that arrived live, in its place: a new one at the end, a changed one where it is. One with a new time
+    /// (a message whose turn came) moves to the end.
+    private func placed(_ item: ChatItem, in list: [ChatItem]) -> [ChatItem] {
+        var list = list
+        if let i = list.firstIndex(where: { $0.id == item.id }) {
+            if list[i].ts == item.ts { list[i] = item } else { list.remove(at: i); list.append(item) }
+        } else {
+            list.append(item)
+            if fresh.count > 60 { fresh.removeAll() }
+            fresh.insert(item.id)
+        }
+        return list
     }
 }
 
@@ -576,7 +607,7 @@ enum HomeShelf {
         guard let file, let data = try? Data(contentsOf: file),
               var whole = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         if let bots = whole["bots"] as? [[String: Any]] {
-            whole["bots"] = bots.map { bot in var bot = bot; bot["running"] = false; bot["queued"] = 0; return bot }
+            whole["bots"] = bots.map { bot in var bot = bot; bot["running"] = false; bot["queued"] = 0; bot["queuedOther"] = 0; return bot }
         }
         guard let calm = try? JSONSerialization.data(withJSONObject: whole) else { return nil }
         return try? JSONDecoder().decode(StateResponse.self, from: calm)

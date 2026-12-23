@@ -2,8 +2,8 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { ROOT } from "./db.ts";
-import { anyRunning, bus, isRunning } from "./agent.ts";
+import { ROOT, closeUnfinished } from "./db.ts";
+import { anyRunning, bus, isRunning, resumeWaiting } from "./agent.ts";
 import { applyPhoneAccess, attachHooks, attachInterface, attachPhoneApi, attachShared } from "./mobile.ts";
 import { serveShared } from "./share.ts";
 import { handleHook } from "./hooks.ts";
@@ -134,8 +134,10 @@ attachHooks(handleHook);
 // Pages shared by link, through the tunnel (see share.ts).
 attachShared(serveShared);
 attachInterface((req, res, pathname) => { if (vite) vite.middlewares(req, res); else serveBuilt(pathname, res, true); });
+closeUnfinished();
 server.listen(PORT, "127.0.0.1", () => {
   priceOldUsage();
+  resumeWaiting(); // messages sent while a Bot worked, when the app stopped before their turn
   startScheduler();
   startWatching();
   startBackups();

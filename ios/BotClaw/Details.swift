@@ -208,7 +208,7 @@ struct BotDetailsView: View {
             // Only the first time: coming back from a routine or a Page must not throw away what was typed here.
             if !filled, let bot { values = BotValues(bot); label = bot.label; filled = true }
         }
-        .sheet(isPresented: $editingLook) { if let bot { LookSheet(bot: bot) } }
+        .sheet(isPresented: $editingLook) { if let bot { LookSheet(bot: bot).toasts() } }
         .onChange(of: bot?.name) { if let bot, values.name != bot.name { values.name = bot.name } }
         // After "New chat" the fresh conversation is one step back.
         .botDialogs(dialogs, onDeleted: { nav.home() }, onReset: { if nav.path.count > 1 { nav.path.removeLast() } })
@@ -321,9 +321,10 @@ struct BotDetailsView: View {
                     let more = (values.network && !bot.network) || (values.browser && !bot.browser)
                     guarded("Confirm giving \(bot.name) more access.", more) {
                         saving = true
-                        await model.call("PATCH", "/bots/\(bot.id)", values.body, detailsOf: bot.id)
+                        let saved = await model.call("PATCH", "/bots/\(bot.id)", values.body, detailsOf: bot.id) != nil
                         saving = false
-                        if let now = model.bots.first(where: { $0.id == bot.id }) { values = BotValues(now) }
+                        // Not saved: what you changed stays in the form, to save again.
+                        if saved, let now = model.bots.first(where: { $0.id == bot.id }) { values = BotValues(now) }
                     }
                 }
                 .buttonStyle(PillButtonStyle(kind: .primary))
@@ -366,7 +367,7 @@ struct BotDetailsView: View {
                 Hairline()
                 ForEach(extras.routines) { routine in
                     NavigationLink(value: Route.routine(bot: botId, id: routine.id)) {
-                        LinkRow(symbol: "clock", title: routine.name, detail: routine.enabled ? routine.scheduleText : "paused")
+                        LinkRow(symbol: "clock", title: routine.name, detail: routine.enabled ? routine.scheduleText : routine.finished ? "finished" : "paused")
                     }
                     Hairline()
                 }

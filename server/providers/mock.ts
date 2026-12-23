@@ -23,7 +23,9 @@ export function mockAdapter(): ProviderAdapter {
 
     async turn(req: TurnRequest): Promise<TurnResult> {
       const history = req.history as Entry[];
-      const last = history[history.length - 1];
+      // The app opens each message with the date; the commands below are looked for after it.
+      const newest = history[history.length - 1];
+      const last = { ...newest, text: newest.text?.replace(/^\[Now: [^\]]*\]\n/, "") };
       const say = async (s: string) => {
         for (const word of s.split(/(?<= )/)) {
           if (req.signal.aborted) throw new Error("aborted");
@@ -84,7 +86,7 @@ export function mockAdapter(): ProviderAdapter {
           : /^suggest$/i.test(ask) ? { name: "suggest_routine", input: { name: "Weekly pipeline digest", prompt: "Summarise the week's pipeline and save it as a Page.", schedule: { type: "daily", time: "08:00" }, why: "You ask for this every Monday." } }
           : /^send (\S+)/i.test(ask) ? { name: "send_file", input: { path: /^send (\S+)/i.exec(ask)![1], note: "The file you asked for." } }
           : /^write (\S+) (.+)/i.test(ask) ? { name: "write_file", input: { path: /^write (\S+) (.+)/i.exec(ask)![1], content: /^write (\S+) (.+)/i.exec(ask)![2] } }
-          : /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|list_routines|update_routine|page_save)) ?(.*)/i.test(ask) ? { name: /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|list_routines|update_routine|page_save))/i.exec(ask)![1], input: JSON.parse(/^use (?:phone_\w+|send_voice_memo|create_image|create_watch|list_routines|update_routine|page_save) ?(.*)/i.exec(ask)![1] || "{}") }
+          : /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save)) ?(.*)/i.test(ask) ? { name: /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save))/i.exec(ask)![1], input: JSON.parse(/^use (?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save) ?(.*)/i.exec(ask)![1] || "{}") }
           : /^card (.+)/i.test(ask) ? { name: "connector_card", input: { app: /^card (.+)/i.exec(ask)![1] } }
           : /^connectors$/i.test(ask) ? { name: "connector_list_tools", input: {} }
           : /^tools (.+)/i.test(ask) ? { name: "connector_list_tools", input: { connector: /^tools (.+)/i.exec(ask)![1] } }

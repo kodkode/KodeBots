@@ -42,6 +42,10 @@ struct Bot: Identifiable, Hashable {
     let preview: String
     let lastTs: Double
     let unread: Bool
+    /// When its chat was last read; below zero when it was marked as unread by hand.
+    var readAt = 0.0
+    /// Of the queued jobs, the ones its chat does not show as a waiting message: other Bots' requests, webhooks, group turns.
+    var queuedOther = 0
     // Its setup, shown and changed under Details.
     var job = ""
     var providerId = ""
@@ -60,8 +64,8 @@ struct Bot: Identifiable, Hashable {
 extension Bot: Decodable {
     enum CodingKeys: String, CodingKey {
         case id, name, color, shape, label, section, pinned, hidden, running, queued, attention, preview, lastTs, unread
-        case job, model, effort, network, browser, notifications, avatar, timezone
-        case primary = "is_primary", providerId = "provider_id", autoReview = "auto_review"
+        case job, model, effort, network, browser, notifications, avatar, timezone, queuedOther
+        case readAt = "read_at", primary = "is_primary", providerId = "provider_id", autoReview = "auto_review"
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -76,6 +80,7 @@ extension Bot: Decodable {
         network = c.flag(.network); browser = c.flag(.browser); notifications = c.flag(.notifications); autoReview = c.flag(.autoReview)
         avatar = c.number(.avatar)
         timezone = c.text(.timezone)
+        readAt = c.number(.readAt); queuedOther = Int(c.number(.queuedOther))
     }
 }
 
@@ -87,16 +92,18 @@ struct GroupChat: Identifiable, Hashable {
     let preview: String
     let lastTs: Double
     let unread: Bool
+    var readAt = 0.0
 }
 
 extension GroupChat: Decodable {
-    enum CodingKeys: String, CodingKey { case id, name, memberIds, running, preview, lastTs, unread }
+    enum CodingKeys: String, CodingKey { case id, name, memberIds, running, preview, lastTs, unread, readAt = "read_at" }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         name = c.text(.name).trimmingCharacters(in: .whitespacesAndNewlines)
         memberIds = (try? c.decode([String].self, forKey: .memberIds)) ?? []
         running = c.flag(.running); preview = c.text(.preview); lastTs = c.number(.lastTs); unread = c.flag(.unread)
+        readAt = c.number(.readAt)
     }
 }
 
@@ -162,6 +169,11 @@ struct ChatItem: Identifiable, Hashable {
     var macOnly = false
     /// An approval that "Always allow" (on the Mac) could cover. Some never can: unlocking a door asks every time.
     var canAlways = false
+    /// Your message, written while the Bot worked: `waiting` for its turn, or `unsent` when the work was stopped before it.
+    var waiting = false
+    var unsent = false
+    /// No Bot has read it, so it can still be taken back.
+    var notRead: Bool { waiting || unsent }
 }
 
 /// A page a Bot's browser opened, as a link to it is shown: the title, the page's own line, the site, and a picture's name.
@@ -208,7 +220,7 @@ extension ChatItem: Decodable {
     }
     enum DataKeys: String, CodingKey {
         case text, origin, routineName, started, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
-        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links, macOnly
+        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links, macOnly, waiting, unsent
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -242,6 +254,7 @@ extension ChatItem: Decodable {
         edited = d.flag(.edited)
         macOnly = d.flag(.macOnly)
         canAlways = d.contains(.rule)
+        waiting = d.flag(.waiting); unsent = d.flag(.unsent)
     }
 }
 
@@ -278,6 +291,30 @@ struct Schedule: Codable, Hashable {
     var type: String
     var time: String?
     var minutes: Int?
+    /// The days a daily one keeps to ("sun" to "sat"); nil is every day.
+    var days: [String]?
+    /// The day of a one-time one, "2026-12-25".
+    var date: String?
+
+    static let week = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+    /// As the Mac takes it.
+    var body: [String: Any] {
+        var out: [String: Any] = ["type": type]
+        if let time { out["time"] = time }
+        if let minutes { out["minutes"] = minutes }
+        if let days { out["days"] = days }
+        if let date { out["date"] = date }
+        return out
+    }
+    var words: String {
+        switch type {
+        case "daily":
+            guard let days else { return "every day at \(time ?? "")" }
+            return "every \(Self.week.filter(days.contains).map { $0.capitalized }.joined(separator: ", ")) at \(time ?? "")"
+        case "once": return "once, on \(date ?? "") at \(time ?? "")"
+        default: return "every \(minutes ?? 0) minutes"
+        }
+    }
 }
 /// A ready-made team: a few Bots that work together, made in one go with their own group chat.
 struct Team: Decodable, Hashable, Identifiable {
@@ -312,6 +349,10 @@ struct Routine: Decodable, Identifiable, Hashable {
     var trigger = Trigger()
     /// Whether its webhook address goes through the Mac's tunnel, so GitHub and Linear can reach it.
     var hookPublic = false
+    /// Each run starts a new conversation instead of continuing the Bot's chat.
+    var fresh = false
+    /// A one-time routine whose time has passed.
+    var finished = false
     struct Trigger: Decodable, Hashable {
         var source: String?; var from: String?; var subject: String?; var channel: String?; var contains: String?
         /// A routine that watches for something new: "page" with its address, or "app" (set up on the Mac), and how often it looks.
@@ -320,7 +361,7 @@ struct Routine: Decodable, Identifiable, Hashable {
     /// For a routine that watches a page or an app: when it last looked, and what went wrong if that failed.
     struct WatchStatus: Decodable, Hashable { var checked: Double?; var error: String?; var changed: Double? }
     var watch: WatchStatus?
-    enum CodingKeys: String, CodingKey { case id, name, prompt, kind, schedule, scheduleText, enabled, hookUrl, runs, builtin, trigger, hookPublic, watch; case nextRun = "next_run" }
+    enum CodingKeys: String, CodingKey { case id, name, prompt, kind, schedule, scheduleText, enabled, hookUrl, runs, builtin, trigger, hookPublic, watch, fresh, finished; case nextRun = "next_run" }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -332,7 +373,7 @@ struct Routine: Decodable, Identifiable, Hashable {
         runs = (try? c.decode(LenientList<Run>.self, forKey: .runs))?.values ?? []
         builtin = c.text(.builtin)
         trigger = (try? c.decode(Trigger.self, forKey: .trigger)) ?? Trigger()
-        hookPublic = c.flag(.hookPublic)
+        hookPublic = c.flag(.hookPublic); fresh = c.flag(.fresh); finished = c.flag(.finished)
         watch = try? c.decode(WatchStatus.self, forKey: .watch)
     }
 }

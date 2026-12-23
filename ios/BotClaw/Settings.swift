@@ -288,7 +288,7 @@ private struct UsagePage: View {
                             // turning the cap off.
                             let raising = model.settings.dailyCap > 0 && (newCap == 0 || newCap > model.settings.dailyCap)
                             if raising, !(await Auth.confirm("Confirm raising the daily cap.")) { return }
-                            await model.call("PUT", "/settings", ["daily_cap_usd": min(max(newCap, 0), 100_000), "rollover_tokens": Int(min(newRoll, 900_000))])
+                            guard await model.call("PUT", "/settings", ["daily_cap_usd": min(max(newCap, 0), 100_000), "rollover_tokens": Int(min(newRoll, 900_000))]) != nil else { return }
                             fill()
                             report = await model.fetch("/usage", as: UsageReport.self)
                         }
@@ -383,8 +383,9 @@ private struct RulesPage: View {
                         .lineLimit(2...5).font(.callout).fieldBox()
                     Button("Add rule") {
                         let rule = ReviewRule(mode: mode, text: String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000)))
-                        save(model.settings.reviewRules + [rule], confirm: mode == "allow" ? "Confirm letting Bots do this without asking." : nil)
-                        text = ""
+                        // The words leave the field only once the Mac has the rule.
+                        let written = text
+                        save(model.settings.reviewRules + [rule], confirm: mode == "allow" ? "Confirm letting Bots do this without asking." : nil) { if text == written { text = "" } }
                     }
                     .buttonStyle(PillButtonStyle(kind: .primary))
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.settings.reviewRules.count >= 40)
@@ -395,10 +396,10 @@ private struct RulesPage: View {
         .padding(.top, 8)
     }
 
-    private func save(_ rules: [ReviewRule], confirm: String?) {
+    private func save(_ rules: [ReviewRule], confirm: String?, done: @escaping () -> Void = {}) {
         Task {
             if let confirm, !(await Auth.confirm(confirm)) { return }
-            await model.call("PUT", "/settings", ["review_rules": rules.map { ["mode": $0.mode, "text": $0.text] }])
+            if await model.call("PUT", "/settings", ["review_rules": rules.map { ["mode": $0.mode, "text": $0.text] }]) != nil { done() }
         }
     }
 }

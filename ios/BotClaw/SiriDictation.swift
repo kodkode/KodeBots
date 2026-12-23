@@ -87,7 +87,7 @@ final class SiriDictation {
             await finish("sent", text)
         } catch {
             // Not lost: the words go to that chat's message field, for the next time the app is open.
-            Prefill.put(text, into: waiting.id)
+            Prefill.put(text, into: waiting.id, add: true)
             await finish("problem", "Your Mac could not be reached. The words are in the chat's message field.")
         }
     }

@@ -4,7 +4,7 @@ import type { ProviderAdapter, ToolResult, TurnRequest, TurnResult } from "./typ
 type Msg = Anthropic.Beta.BetaMessageParam;
 
 // Models that take the server-side refusal fallback ("default" routing).
-const FALLBACK_MODELS = /claude-(fable-5-[12]|opus-5-5|opus-5$|sonnet-5-5)/;
+const FALLBACK_MODELS = /claude-(fable-5-[12]|opus-5-[56]|opus-5$|sonnet-5-[56])/;
 // Older models that use neither adaptive thinking nor the effort setting.
 const LEGACY = /haiku-4-5|sonnet-4-5|opus-4-5/;
 

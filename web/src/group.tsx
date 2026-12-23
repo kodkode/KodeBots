@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, upload, type Bot, type GroupChat, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Menu, Modal, timeLabel, useAutoGrow, type MenuItem } from "./ui.tsx";
-import { FindBar, ItemView, StepGroup, prefilled, takeFiles, useAsked, useFocusItem, useStickToBottom, withSteps, type Prefill } from "./chat.tsx";
+import { FindBar, ItemView, StepGroup, prefilled, takeFiles, useAsked, useFocusItem, typedMention, useStickToBottom, withSteps, withoutTypedMention, type Prefill } from "./chat.tsx";
 
 export function NewGroup({ state, onClose, onCreated }: { state: State; onClose: () => void; onCreated: (id: string) => void }) {
   const [name, setName] = useState("");
@@ -11,7 +11,7 @@ export function NewGroup({ state, onClose, onCreated }: { state: State; onClose:
   return (
     <Modal title="New group chat" onClose={onClose}>
       <p className="muted small">Put two to six Bots in one conversation. The first Bot you pick answers when you mention no one; use @Name or @everyone to address others. Bots can pass the turn to each other, a few times per message.</p>
-      <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional" maxLength={60} /></label>
+      <label className="field">Name<input dir="auto" value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional" maxLength={60} /></label>
       <div className="field-label">To:</div>
       <div className="files">
         {state.bots.map((b) => (
@@ -164,7 +164,7 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
   }, [mention, members]);
   const pick = (s: { insert: string }) => {
     const el = input.current!;
-    const before = draft.slice(0, el.selectionStart).replace(/@([\w-]*)$/, s.insert + " ");
+    const before = withoutTypedMention(draft.slice(0, el.selectionStart)) + s.insert + " ";
     setDraft(before + draft.slice(el.selectionStart));
     setMention(null);
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(before.length, before.length); });
@@ -198,8 +198,9 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
     if ((!text && !files.length) || uploading) return;
     const sent = files;
     setDraft(""); setFiles([]); setMention(null); onSent();
-    try { await api("POST", `/api/groups/${group.id}/messages`, { text, files: sent.map((f) => f.path) }); await refresh(); }
-    catch (e: any) { setDraft(text); setFiles(sent); onError(e.message); }
+    try { await api("POST", `/api/groups/${group.id}/messages`, { text, files: sent.map((f) => f.path) }); }
+    catch (e: any) { setDraft(text); setFiles(sent); onError(e.message); return; }
+    await refresh().catch(() => {}); // it is sent: a chat that could not be drawn again is not a reason to put it back
   };
   const hasText = !!draft.trim() || files.length > 0;
 
@@ -225,7 +226,7 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
           <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
           <textarea ref={input} dir="auto" value={draft} rows={1} placeholder={`Message ${group.name}`} spellCheck={document.documentElement.dataset.spell !== "off"}
-            onChange={(e) => { setDraft(e.target.value); const m = /(^|\s)@([\w-]*)$/.exec(e.target.value.slice(0, e.target.selectionStart)); setMention(m ? { query: m[2], index: 0 } : null); }}
+            onChange={(e) => { setDraft(e.target.value); const typed = typedMention(e.target.value.slice(0, e.target.selectionStart)); setMention(typed !== undefined ? { query: typed, index: 0 } : null); }}
             onPaste={(e) => { const pasted = [...e.clipboardData.files]; if (pasted.length) { e.preventDefault(); void addFiles(pasted); } }}
             onKeyDown={(e) => {
               if (mention && suggestions.length) {

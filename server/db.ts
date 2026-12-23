@@ -131,6 +131,8 @@ try { db.exec("ALTER TABLE routines ADD COLUMN builtin TEXT NOT NULL DEFAULT ''"
 try { db.exec("ALTER TABLE routines ADD COLUMN trigger TEXT NOT NULL DEFAULT '{}'"); } catch {}
 // What a routine that watches a page or an app saw at its last check, as fingerprints (watch.ts).
 try { db.exec("ALTER TABLE routines ADD COLUMN watch_state TEXT NOT NULL DEFAULT '{}'"); } catch {}
+// 1: each run of this routine starts from a fresh conversation instead of continuing the Bot's chat (see agent.ts).
+try { db.exec("ALTER TABLE routines ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0"); } catch {}
 // Things pinned to the top of a Bot's Library (see library.ts).
 db.exec("CREATE TABLE IF NOT EXISTS library_pins (bot_id TEXT NOT NULL, key TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (bot_id, key))");
 // The link a Page is shared by (see share.ts), or "" when it is not shared.
@@ -147,15 +149,6 @@ const seed: [string, string, string, string | null][] = [
 for (const row of seed) {
   db.prepare("INSERT OR IGNORE INTO providers (id, name, kind, base_url) VALUES (?, ?, ?, ?)").run(...row);
 }
-// Approval cards cannot survive a restart: nothing is waiting on them any more.
-for (const row of db.prepare("SELECT id, data FROM items WHERE kind = 'approval'").all() as any[]) {
-  const data = JSON.parse(row.data);
-  if (data.status === "pending") {
-    data.status = "expired";
-    db.prepare("UPDATE items SET data = ? WHERE id = ?").run(JSON.stringify(data), row.id);
-  }
-}
-
 export const uid = () => randomUUID();
 export const all = <T = any>(sql: string, ...args: any[]) => db.prepare(sql).all(...args) as T[];
 export const get = <T = any>(sql: string, ...args: any[]) => db.prepare(sql).get(...args) as T | undefined;
@@ -260,4 +253,18 @@ export const today = () => {
 // Usage is recorded, and priced, by charge() in costs.ts.
 export function tokensToday(): number {
   return get<{ t: number }>("SELECT COALESCE(SUM(input + output), 0) AS t FROM usage WHERE day = ?", today())!.t;
+}
+
+/** Called once when the app starts (not by a script that only opens the database while the app runs).
+ *  Cards and steps cannot survive a restart: nothing is waiting on them or running them any more. */
+export function closeUnfinished() {
+  for (const row of db.prepare("SELECT id, kind, data FROM items WHERE kind IN ('approval', 'secure_form', 'tool') AND json_extract(data, '$.status') IN ('pending', 'running')").all() as any[]) {
+    const data = JSON.parse(row.data);
+    if (row.kind === "approval") data.status = "expired";
+    else if (row.kind === "secure_form") data.status = "stopped";
+    else { data.status = "error"; data.output = "KodeBots restarted before this step finished."; }
+    db.prepare("UPDATE items SET data = ? WHERE id = ?").run(JSON.stringify(data), row.id);
+  }
+  // What a routine's fresh run was working from, left behind when the app stopped in the middle of it.
+  db.exec("DELETE FROM history WHERE conv_id IN (SELECT id FROM conversations WHERE group_id = 'fresh'); DELETE FROM conversations WHERE group_id = 'fresh'");
 }

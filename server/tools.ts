@@ -3,7 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import { all, get, run, uid, zoneFor } from "./db.ts";
 import { resolveInWorkspace, runSandboxed, workspaceRoot } from "./sandbox.ts";
-import { nextRun, scheduleSchema, describeSchedule } from "./schedule.ts";
+import { firstRun, scheduleSchema, describeSchedule } from "./schedule.ts";
 import type { ToolSpec } from "./providers/types.ts";
 import { tool } from "./tool-types.ts";
 import { BROWSER_TOOLS } from "./browser-tools.ts";
@@ -130,16 +130,19 @@ export const TOOLS = [
     name: "create_routine",
     description:
       "Schedule a task this Bot will run on its own. The prompt is what the Bot will be told each time, so write " +
-      "it to stand alone. Schedules: every N minutes (5 or more), or daily at a local time. The user approves " +
+      "it to stand alone. Schedules: every N minutes (5 or more); daily at a local time, on every day or only on " +
+      "chosen days of the week; or once, on one date. Set fresh to true when a run does not need what was said in " +
+      "this chat: each run then starts a new conversation, which costs less as the chat grows. Your memory and Pages " +
+      "are still there, and what the run reports is passed to you here. The user approves " +
       "each new routine. Routine runs happen unattended: commands that need approval wait for the user. To run " +
       "when a web page or a connected app shows something new, rather than on a clock, use create_watch.",
-    input: z.object({ name: z.string().min(1).max(80), prompt: z.string().min(1), schedule: scheduleSchema }),
-    gate: (i) => ({ title: "create a routine", summary: `${i.name} — ${describeSchedule(i.schedule)}\n${i.prompt}`, review: false }),
+    input: z.object({ name: z.string().min(1).max(80), prompt: z.string().min(1), schedule: scheduleSchema, fresh: z.boolean().optional() }),
+    gate: (i) => ({ title: "create a routine", summary: `${i.name} — ${describeSchedule(i.schedule)}${i.fresh ? "\nEach run starts fresh, without this chat." : ""}\n${i.prompt}`, review: false }),
     summarize: (i) => `${i.name} — ${describeSchedule(i.schedule)}`,
     run: async (i, ctx) => {
       run(
-        "INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run) VALUES (?, ?, ?, ?, ?, 1, ?)",
-        uid(), ctx.bot.id, i.name, i.prompt, JSON.stringify(i.schedule), nextRun(i.schedule, Date.now(), zoneFor(ctx.bot.timezone)),
+        "INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, fresh) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+        uid(), ctx.bot.id, i.name, i.prompt, JSON.stringify(i.schedule), firstRun(i.schedule, zoneFor(ctx.bot.timezone)), i.fresh ? 1 : 0,
       );
       return `Routine "${i.name}" created: ${describeSchedule(i.schedule, zoneFor(ctx.bot.timezone))}.`;
     },

@@ -148,7 +148,7 @@ struct GroupChatView: View {
                 }
             }
             // The Mac is back in reach: fetch what was said meanwhile.
-            .onChange(of: model.online) { if model.online { Task { await model.openGroup(groupId) } } }
+            .onChange(of: model.online) { if model.online { Task { await model.openGroup(groupId, going: false) } } }
             .onChange(of: draft) { Drafts.save(Drafts.key(group: groupId), draft) }
             Composer(placeholder: "Message \(group?.name ?? "the group")", draft: $draft, running: group?.running == true,
                      send: { text in
@@ -169,6 +169,8 @@ struct GroupChatView: View {
                      hasAttachments: !attached.isEmpty, busy: uploading > 0)
         }
         .background(Theme.bg)
+        .onAppear { model.showingGroup = groupId }
+        .onDisappear { if model.showingGroup == groupId { model.showingGroup = nil } }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -196,7 +198,7 @@ struct GroupChatView: View {
             }
         }
         .toolbarBackground(Theme.bg, for: .navigationBar)
-        .sheet(isPresented: $editingMembers) { if let group { GroupMembersSheet(group: group) } }
+        .sheet(isPresented: $editingMembers) { if let group { GroupMembersSheet(group: group).toasts() } }
         .alert("Rename group", isPresented: $renaming) {
             TextField("Group name", text: $newName)
             Button("Save") {

@@ -2,7 +2,7 @@ export type Bot = {
   id: string; name: string; color: string; job: string; provider_id: string; model: string; effort: string;
   network: number; browser: number; pinned: number; hidden: number; section: string; shape: string; avatar: number;
   is_primary: number; notifications: number; auto_review: number; label: string; timezone: string; read_at?: number;
-  running: boolean; queued: number; attention: boolean; unread: boolean; preview: string; lastTs: number;
+  running: boolean; queued: number; /** Of those, the ones not shown in the chat as a waiting message. */ queuedOther: number; attention: boolean; unread: boolean; preview: string; lastTs: number;
 };
 export type Provider = { id: string; name: string; kind: string; base_url: string | null; hasKey: boolean };
 export type Skill = { id: string; name: string; description: string; body: string };
@@ -15,7 +15,7 @@ export type Routine = {
   }; hookPublic?: boolean;
   /** For a routine that watches a page or an app: when it last looked, and what went wrong if that failed. */
   watch?: { checked: number | null; error: string; changed: number | null };
-  enabled: number; next_run: number | null; last_run: number | null; hookUrl?: string; builtin?: string;
+  enabled: number; next_run: number | null; last_run: number | null; fresh: number; /** A one-time routine whose time has passed. */ finished: boolean; hookUrl?: string; builtin?: string;
   runs: { ts: number; status: string; summary: string; cost: number | null }[];
 };
 export type Connector = {

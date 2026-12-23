@@ -154,7 +154,7 @@ export function FindBar({ scroller, stick, stamp, more, loadAll, onClose }: {
   return (
     <div className="findbar" role="search">
       <Icon name="search" size={14} />
-      <input ref={input} autoFocus value={q} placeholder="Find in this chat" aria-label="Find in this chat" onChange={(e) => setQ(e.target.value)}
+      <input dir="auto" ref={input} autoFocus value={q} placeholder="Find in this chat" aria-label="Find in this chat" onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } else if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? 1 : -1); } }} />
       <span className="muted small find-count" role="status">{q.trim() ? (count ? `${at + 1} of ${count}` : "No matches") : ""}</span>
       {more && loadAll && <button className="link small" disabled={loading} onClick={() => { setLoading(true); void loadAll().finally(() => setLoading(false)); }} title="Only the newest part of this chat is loaded">{loading ? "Loading…" : "Search earlier messages too"}</button>}
@@ -180,9 +180,13 @@ export function useFocusItem(scroller: React.RefObject<HTMLDivElement | null>, s
   }, [focus, ready]); // eslint-disable-line
 }
 
+// Names are written in any alphabet: "@Dana" and "@דנה".
+/** The mention being typed at the end of `text`, if there is one. */
+export const typedMention = (text: string) => /(?:^|\s)@([\p{L}\p{N}\p{M}_-]*)$/u.exec(text)?.[1];
+export const withoutTypedMention = (text: string) => text.replace(/@[\p{L}\p{N}\p{M}_-]*$/u, "");
 // Tint @mentions in plain message text.
 function withMentions(text: string) {
-  return text.split(/((?<![\w.])@[\w-]+)/g).map((part, i) => (/^@[\w-]+$/.test(part) ? <span key={i} className="mention">{part}</span> : part));
+  return text.split(/((?<![\p{L}\p{N}_.])@[\p{L}\p{N}\p{M}_-]+)/gu).map((part, i) => (/^@[\p{L}\p{N}\p{M}_-]+$/u.test(part) ? <span key={i} className="mention">{part}</span> : part));
 }
 
 export const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏", "👎"];
@@ -249,6 +253,19 @@ function Quote({ to }: { to: { id: string; who: string; text: string } }) {
   return <button className="quote" onClick={show}><strong>{to.who}</strong><span>{to.text}</span></button>;
 }
 
+/** Under a message no Bot has read: why, and what you can do with it. */
+function NotRead({ item, bot, onError }: { item: Item; bot: Bot; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const act = (method: string, path: string) => { setBusy(true); api(method, path, method === "POST" ? {} : undefined).catch((e) => onError(e.message)).finally(() => setBusy(false)); };
+  return (
+    <div className="notread">
+      <span>{item.data.waiting ? `Waiting for ${bot.name.trim()} to finish` : "Not sent: stopped before its turn"}</span>
+      {item.data.unsent && <button className="link" disabled={busy} onClick={() => act("POST", `/api/items/${item.id}/send`)}>Send</button>}
+      <button className="link" disabled={busy} onClick={() => act("DELETE", `/api/items/${item.id}`)}>Remove</button>
+    </div>
+  );
+}
+
 type ItemProps = {
   item: Item; bot: Bot; onError: (m: string) => void; openPages: (title?: string) => void;
   /** Show the react bar (and Reply, with onReply) on chat messages. */
@@ -270,8 +287,9 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
         </details>
       );
       return (
-        <div className={"msg user" + (d.origin !== "chat" ? " auto" : "") + (d.reaction ? " reacted" : "")} data-item={item.id}>
-          {d.origin === "chat" && bar}
+        <>
+        <div className={"msg user" + (d.origin !== "chat" ? " auto" : "") + (d.reaction ? " reacted" : "") + (d.waiting || d.unsent ? " unread" : "")} data-item={item.id}>
+          {d.origin === "chat" && !d.waiting && !d.unsent && bar}
           {d.replyTo && <Quote to={d.replyTo} />}
           {d.origin === "routine" && <div className="tag">Routine · {d.routineName}</div>}
           {d.origin === "webhook" && <div className="tag">{d.started === "watch" ? "Watch" : "Webhook"} · {d.routineName}</div>}
@@ -281,6 +299,8 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
           {d.files?.some(isImageName) && <Pictures paths={d.files.filter(isImageName)} />}
           {d.files?.some((f: string) => !isImageName(f)) && <div className="filecards">{d.files.filter((f: string) => !isImageName(f)).map((f: string) => <FileCard key={f} path={f} name={f.replace(/^uploads\/[a-z0-9]+-/, "")} />)}</div>}
         </div>
+        {(d.waiting || d.unsent) && <NotRead item={item} bot={bot} onError={onError} />}
+        </>
       );
     case "assistant":
       return <><div className={"msg bot" + (d.reaction ? " reacted" : "") + (d.voice ? " memo" : "")} data-item={item.id}>{bar}{d.voice && <VoiceMemo text={d.text} />}<Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}{d.links?.length > 0 && <LinkCards links={d.links} bot={item.bot_id} />}</>;
@@ -324,7 +344,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
         <div className="card approval">
           <div className="card-label">Needs your OK{d.origin !== "chat" ? " · started without you, expires in 30 minutes" : ""}</div>
           <div className="card-title">{cap(d.title)}</div>
-          <pre className="card-detail">{d.summary}</pre>
+          <pre className="card-detail" dir="auto">{d.summary}</pre>
           {d.reason && <div className="card-reason">{d.reason}</div>}
           {d.warning && <div className="card-warning">{d.warning}</div>}
           <div className="row">
@@ -516,18 +536,18 @@ function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void
         <span className="draft-state">Needs approval{d.origin !== "chat" ? " · started without you, expires in 30 minutes" : ""}</span>
       </div>
       {heading && (heading.editable
-        ? <input className="draft-subject" value={values[heading.key]} disabled={busy} onChange={(e) => set(heading.key, e.target.value)} aria-label={heading.label} placeholder={heading.label} />
-        : <div className="draft-subject">{heading.value}</div>)}
+        ? <input dir="auto" className="draft-subject" value={values[heading.key]} disabled={busy} onChange={(e) => set(heading.key, e.target.value)} aria-label={heading.label} placeholder={heading.label} />
+        : <div dir="auto" className="draft-subject">{heading.value}</div>)}
       <div className="draft-fields">
         {fields.filter((f) => !f.long && f !== heading).map((f) => (
           <label className="draft-line" key={f.key}>
             <span>{f.label}</span>
-            {f.editable ? <input value={values[f.key]} disabled={busy} onChange={(e) => set(f.key, e.target.value)} aria-label={f.label} /> : <span className="draft-fixed">{f.value}</span>}
+            {f.editable ? <input dir="auto" value={values[f.key]} disabled={busy} onChange={(e) => set(f.key, e.target.value)} aria-label={f.label} /> : <span dir="auto" className="draft-fixed">{f.value}</span>}
           </label>
         ))}
         {fields.filter((f) => f.long).map((f, _i, all) => (<Fragment key={f.key}>
           {all.length > 1 && <span className="muted small">{f.label}</span>}
-          <textarea className="draft-body" value={values[f.key]} disabled={busy} aria-label={f.label}
+          <textarea dir="auto" className="draft-body" value={values[f.key]} disabled={busy} aria-label={f.label}
             rows={Math.min(14, Math.max(2, values[f.key].split("\n").length))} onChange={(e) => set(f.key, e.target.value)} />
         </Fragment>))}
       </div>
@@ -664,6 +684,9 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
     if (page && openPage) openPage(page.id); else setPanel("pages");
   }, [setPanel, openPage]);
   const onReply = useCallback((it: Item) => { setReplyTo(it); input.current?.focus(); }, []);
+  // Messages waiting their turn come after what the Bot is doing now, whenever they were written.
+  const read = useMemo(() => (detail.items.some((i) => i.data?.waiting) ? detail.items.filter((i) => !i.data?.waiting) : detail.items), [detail.items]);
+  const inLine = useMemo(() => detail.items.filter((i) => i.data?.waiting), [detail.items]);
   const waiting = useMemo(() => detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending"), [detail.items]);
 
   return (
@@ -693,9 +716,10 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
             </div>
           )}
           {detail.more && <div className="divider earlier">Earlier messages…</div>}
-          <Transcript bot={bot} items={detail.items} onError={onError} openPages={openPages} onReply={onReply} />
+          <Transcript bot={bot} items={read} onError={onError} openPages={openPages} onReply={onReply} />
           <Writing bot={bot} waiting={waiting} />
-          {bot.queued > 0 && <div className="divider">{bot.queued} message{bot.queued === 1 ? "" : "s"} waiting for {bot.name.trim()} to finish</div>}
+          {inLine.map((i) => <ItemView key={i.id} item={i} bot={bot} onError={onError} openPages={openPages} />)}
+          {bot.queuedOther > 0 && <div className="divider">{bot.queuedOther} other {bot.queuedOther === 1 ? "job is" : "jobs are"} waiting for {bot.name.trim()} to finish</div>}
         </div>
       </div>
 
@@ -744,12 +768,12 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
 
   const onDraft = (value: string, caret: number) => {
     setDraft(value);
-    const m = /(^|\s)@([\w-]*)$/.exec(value.slice(0, caret));
-    setMention(m ? { query: m[2], index: 0 } : null);
+    const typed = typedMention(value.slice(0, caret));
+    setMention(typed !== undefined ? { query: typed, index: 0 } : null);
   };
   const pick = (s: Suggestion) => {
     const el = input.current!;
-    const before = draft.slice(0, el.selectionStart).replace(/@([\w-]*)$/, s.insert + " ");
+    const before = withoutTypedMention(draft.slice(0, el.selectionStart)) + s.insert + " ";
     setDraft(before + draft.slice(el.selectionStart));
     setMention(null);
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(before.length, before.length); });
@@ -783,23 +807,28 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
     const text = draft.trim();
     if ((!text && !files.length && !comments.length) || uploading) return;
     if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
+    hush();
     const sent = files, answering = replyTo, remarks = comments;
     setDraft(""); setFiles([]); setMention(null); setReplyTo(null); clearComments(bot.id);
     onSent();
     // Comments on a Page go under the message, each with the part it is about.
     const whole = [text, commentsAsText(remarks)].filter(Boolean).join("\n\n");
-    try { await api("POST", `/api/bots/${bot.id}/messages`, { text: whole, files: sent.map((f) => f.path), replyTo: answering?.id }); await refresh(); }
-    catch (e: any) { setDraft(text); setFiles(sent); setReplyTo(answering); restoreComments(bot.id, remarks); onError(e.message); }
+    try { await api("POST", `/api/bots/${bot.id}/messages`, { text: whole, files: sent.map((f) => f.path), replyTo: answering?.id }); }
+    catch (e: any) { setDraft(text); setFiles(sent); setReplyTo(answering); restoreComments(bot.id, remarks); onError(e.message); return; }
+    // The message is in. Drawing the chat again can fail by itself (a lost connection), and must not put it back in the box.
+    await refresh().catch(() => {});
   };
 
   // Dictation where the browser offers it: speech becomes editable text in the box, nothing is sent by itself.
+  // Sending ends it there: words still on their way would otherwise land in the emptied box.
+  const hush = () => { const r = recog.current; if (!r) return; r.onresult = null; r.abort(); recog.current = null; setListening(false); };
   const Speech = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
   const dictate = () => {
-    if (listening) { recog.current?.stop(); return; }
+    if (listening && recog.current) { recog.current.stop(); return; }
     const r = new Speech();
     r.continuous = true; r.interimResults = false; r.lang = navigator.language;
     r.onresult = (e: any) => { const said = [...e.results].slice(e.resultIndex).map((x: any) => x[0].transcript).join(" "); setDraft((d) => (d ? d + " " : "") + said.trim()); };
-    r.onend = () => setListening(false);
+    r.onend = () => { if (recog.current === r) { recog.current = null; setListening(false); } };
     r.onerror = (e: any) => { setListening(false); if (e.error !== "aborted" && e.error !== "no-speech") onError(e.error === "not-allowed" ? "Microphone access was not allowed." : "Voice input stopped: " + e.error); };
     recog.current = r; r.start(); setListening(true);
   };

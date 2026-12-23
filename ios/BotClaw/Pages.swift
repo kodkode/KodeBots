@@ -7,6 +7,7 @@ struct PageView: View {
     let botId: String
     let pageId: String
     @State private var page: Page?
+    @State private var saving = false
     @State private var editing = false
     @State private var title = ""
     @State private var content = ""
@@ -84,11 +85,13 @@ struct PageView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task {
-                            await model.call("PUT", "/pages/\(pageId)", ["title": title.trimmingCharacters(in: .whitespaces), "content": content], detailsOf: botId)
+                            saving = true; defer { saving = false }
+                            // Not saved: the Page stays open for editing, with everything you wrote.
+                            guard await model.call("PUT", "/pages/\(pageId)", ["title": title.trimmingCharacters(in: .whitespaces), "content": content], detailsOf: botId) != nil else { return }
                             await load(); editing = false
                         }
                     }
-                    .fontWeight(.semibold).disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .fontWeight(.semibold).disabled(saving || title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             } else if page != nil {
                 ToolbarItem(placement: .topBarTrailing) {

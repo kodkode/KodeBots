@@ -92,24 +92,26 @@ struct ChatView: View {
     private var waitingOnCard: Bool { items.contains { ($0.kind == "approval" || $0.kind == "secure_form") && $0.status == "pending" } }
 
     private enum Row: Identifiable {
-        case stamp(Double), entry(ChatEntry)
-        var id: String { switch self { case .stamp(let ts): "stamp-\(ts)"; case .entry(let entry): entry.id } }
+        case stamp(Double), entry(ChatEntry), working
+        var id: String { switch self { case .stamp(let ts): "stamp-\(ts)"; case .entry(let entry): entry.id; case .working: "working" } }
     }
     /// The conversation with a time stamp wherever more than half an hour passed, as on the Mac.
     private var rows: [Row] {
         var out: [Row] = [], last = 0.0
         // While the Bot works, its thinking and its steps stay out of the chat: the line at the bottom says what
         // it is doing. They take their place, folded, once the run is over.
-        var shown = items
-        if bot?.running == true, let asked = items.lastIndex(where: { $0.kind == "user" }) {
-            shown = Array(items[...asked]) + items[(asked + 1)...].filter { $0.kind != "thinking" && $0.kind != "tool" }
+        var shown = items.filter { !$0.waiting }   // those come after everything, under the line that says it works
+        if bot?.running == true, let asked = shown.lastIndex(where: { $0.kind == "user" && !$0.unsent }) {
+            shown = Array(shown[...asked]) + shown[(asked + 1)...].filter { $0.kind != "thinking" && $0.kind != "tool" }
         }
         for entry in withSteps(shown) {
             if entry.first.ts - last > 30 * 60 * 1000 { out.append(.stamp(entry.first.ts)) }
             last = entry.last.ts
             out.append(.entry(entry))
         }
-        return out
+        if bot?.running == true, !waitingOnCard { out.append(.working) }
+        // In the same list as the rest: a message whose turn comes moves up in it, and is one view all along.
+        return out + items.filter(\.waiting).map { .entry(.item($0)) }
     }
 
     var body: some View {
@@ -149,24 +151,25 @@ struct ChatView: View {
                                     .id(item.id)
                             case .entry(.steps(let steps)):
                                 StepsRow(steps: steps, bot: bot).id("steps-" + steps[0].id)
+                            case .working:
+                                // The answer is not written out as it comes: the Bot's face and moving dots say it is
+                                // working, and the finished answer arrives in one piece.
+                                if let bot {
+                                    HStack(spacing: 8) {
+                                        BotAvatar(bot: bot, size: 22)
+                                        WorkingDots()
+                                        Text(model.activity[botId] ?? "Working").font(.small).foregroundStyle(Theme.muted)
+                                            .contentTransition(.opacity).animation(.easeInOut(duration: 0.2), value: model.activity[botId])
+                                    }
+                                    .padding(.leading, 4).padding(.top, 2)
+                                    .transition(.opacity)
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel("\(bot.name): \(model.activity[botId] ?? "Working")")
+                                }
                             }
                         }
-                        // The answer is not written out as it comes: the Bot's face and moving dots say it is
-                        // working, and the finished answer arrives in one piece.
-                        if bot?.running == true, !waitingOnCard, let bot {
-                            HStack(spacing: 8) {
-                                BotAvatar(bot: bot, size: 22)
-                                WorkingDots()
-                                Text(model.activity[botId] ?? "Working").font(.small).foregroundStyle(Theme.muted)
-                                    .contentTransition(.opacity).animation(.easeInOut(duration: 0.2), value: model.activity[botId])
-                            }
-                            .padding(.leading, 4).padding(.top, 2)
-                            .transition(.opacity)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("\(bot.name): \(model.activity[botId] ?? "Working")")
-                        }
-                        if let bot, bot.queued > 0 {
-                            Text("\(bot.queued) message\(bot.queued == 1 ? "" : "s") waiting for \(bot.name) to finish")
+                        if let bot, bot.queuedOther > 0 {
+                            Text("\(bot.queuedOther) other \(bot.queuedOther == 1 ? "job is" : "jobs are") waiting for \(bot.name) to finish")
                                 .font(.tiny).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
                         }
                         // The end is a little taller than nothing, so the latest message stops clear of the fade.
@@ -230,7 +233,7 @@ struct ChatView: View {
                 }
             }
             // The Mac is back in reach: fetch what was said meanwhile, or the chat itself if it never loaded.
-            .onChange(of: model.online) { if model.online { Task { await model.open(botId) } } }
+            .onChange(of: model.online) { if model.online { Task { await model.open(botId, going: false) } } }
             // Anything put here from outside (a link, Siri, "Add to chat") lands in the message field.
             .onChange(of: draft) { Drafts.save(Drafts.key(bot: botId), draft) }
             .onReceive(NotificationCenter.default.publisher(for: Prefill.arrived)) { note in
@@ -243,6 +246,8 @@ struct ChatView: View {
             .task { await attachHandedOver() }
             Composer(placeholder: "Ask \(bot?.name ?? "")", draft: $draft, running: bot?.running == true,
                      send: { text in
+                         // Sending ends dictation there: words still on their way would land in the emptied field.
+                         dictation.stop()
                          let going = attached, answering = replyTo
                          attached = []
                          replyTo = nil
@@ -308,7 +313,8 @@ struct ChatView: View {
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .botDialogs(dialogs, onDeleted: { nav.home() })
         .onChange(of: dictation.problem) { if let problem = dictation.problem { model.error = problem; dictation.problem = nil } }
-        .onDisappear { dictation.stop() }
+        .onAppear { model.showing = botId }
+        .onDisappear { dictation.stop(); if model.showing == botId { model.showing = nil } }
     }
 }
 
@@ -509,12 +515,12 @@ struct Bubble<Content: View>: View {
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 22, style: .continuous))
             .contextMenu {
                 if let item {
-                    Menu {
+                    if !item.notRead { Menu {
                         ForEach(reactions, id: \.self) { emoji in
                             Button { react(item, item.reaction == emoji ? nil : emoji) } label: { Text(item.reaction == emoji ? "\(emoji)  ✓" : emoji) }
                         }
-                    } label: { Label("React", systemImage: "face.smiling") }
-                    if let reply { Button { reply(item) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") } }
+                    } label: { Label("React", systemImage: "face.smiling") } }
+                    if let reply, !item.notRead { Button { reply(item) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") } }
                     if let text = item.text, !text.isEmpty {
                         Button { UIPasteboard.general.string = text; model.confirm("Copied") } label: { Label("Copy", systemImage: "doc.on.doc") }
                         if let select { Button { select(item) } label: { Label("Select text", systemImage: "text.cursor") } }
@@ -582,6 +588,8 @@ struct ItemRow: View {
                     }
                     .modifier(Reading(direction: (item.text ?? "").readingDirection))
                 }
+                .opacity(item.notRead ? 0.6 : 1)
+                if item.notRead { NotReadRow(item: item, botName: bot?.name ?? "the Bot") }
             } else if item.origin == "routine" || (item.origin == "webhook" && item.started == "watch") {
                 // A routine or a watch sends the same instructions every run: one line, and a tap shows them.
                 StartedRow(label: "\(item.origin == "routine" ? "Routine" : "Watch") · \(item.routineName ?? "")", text: item.text ?? "")
@@ -653,9 +661,73 @@ struct ItemRow: View {
     }
 }
 
+/// Under a message no Bot has read: why, and what you can do with it.
+struct NotReadRow: View {
+    @EnvironmentObject private var model: AppModel
+    let item: ChatItem
+    let botName: String
+    @State private var busy = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(item.waiting ? "Waiting for \(botName) to finish" : "Not sent").foregroundStyle(Theme.muted).lineLimit(1)
+            if item.unsent { action("Send", "POST", "/items/\(item.id)/send") }
+            action("Remove", "DELETE", "/items/\(item.id)")
+        }
+        .font(.small).padding(.trailing, 6)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private func action(_ title: String, _ method: String, _ path: String) -> some View {
+        Button {
+            busy = true; Haptics.tap()
+            Task { await model.call(method, path); busy = false }
+        } label: { Text(title).fontWeight(.medium).foregroundStyle(Theme.text).padding(.vertical, 6).contentShape(Rectangle()) }
+            .buttonStyle(.plain).disabled(busy)
+    }
+}
+
+/// What a card is about to do, in full: a long one is cut with a button under it that shows the rest, so
+/// nothing is ever allowed without a way to read it.
+struct WholeText: View {
+    let text: String
+    @State private var open = false
+    @State private var full: CGFloat = 0
+    @State private var shown: CGFloat = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text).font(.mono).foregroundStyle(Theme.text).lineLimit(open ? nil : 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
+                // The same words without a limit, never drawn: taller than what is shown means some are cut off.
+                .background(alignment: .topLeading) {
+                    Text(text).font(.mono).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0 }
+                        .hidden().accessibilityHidden(true)
+                }
+            if open || full > shown + 2 {
+                Button(open ? "Show less" : "Show all of it") { open.toggle() }
+                    .font(.system(.footnote, weight: .semibold)).foregroundStyle(Theme.text).buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 struct ApprovalCard: View {
     @EnvironmentObject private var model: AppModel
     let item: ChatItem
+    @State private var busy = false
+
+    private func answer(_ allow: Bool) {
+        busy = true
+        if !allow { Haptics.tap() }
+        Task {
+            // Felt as done only once the Mac has the answer.
+            if await model.decide(item.id, allow: allow), allow { Haptics.done() }
+            busy = false
+        }
+    }
 
     var body: some View {
         let title = item.title ?? toolLabels[item.tool ?? ""] ?? item.tool ?? ""   // older cards have no title of their own
@@ -666,7 +738,7 @@ struct ApprovalCard: View {
             }
             if let summary = item.summary, !summary.isEmpty {
                 // A watch's card is shown whole: the address it will fetch must never be cut off.
-                Text(summary).font(.mono).foregroundStyle(Theme.text).lineLimit(item.tool == "create_watch" ? nil : 8)
+                Group { if item.tool == "create_watch" { Text(summary).font(.mono).foregroundStyle(Theme.text) } else { WholeText(text: summary) } }
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.side, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
@@ -678,10 +750,11 @@ struct ApprovalCard: View {
             }
             HStack(spacing: 8) {
                 if !item.macOnly {
-                    Button("Allow once") { Haptics.done(); Task { await model.decide(item.id, allow: true) } }.buttonStyle(PillButtonStyle(kind: .primary))
+                    Button("Allow once") { answer(true) }.buttonStyle(PillButtonStyle(kind: .primary))
                 }
-                Button("Deny") { Haptics.tap(); Task { await model.decide(item.id, allow: false) } }.buttonStyle(PillButtonStyle())
+                Button("Deny") { answer(false) }.buttonStyle(PillButtonStyle())
             }
+            .disabled(busy)
             .padding(.top, 2)
             Text(item.macOnly ? "To allow this, answer on the Mac." : item.canAlways ? "To always allow this, answer on the Mac." : "This one asks every time.").font(.tiny).foregroundStyle(Theme.faint)
         }

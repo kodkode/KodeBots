@@ -31,6 +31,15 @@ const PAGE = 300;
 // Earlier messages arrive in smaller parts than a chat opens with.
 const EARLIER = 100;
 const sameItem = (a: Item, b: Item) => a.ts === b.ts && a.kind === b.kind && JSON.stringify(a.data) === JSON.stringify(b.data);
+/** A message no Bot has read: it is waiting its turn, or was stopped before it. It can move or go. */
+const unread = (i: Item) => i.kind === "user" && !!(i.data.waiting || i.data.unsent);
+/** Puts an item that arrived live in its place: a new one at the end, a changed one where it is. One with a new time
+ *  (a message whose turn came) moves to the end. */
+function placed(items: Item[], item: Item): Item[] {
+  const at = items.findIndex((x) => x.id === item.id);
+  if (at >= 0 && items[at].ts === item.ts) return items.map((x) => (x.id === item.id ? item : x));
+  return [...(at >= 0 ? items.filter((x) => x.id !== item.id) : items), item];
+}
 /** A freshly fetched chat laid over the one on screen: unchanged messages stay the very same objects (so they are
  *  not drawn again), earlier messages already paged in stay, and so does anything newer that arrived meanwhile. */
 function mergeDetail(prev: Detail | null, next: Detail): Detail {
@@ -39,9 +48,9 @@ function mergeDetail(prev: Detail | null, next: Detail): Detail {
   const ids = new Set(next.items.map((i) => i.id));
   const items = next.items.map((i) => { const o = old.get(i.id); return o && sameItem(o, i) ? o : i; });
   const at = prev.items.findIndex((i) => i.id === items[0].id);
-  const earlier = at >= 0 ? prev.items.slice(0, at) : prev.items.filter((i) => i.ts < items[0].ts);
+  const earlier = (at >= 0 ? prev.items.slice(0, at) : prev.items.filter((i) => i.ts < items[0].ts)).filter((i) => !ids.has(i.id) && !unread(i));
   const lastTs = items[items.length - 1].ts;
-  const newer = prev.items.filter((i) => !ids.has(i.id) && i.ts > lastTs);
+  const newer = prev.items.filter((i) => !ids.has(i.id) && i.ts > lastTs && !unread(i));
   return { ...next, items: [...earlier, ...items, ...newer], more: earlier.length ? prev.more : next.more };
 }
 
@@ -63,6 +72,8 @@ export function App() {
   const [groupItems, setGroupItems] = useState<Item[]>([]);
   const groupRef = useRef(groupId);
   groupRef.current = groupId;
+  const todayRef = useRef(today);
+  todayRef.current = today;
   const loadGroup = useCallback(async (id: string) => {
     const g = await api("GET", `/api/groups/${id}`);
     if (groupRef.current === id) setGroupItems(g.items);
@@ -71,7 +82,6 @@ export function App() {
     setGroupItems([]);
     if (!groupId) return;
     loadGroup(groupId).catch(() => setGroupId(null));
-    api("POST", `/api/groups/${groupId}/read`, {}).then(() => loadState()).catch(() => {});
   }, [groupId, loadGroup]); // eslint-disable-line
   const [modal, setModal] = useState<ModalName>(null);
   const [panel, setPanel] = useState<PanelTab | null>(null);
@@ -145,8 +155,28 @@ export function App() {
     if (!selected) return;
     localStorage.setItem("botclaw.selected", selected);
     loadDetail(selected).catch((e) => setError(e.message));
-    api("POST", `/api/bots/${selected}/read`, {}).then(loadState).catch(() => {});
   }, [selected, loadDetail, loadState]);
+
+  // A chat counts as read when it is really in front of you: on screen (not behind Today or a group), in a window that
+  // is showing and has the focus. `opened` is you going to it, which also ends "Mark as unread"; otherwise that holds.
+  const markSeen = useCallback((opened = false) => {
+    if (todayRef.current || document.visibilityState !== "visible" || !document.hasFocus()) return;
+    const group = groupRef.current, bot = selectedRef.current, s = stateRef.current;
+    if (!group && !bot) return;
+    const at = group ? s?.groups.find((g) => g.id === group)?.read_at : s?.bots.find((b) => b.id === bot)?.read_at;
+    if (!opened && (at ?? 0) < 0) return;
+    api("POST", group ? `/api/groups/${group}/read` : `/api/bots/${bot}/read`, {}).then(loadState).catch(() => {});
+  }, [loadState]);
+  useEffect(() => { if (selected || groupId) markSeen(true); }, [selected, groupId, today, markSeen]);
+  useEffect(() => {
+    const back = () => {
+      const s = stateRef.current, group = groupRef.current;
+      if (group ? s?.groups.find((g) => g.id === group)?.unread : s?.bots.find((b) => b.id === selectedRef.current)?.unread) markSeen();
+    };
+    addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => { removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+  }, [markSeen]);
 
   // While you are here, with this window in front and recently touched, say so every little while: the Mac
   // then leaves your phone quiet about things you are watching happen (see server/push.ts).
@@ -174,10 +204,21 @@ export function App() {
   }, [state?.settings.theme]);
 
   useEffect(() => {
-    const es = new EventSource("/api/events");
-    let reload: number | undefined;
+    let es: EventSource, dropped = false, heard = Date.now();
+    let reload: number | undefined, again: number | undefined;
     const soon = () => { clearTimeout(reload); reload = window.setTimeout(() => loadState().catch(() => {}), 250); };
-    es.onmessage = (msg) => {
+    // Nothing is sent twice, so what happened while the stream was down (a restart, a lost connection) is fetched.
+    const catchUp = () => {
+      stream.reset();
+      loadState().catch(() => {});
+      if (selectedRef.current) loadDetail(selectedRef.current).catch(() => {});
+      if (groupRef.current) loadGroup(groupRef.current).catch(() => {});
+      setTodayTick((t) => t + 1); setTick((t) => t + 1);
+    };
+    // A connection can also die without a word while this Mac sleeps: coming back after a quiet while looks again.
+    const back = () => { if (document.visibilityState === "visible" && Date.now() - heard > 60_000) { heard = Date.now(); catchUp(); } };
+    const onMessage = (msg: MessageEvent) => {
+      heard = Date.now();
       const e = JSON.parse(msg.data);
       const mine = e.botId === selectedRef.current;
       const bot = stateRef.current?.bots.find((b) => b.id === e.botId);
@@ -187,7 +228,7 @@ export function App() {
         if (mine && !e.running) {
           stream.reset();
           loadDetail(e.botId).catch(() => {});
-          api("POST", `/api/bots/${e.botId}/read`, {}).catch(() => {});
+          if (!groupRef.current) markSeen();
         }
         if (e.finished && bot) notify(bot, e.groupId ? "Replied in a group chat." : "Finished.");
       } else if (e.type === "activity" && mine) {
@@ -198,7 +239,7 @@ export function App() {
       } else if (e.type === "browser" && (mine || e.botId === "*")) {
         setTick((t) => t + 1);
         if (selectedRef.current) loadDetail(selectedRef.current).catch(() => {});
-      } else if (e.type === "connectors") {
+      } else if (e.type === "connectors" || e.type === "read") {
         soon();
       } else if (e.type === "spending") {
         setNotice(e.kind === "near" ? "Today's spending has reached 80% of your daily cap. See Settings → Usage." : "Today's spending cap is reached: routines and other unattended work stop until tomorrow.");
@@ -208,18 +249,16 @@ export function App() {
       } else if (e.type === "item" && e.item.group_id) {
         const item: Item = e.item;
         if (item.group_id === groupRef.current) {
-          setGroupItems((cur) => { const i = cur.findIndex((x) => x.id === item.id); return i >= 0 ? cur.map((x) => (x.id === item.id ? item : x)) : [...cur, item]; });
-          if (item.kind === "assistant") api("POST", `/api/groups/${item.group_id}/read`, {}).catch(() => {});
+          setGroupItems((cur) => placed(cur, item));
+          if (item.kind === "assistant") markSeen();
         }
         if (item.kind === "assistant" || item.kind === "user") soon();
+      } else if (e.type === "removed") {
+        if (mine) setDetail((d) => d && { ...d, items: d.items.filter((x) => x.id !== e.id) });
       } else if (e.type === "item") {
         const item: Item = e.item;
         if (mine) {
-          setDetail((d) => {
-            if (!d) return d;
-            const i = d.items.findIndex((x) => x.id === item.id);
-            return { ...d, items: i >= 0 ? d.items.map((x) => (x.id === item.id ? item : x)) : [...d.items, item] };
-          });
+          setDetail((d) => d && { ...d, items: placed(d.items, item) });
           if (item.kind === "tool" && item.data.status !== "running") {
             setTick((t) => t + 1);
             if (/^page_|^remember|^create_|^save_/.test(item.data.tool)) refresh().catch(() => {});
@@ -229,8 +268,18 @@ export function App() {
         else if (item.kind === "approval" || item.kind === "assistant" || item.kind === "handoff") soon();
       }
     };
-    return () => { es.close(); clearTimeout(reload); };
-  }, [loadDetail, loadState, refresh]);
+    const connect = () => {
+      es = new EventSource("/api/events");
+      es.onmessage = onMessage;
+      es.onopen = () => { if (dropped) catchUp(); dropped = false; };
+      // The browser tries again by itself, unless it was refused outright: then it gives up, and this does not.
+      es.onerror = () => { dropped = true; if (es.readyState === EventSource.CLOSED) { clearTimeout(again); again = window.setTimeout(connect, 3000); } };
+    };
+    connect();
+    addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => { es.close(); clearTimeout(reload); clearTimeout(again); removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+  }, [loadDetail, loadState, loadGroup, refresh, markSeen]);
 
   // Offer a primary Bot once, when there are Bots and none has the role.
   const needsPrimary = !!state && state.bots.length > 0 && !state.bots.some((b) => b.is_primary);
@@ -424,14 +473,14 @@ export function App() {
   // The dot shows on a chat you are not in, and on the open one when you marked it unread yourself.
   const mark = (b: Bot) =>
     b.attention ? <span className="badge" title="Needs your OK">!</span>
-      : b.unread && (b.id !== selected || (b.read_at ?? 0) < 0) ? <span className="dot unread" title="Unread" /> : null;
+      : b.unread && (b.id !== selected || !!group || today || (b.read_at ?? 0) < 0) ? <span className="dot unread" title="Unread" /> : null;
   const face = (b: Bot, size: number) => (
     <span className={"face" + (b.running ? " busy" : "")}><Avatar bot={b} size={size} />{b.running && <span className="dot working" title="Working" />}</span>
   );
   const row = (b: Bot) => renaming === b.id ? (
     <div key={b.id} className="bot-row active renaming">
       {face(b, 34)}
-      <input autoFocus defaultValue={b.name.trim()} maxLength={60} aria-label="Bot name" onFocus={(e) => e.target.select()}
+      <input dir="auto" autoFocus defaultValue={b.name.trim()} maxLength={60} aria-label="Bot name" onFocus={(e) => e.target.select()}
         onBlur={(e) => { const name = e.target.value.trim(); setRenaming(null); if (name && name !== b.name.trim()) patch(b, { name }); }}
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); else if (e.key === "Escape") { e.currentTarget.value = b.name; e.currentTarget.blur(); } }} />
     </div>

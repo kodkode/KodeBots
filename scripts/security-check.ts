@@ -157,12 +157,12 @@ console.log("-- Bot behaviour (mock model)");
       const https = await import("node:https");
       const { routes } = await import("../server/api.ts");
       const { PHONE_ALLOW, PHONE_DENY } = await import("../server/phone-policy.ts");
-      const phone = (method: string, path: string, token?: string, body?: unknown) => new Promise<{ status: number; text: string }>((resolve) => {
+      const phone = (method: string, path: string, token?: string, body?: unknown) => new Promise<{ status: number; text: string; json: any }>((resolve) => {
         const rq = https.request({ host: "127.0.0.1", port: PORT + 10, path, method, rejectUnauthorized: false,
           headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) } }, (rs) => {
-          let text = ""; rs.on("data", (c) => { text += c; }); rs.on("end", () => resolve({ status: rs.statusCode ?? 0, text }));
+          let text = ""; rs.on("data", (c) => { text += c; }); rs.on("end", () => { let json: any = null; try { json = JSON.parse(text); } catch {} resolve({ status: rs.statusCode ?? 0, text, json }); });
         });
-        rq.on("error", () => resolve({ status: 0, text: "" }));
+        rq.on("error", () => resolve({ status: 0, text: "", json: null }));
         rq.end(body === undefined ? undefined : JSON.stringify(body));
       });
       const hit = async (path: string, token?: string) => (await phone("GET", path, token)).status;

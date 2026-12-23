@@ -39,6 +39,7 @@ export const PHONE_ALLOW = new Set([
   "search",             // finds messages and Pages by their words; the phone could read all of them already
   "today",              // what waits for an OK, routine runs, latest replies and Pages, read-only
   "items.react",
+  "items.send", "items.remove", // send again, or take out of the chat, a message of yours that no Bot has read yet
   "teams.create",
   "bots.template",      // a Bot's job, look and routines as a template to share; never memory, chats, logins or webhooks
   "bots.import",        // a Bot from a shared template: network and browser off, routines paused. The phone app asks for Face ID.       // a ready-made team: a few Bots and their group chat, like creating each Bot        // the person's reaction on a chat message
@@ -77,7 +78,7 @@ const NOT_YET = [
 export const PHONE_DENY = new Set([...Object.keys(MAC_ONLY), ...NOT_YET]);
 
 /** Live events a phone is sent. Others (phone pairing, connector sign-ins, the Mac's browser) are not its business. */
-export const PHONE_EVENTS = new Set(["item", "status", "delta", "activity", "phone_request"]);
+export const PHONE_EVENTS = new Set(["item", "removed", "read", "status", "delta", "activity", "phone_request"]);
 
 /** A chat item as a phone gets it: the same shape as on the Mac, with very long text cut so a chat stays light. */
 export function trimForPhone<T extends { data: any }>(item: T): T {

@@ -82,6 +82,8 @@ function wake(group: Group, bot: BotRow, origin: "chat" | "bot", from?: string) 
       : `The user is addressing you.]`) +
     `\n\nNew in the chat since you last looked:\n${lines.join("\n") || "(nothing new)"}`;
   void submit(bot.id, { text, origin, label: from, groupId: group.id }).then((res) => {
+    // Stopped before its turn came: the Bot has not read these lines, so it is shown them next time.
+    if (res.dropped) run("UPDATE group_members SET last_seen = MIN(last_seen, ?) WHERE group_id = ? AND bot_id = ?", seen, group.id, bot.id);
     if (res.status !== "done" || !res.text) return;
     // A reply that mentions other members passes them the turn, within the limit.
     for (const next of mentioned(res.text, membersOf(group.id), bot.id)) {

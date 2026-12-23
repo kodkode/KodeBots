@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
 import { ask } from "./chat.tsx";
 import { addComment, describePart, useComments } from "./comments.ts";
+import { DAYS } from "./schedule-words.ts";
 import { isCall, liveFingerprint, livesIn, type PageButton } from "./page-button.ts";
 import { Avatar, COLORS, FilePreview, Icon, LiveContext, Md, Modal, liveKey, type LiveShown, SHAPES, Toggle, Viewer, dollars, fileSize, imageUrl } from "./ui.tsx";
 
@@ -129,8 +130,8 @@ function TeachReview({ bot, steps, onClose, onError, refresh }: { bot: Bot; step
       <ol className="steps">
         {kept.map((s, i) => <li key={i}><span>{describe(s)}</span><button className="link" onClick={() => setKept(kept.filter((_, j) => j !== i))}>Remove</button></li>)}
       </ol>
-      <label className="field">What is this task?<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Export last month's signups as a CSV" /></label>
-      <label className="field">Anything the steps do not show<textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Always pick the last full month. Ask me before exporting more than one." /></label>
+      <label className="field">What is this task?<input dir="auto" value={name} onChange={(e) => setName(e.target.value)} placeholder="Export last month's signups as a CSV" /></label>
+      <label className="field">Anything the steps do not show<textarea dir="auto" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Always pick the last full month. Ask me before exporting more than one." /></label>
       <div className="row end">
         <button onClick={onClose}>Discard</button>
         <button className="primary" disabled={!kept.length || !name.trim()} onClick={send}>Send to {bot.name.trim()}</button>
@@ -403,8 +404,8 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
       )}
       {editing ? (
         <div className="form">
-          <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} aria-label="Page title" />
-          <textarea className="page-edit" value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} aria-label="Page content (Markdown)" />
+          <input dir="auto" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} aria-label="Page title" />
+          <textarea dir="auto" className="page-edit" value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} aria-label="Page content (Markdown)" />
         </div>
       ) : (
         <>
@@ -430,7 +431,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
               {target ? (
                 <>
                   <span className="comment-on">On {target}</span>
-                  <input key={target} autoFocus value={remark} placeholder="What should change?" aria-label="Your comment" maxLength={500}
+                  <input dir="auto" key={target} autoFocus value={remark} placeholder="What should change?" aria-label="Your comment" maxLength={500}
                     onChange={(e) => setRemark(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveRemark(); } else if (e.key === "Escape") { e.stopPropagation(); setTarget(null); } }} />
                 </>
@@ -481,10 +482,10 @@ export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel
       setBusy(true); setErr("");
       try { await onSubmit(name === undefined ? v : { ...v, name: name.trim() }); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
     }}>
-      {name === undefined && <label>Name<input value={v.name} onChange={(e) => { set({ name: e.target.value }); onName?.(e.target.value); }} placeholder="New Bot" required /></label>}
+      {name === undefined && <label>Name<input dir="auto" value={v.name} onChange={(e) => { set({ name: e.target.value }); onName?.(e.target.value); }} placeholder="New Bot" required /></label>}
       <Fold title="More options" on={more !== undefined} open={!v.model}>
       <label>Job
-        <textarea rows={4} value={v.job} onChange={(e) => set({ job: e.target.value })} placeholder="One job: what this Bot is responsible for, where it should look, and what it must ask before doing." />
+        <textarea dir="auto" rows={4} value={v.job} onChange={(e) => set({ job: e.target.value })} placeholder="One job: what this Bot is responsible for, where it should look, and what it must ask before doing." />
       </label>
       <div className="two">
         <label>Provider
@@ -530,8 +531,15 @@ const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "s
 const phoneRule = (pattern: string) => { const [app, what] = pattern.split(":"); return `${what === "change" ? "change" : "read"} ${app === "location" ? "where it is" : app === "timer" ? "timers and alarms" : app === "home" ? "Apple Home accessories" : app === "health" ? "Apple Health data" : app}`; };
 const fmt = (ts: number) => new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+type Day = (typeof DAYS)[number];
+/** The kinds that run by the clock; the others wait for something from outside. */
+const BY_CLOCK: string[] = ["daily", "days", "once", "interval"];
+const DAY_LABEL: Record<Day, [string, string]> = { sun: ["Sun", "Sunday"], mon: ["Mon", "Monday"], tue: ["Tue", "Tuesday"], wed: ["Wed", "Wednesday"], thu: ["Thu", "Thursday"], fri: ["Fri", "Friday"], sat: ["Sat", "Saturday"] };
+/** A date as a date field wants it, on this Mac's calendar. */
+const dateField = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 type Draft = {
-  name: string; prompt: string; kind: "daily" | "interval" | "webhook" | "email" | "slack" | "watch"; time: string; minutes: number;
+  name: string; prompt: string; kind: "daily" | "days" | "once" | "interval" | "webhook" | "email" | "slack" | "watch"; time: string; minutes: number;
+  days: Day[]; date: string; fresh: boolean;
   source: "generic" | "github" | "linear"; secret: string; from: string; subject: string; channel: string; contains: string;
   target: "page" | "app"; url: string; connector: string; tool: string; args: string; every: number;
 };
@@ -539,7 +547,8 @@ type Draft = {
 type Watchable = { id: string; name: string; tools: string[] };
 const draftOf = (r?: Routine): Draft => ({
   name: r?.name ?? "", prompt: r?.prompt ?? "",
-  kind: !r ? "daily" : r.kind === "schedule" ? (r.schedule?.type === "daily" ? "daily" : "interval") : r.kind,
+  kind: !r ? "daily" : r.kind === "schedule" ? (r.schedule?.type === "daily" ? (r.schedule.days ? "days" : "daily") : r.schedule?.type === "once" ? "once" : "interval") : r.kind,
+  days: r?.schedule?.days ?? [DAYS[new Date().getDay()]], date: r?.schedule?.date ?? dateField(new Date(Date.now() + 86_400_000)), fresh: !!r?.fresh,
   time: r?.schedule?.time ?? "08:00", minutes: r?.schedule?.minutes ?? 60,
   source: r?.trigger?.source ?? "generic", secret: "", from: r?.trigger?.from ?? "", subject: r?.trigger?.subject ?? "",
   channel: r?.trigger?.channel ?? "", contains: r?.trigger?.contains ?? "",
@@ -550,6 +559,8 @@ const jsonObject = (text: string): Record<string, unknown> | null => {
   if (!text.trim()) return {};
   try { const v = JSON.parse(text); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; }
 };
+const scheduleOf = (d: Draft) => d.kind === "interval" ? { type: "interval", minutes: Number(d.minutes) } : d.kind === "once" ? { type: "once", date: d.date, time: d.time }
+  : { type: "daily", time: d.time, ...(d.kind === "days" ? { days: DAYS.filter((x) => d.days.includes(x)) } : {}) };
 const SOURCE_NAMES = { generic: "a script or app, with its key", github: "GitHub", linear: "Linear" };
 
 // One routine, laid out like the reference: Active switch, Delete, Test run, then name, instruction,
@@ -558,29 +569,31 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
   const [d, setD] = useState<Draft>(draftOf(r ?? undefined));
   const [made, setMade] = useState<{ key?: string; url: string; public: boolean } | null>(null);
   const set = (patch: Partial<Draft>) => setD((cur) => ({ ...cur, ...patch }));
-  const schedule = d.kind === "daily" ? { type: "daily", time: d.time } : { type: "interval", minutes: Number(d.minutes) };
+  const schedule = scheduleOf(d);
   const args = jsonObject(d.args);
   const trigger = d.kind === "webhook" ? { source: d.source } : d.kind === "email" ? { from: d.from, subject: d.subject } : d.kind === "slack" ? { channel: d.channel, contains: d.contains }
     : d.kind === "watch" ? { target: d.target, url: d.url, connector: d.connector, tool: d.tool, args: args ?? {}, minutes: Number(d.every), contains: d.contains } : undefined;
-  const dirty = JSON.stringify(d) !== JSON.stringify(draftOf(r ?? undefined));
+  // Compared by what would be saved: a field of a kind you tried and left does not count.
+  const saved = (x: Draft) => JSON.stringify(BY_CLOCK.includes(x.kind) ? [x.name, x.prompt, x.fresh, scheduleOf(x)] : { ...x, days: 0, date: 0 });
+  const dirty = saved(d) !== saved(draftOf(r ?? undefined));
   const save = async () => {
-    if (r) await call("PATCH", `/api/routines/${r.id}`, { name: d.name, prompt: d.prompt, ...(r.kind === "schedule" ? { schedule } : {}), ...(r.kind === "email" || r.kind === "slack" || r.kind === "watch" ? { trigger } : {}) });
+    if (r) await call("PATCH", `/api/routines/${r.id}`, { name: d.name, prompt: d.prompt, fresh: d.fresh, ...(r.kind === "schedule" ? { schedule } : {}), ...(r.kind === "email" || r.kind === "slack" || r.kind === "watch" ? { trigger } : {}) });
     else {
-      const kind = d.kind === "daily" || d.kind === "interval" ? "schedule" : d.kind;
-      const res = await call("POST", `/api/bots/${bot.id}/routines`, { name: d.name, prompt: d.prompt, kind, ...(kind === "schedule" ? { schedule } : { trigger }), ...(d.kind === "webhook" && d.source === "linear" ? { secret: d.secret } : {}) });
+      const kind = BY_CLOCK.includes(d.kind) ? "schedule" : d.kind;
+      const res = await call("POST", `/api/bots/${bot.id}/routines`, { name: d.name, prompt: d.prompt, fresh: d.fresh, kind, ...(kind === "schedule" ? { schedule } : { trigger }), ...(d.kind === "webhook" && d.source === "linear" ? { secret: d.secret } : {}) });
       if (d.kind === "webhook") setMade({ key: res.hookKey, url: res.hookUrl, public: !!res.hookPublic }); else onBack();
     }
   };
-  const outside = r ? r.kind !== "schedule" : d.kind !== "daily" && d.kind !== "interval";
+  const outside = r ? r.kind !== "schedule" : !BY_CLOCK.includes(d.kind);
   const filters = (d.kind === "email" || d.kind === "slack") && (
     <div className="form compact">
       {d.kind === "email" ? <>
         <label>From contains<input value={d.from} onChange={(e) => set({ from: e.target.value })} placeholder="billing@vendor.com, or leave empty for anyone" /></label>
-        <label>Subject contains<input value={d.subject} onChange={(e) => set({ subject: e.target.value })} placeholder="invoice" /></label>
+        <label>Subject contains<input dir="auto" value={d.subject} onChange={(e) => set({ subject: e.target.value })} placeholder="invoice" /></label>
         <p className="muted small">For mail sent to the Bots' mailbox (Settings → Channels → Email) by anyone other than you, whose sender the mail server verified. Your own mail still goes to chat.</p>
       </> : <>
         <label>Channel<input value={d.channel} onChange={(e) => set({ channel: e.target.value })} placeholder="#support, or leave empty for any" /></label>
-        <label>Message contains<input value={d.contains} onChange={(e) => set({ contains: e.target.value })} placeholder="urgent" /></label>
+        <label>Message contains<input dir="auto" value={d.contains} onChange={(e) => set({ contains: e.target.value })} placeholder="urgent" /></label>
         <p className="muted small">For messages in Slack channels your KodeBots app was invited to (Settings → Channels → Slack). The Slack app needs the channels:history scope and the message.channels event.</p>
       </>}
     </div>
@@ -613,7 +626,7 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
         {!args && <p className="warn small">Write the details as JSON, like {'{"folder": "Inbox"}'}, or leave them empty.</p>}
         <p className="muted small">Choose something that only reads, like a list or a search: it is called at every check, with no card. That is why only what this Bot is always allowed to do in the app is offered. In chat, let the Bot use it once and choose Always allow.{door.limited ? " Which app is watched is changed on the Mac." : ""}</p>
       </>}
-      <label>Only when the new text mentions<input value={d.contains} onChange={(e) => set({ contains: e.target.value })} placeholder="in stock — or leave empty for anything new" /></label>
+      <label>Only when the new text mentions<input dir="auto" value={d.contains} onChange={(e) => set({ contains: e.target.value })} placeholder="in stock — or leave empty for anything new" /></label>
       <p className="muted small">
         {d.target === "page" ? "This Mac reads the page itself: not signed in, and without running the page's scripts, so a page that needs a login or fills in after loading cannot be watched. Up to 5 pages in all. " : ""}
         What is there when you save counts as seen. What is new reaches the Bot as data, never as your instruction, and each run counts toward your daily cap.
@@ -628,8 +641,8 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
         <strong>{r ? "Routine" : "New routine"}</strong><span />
       </div>
       {r && (
-        <div className="row between">
-          <label className="row"><input type="checkbox" role="switch" checked={!!r.enabled} onChange={() => void call("PATCH", `/api/routines/${r.id}`, { enabled: !r.enabled }).catch(() => {})} /><span>{r.enabled ? "Active" : "Paused"}</span></label>
+        <div className="row between routine-top">
+          <label className="row"><input type="checkbox" role="switch" checked={!!r.enabled} disabled={r.finished} onChange={() => void call("PATCH", `/api/routines/${r.id}`, { enabled: !r.enabled }).catch(() => {})} /><span>{r.enabled ? "Active" : r.finished ? "Finished" : "Paused"}</span></label>
           <span className="row">
             <button onClick={() => { if (confirm(`Delete the routine "${r.name}"?`)) void call("DELETE", `/api/routines/${r.id}`).then(onBack).catch(() => {}); }}>Delete</button>
             <button onClick={() => ask.prefill(`Edit your routine: ${r.name}\n`, { chat: bot.id })} title="Tell the Bot what to change, in the chat">Edit in chat</button>
@@ -638,8 +651,8 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
         </div>
       )}
       <form className="form" onSubmit={(e) => { e.preventDefault(); void save().catch(() => {}); }}>
-        <label>Name<input value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder="Daily review" required /></label>
-        <label>Instruction<textarea rows={6} value={d.prompt} onChange={(e) => set({ prompt: e.target.value })} placeholder="What the Bot should do each time. Write it to stand alone." required /></label>
+        <label>Name<input dir="auto" value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder="Daily review" required /></label>
+        <label>Instruction<textarea dir="auto" rows={6} value={d.prompt} onChange={(e) => set({ prompt: e.target.value })} placeholder="What the Bot should do each time. Write it to stand alone." required /></label>
         <div className="field-label">When to run</div>
         <div className="box">
           {r?.kind === "webhook" ? (
@@ -648,12 +661,13 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
             <><p className="small">{r.scheduleText.charAt(0).toUpperCase() + r.scheduleText.slice(1)}.</p>{filters}{watching}</>
           ) : (
             <>
-              <div className="row">
-                <select value={d.kind} onChange={(e) => set({ kind: e.target.value as Draft["kind"] })} aria-label="When it runs">
-                  <option value="daily">Every day at</option><option value="interval">Every N minutes</option>
+              <div className="row when">
+                <select className={d.kind === "once" ? "whole" : ""} value={d.kind} onChange={(e) => set({ kind: e.target.value as Draft["kind"] })} aria-label="When it runs">
+                  <option value="daily">Every day at</option><option value="days">On chosen days at</option><option value="once">Once, on a date</option><option value="interval">Every N minutes</option>
                   {!r && <><option value="webhook">When a webhook, GitHub or Linear calls</option><option value="email">When an email arrives</option><option value="slack">When a Slack message arrives</option><option value="watch">When a web page or an app shows something new</option></>}
                 </select>
-                {d.kind === "daily" && <input type="time" value={d.time} onChange={(e) => set({ time: e.target.value })} required aria-label="Time" />}
+                {d.kind === "once" && <input type="date" value={d.date} min={dateField(new Date())} onChange={(e) => set({ date: e.target.value })} required aria-label="Date" />}
+                {(d.kind === "daily" || d.kind === "days" || d.kind === "once") && <input type="time" value={d.time} onChange={(e) => set({ time: e.target.value })} required aria-label="Time" />}
                 {d.kind === "interval" && <input type="number" min={5} value={d.minutes} onChange={(e) => set({ minutes: Number(e.target.value) })} required aria-label="Minutes" />}
                 {d.kind === "webhook" && (
                   <select value={d.source} onChange={(e) => set({ source: e.target.value as Draft["source"] })} aria-label="Who calls it">
@@ -661,14 +675,25 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
                   </select>
                 )}
               </div>
+              {d.kind === "days" && (
+                <div className="daypick" role="group" aria-label="Days it runs">
+                  {DAYS.map((x) => <button key={x} type="button" className={d.days.includes(x) ? "on" : ""} aria-pressed={d.days.includes(x)} aria-label={DAY_LABEL[x][1]}
+                    onClick={() => set({ days: d.days.includes(x) ? d.days.filter((y) => y !== x) : [...d.days, x] })}>{DAY_LABEL[x][0]}</button>)}
+                </div>
+              )}
+              {d.kind === "days" && !d.days.length && <p className="warn small">Choose at least one day.</p>}
               {d.kind === "webhook" && d.source === "linear" && <label className="field">Linear's signing secret<input value={d.secret} onChange={(e) => set({ secret: e.target.value })} placeholder="From Linear → Settings → API → your webhook" required minLength={16} /></label>}
               {d.kind === "webhook" && <p className="muted small">What it sends reaches the Bot as data, never as your instruction, and counts toward your daily cap. At most 30 runs an hour.</p>}
               {filters}
               {watching}
             </>
           )}
+          {r?.finished && <p className="muted small">Its time has passed, so it is off. Choose a later date and save to use it again.</p>}
           {r?.enabled && r.next_run ? <p className="muted small">Next run {fmt(r.next_run)}</p> : null}
         </div>
+        <Toggle checked={d.fresh} onChange={(fresh) => set({ fresh })} label="Start fresh each run" hint={d.fresh
+          ? "Each run starts a new conversation, without what was said in this chat, so it costs less as the chat grows. The Bot's memory and Pages are still there, and the chat is told what the last run reported."
+          : "Each run continues this chat and reads all of it again. Turn this on when a run does not need what was said here."} />
         {made && (
           <div className="note">
             {made.key && <>Key for this webhook, shown only once: <code>{made.key}</code><br /></>}
@@ -680,7 +705,7 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
             <div className="row">{made.key && <button type="button" onClick={() => { void navigator.clipboard.writeText(made.key!); }}>Copy key</button>}<button type="button" onClick={() => { void navigator.clipboard.writeText(made.url); }}>Copy address</button><button type="button" onClick={onBack}>Done</button></div>
           </div>
         )}
-        {!made && <div className="row end"><button className="primary" disabled={!dirty || (d.kind === "watch" && d.target === "app" && !args)}>{r ? "Save" : "Create routine"}</button></div>}
+        {!made && <div className="row end"><button className="primary" disabled={!dirty || (d.kind === "days" && !d.days.length) || (d.kind === "watch" && d.target === "app" && !args)}>{r ? "Save" : "Create routine"}</button></div>}
       </form>
       {r && (
         <section>
@@ -703,7 +728,7 @@ export function AvatarPicker({ bot, onChange, onUpload, name, onName }: {
   return (
     <div className="identity">
       <Avatar bot={bot} size={112} />
-      {onName && <input className="identity-name" value={name ?? ""} onChange={(e) => onName(e.target.value)} placeholder="Name your Bot" aria-label="Name" maxLength={60} autoFocus />}
+      {onName && <input dir="auto" className="identity-name" value={name ?? ""} onChange={(e) => onName(e.target.value)} placeholder="Name your Bot" aria-label="Name" maxLength={60} autoFocus />}
       <div className="shape-row shapes">
         {Object.keys(SHAPES).map((s) => (
           <button type="button" key={s} className={"shape" + (bot.shape === s && !bot.avatar ? " active" : "")} onClick={() => onChange({ shape: s })} aria-label={`Shape: ${s}`}>
@@ -744,7 +769,7 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
     <div className="panel-body">
       <section>
         <AvatarPicker bot={bot} onChange={patch} onUpload={(f) => void upload(`/api/bots/${bot.id}/avatar`, f, "PUT").then(refresh).catch((er) => onError(er.message))} />
-        <label className="field">Label<input defaultValue={bot.label} key={bot.label} maxLength={24} placeholder="A short tag shown next to the name, e.g. Daily" onBlur={(e) => { if (e.target.value.trim() !== bot.label) patch({ label: e.target.value.trim() }); }} /></label>
+        <label className="field">Label<input dir="auto" defaultValue={bot.label} key={bot.label} maxLength={24} placeholder="A short tag shown next to the name, e.g. Daily" onBlur={(e) => { if (e.target.value.trim() !== bot.label) patch({ label: e.target.value.trim() }); }} /></label>
       </section>
 
       <section>
@@ -797,7 +822,7 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
       <section>
         <div className="row between"><h3>Routines</h3><button className="pill" onClick={() => setOpenRoutine("new")}>New routine</button></div>
         {detail.routines.length === 0 && <p className="muted small">None yet. Add one here, or ask in chat to set a routine.</p>}
-        <label className="field">Time zone for daily routines
+        <label className="field">Time zone for routines
           <select value={bot.timezone} onChange={(e) => patch({ timezone: e.target.value })}>
             <option value="">This Mac's ({Intl.DateTimeFormat().resolvedOptions().timeZone.replace(/_/g, " ")})</option>
             {ZONES.map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
@@ -806,7 +831,7 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
         <div className="files">
           {detail.routines.map((r) => (
             <button key={r.id} className="file page" onClick={() => setOpenRoutine(r.id)}>
-              <span><Icon name="clock" size={14} /> {r.name}</span><span className="muted small">{r.enabled ? r.scheduleText : "paused"}</span>
+              <span><Icon name="clock" size={14} /> {r.name}</span><span className="muted small">{r.enabled ? r.scheduleText : r.finished ? "finished" : "paused"}</span>
             </button>
           ))}
         </div>

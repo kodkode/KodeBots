@@ -10,7 +10,7 @@ struct RoutineView: View {
     let routineId: String?
 
     private enum When: String, CaseIterable {
-        case daily = "Every day at", interval = "Every N minutes", webhook = "When a webhook, GitHub or Linear calls"
+        case daily = "Every day at", days = "On chosen days at", once = "Once, on a date", interval = "Every N minutes", webhook = "When a webhook, GitHub or Linear calls"
         case email = "When an email arrives", slack = "When a Slack message arrives", watch = "When a web page shows something new"
     }
     @State private var url = ""
@@ -28,6 +28,9 @@ struct RoutineView: View {
     @State private var when = When.daily
     @State private var time = RoutineView.clock("08:00")
     @State private var minutes = 60
+    @State private var days: Set<String> = [Schedule.week[Calendar.current.component(.weekday, from: .now) - 1]]
+    @State private var date = Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now
+    @State private var fresh = false
     @State private var loaded = false
     @State private var hookKey: String?
     @State private var confirmDelete = false
@@ -37,6 +40,7 @@ struct RoutineView: View {
     private var ready: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && minutes >= 5
             && (routine != nil || when != .webhook || source != .linear || secret.trimmingCharacters(in: .whitespaces).count >= 16)
+            && (when != .days || !days.isEmpty)
             && (when != .watch || watchesApp || url.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("http"))
     }
     /// A watch on a connected app is set up on the Mac; here only how often it looks and what counts can change.
@@ -51,11 +55,18 @@ struct RoutineView: View {
         default: [:]
         }
     }
-    private var schedule: [String: Any] { when == .daily ? ["type": "daily", "time": Self.text(time)] : ["type": "interval", "minutes": minutes] }
+    private var schedule: Schedule {
+        switch when {
+        case .daily: Schedule(type: "daily", time: Self.text(time))
+        case .days: Schedule(type: "daily", time: Self.text(time), days: Schedule.week.filter(days.contains))
+        case .once: Schedule(type: "once", time: Self.text(time), date: Self.day.string(from: date))
+        default: Schedule(type: "interval", minutes: minutes)
+        }
+    }
     private var changed: Bool {
         guard let routine else { return true }
-        return name != routine.name || prompt != routine.prompt
-            || (routine.kind == "schedule" && (when != Self.when(of: routine) || Self.text(time) != (routine.schedule?.time ?? "08:00") || minutes != (routine.schedule?.minutes ?? 60)))
+        return name != routine.name || prompt != routine.prompt || fresh != routine.fresh
+            || (routine.kind == "schedule" && schedule != routine.schedule)
             || (routine.kind == "email" && (from != (routine.trigger.from ?? "") || subject != (routine.trigger.subject ?? "")))
             || (routine.kind == "slack" && (channel != (routine.trigger.channel ?? "") || contains != (routine.trigger.contains ?? "")))
             || (routine.kind == "watch" && (url != (routine.trigger.url ?? "") || every != (routine.trigger.minutes ?? 15) || contains != (routine.trigger.contains ?? "")))
@@ -70,6 +81,11 @@ struct RoutineView: View {
                     TextField("What the Bot should do each time. Write it to stand alone.", text: $prompt, axis: .vertical).lineLimit(6...16).font(.callout).fieldBox()
                 }
                 FormField(label: "When to run") { timing }
+                ToggleRow(title: "Start fresh each run", hint: fresh
+                          ? "Each run starts a new conversation, without what was said in this chat, so it costs less as the chat grows. The Bot's memory and Pages are still there, and the chat is told what the last run reported."
+                          : "Each run continues this chat and reads all of it again. Turn this on when a run does not need what was said here.",
+                          isOn: fresh) { fresh = $0 }
+                    .card(padding: 0)
                 if let madeURL { keyCard(hookKey, url: madeURL) } else {
                     Button(busy ? "Saving…" : routine == nil ? "Create routine" : "Save") { Task { await save() } }
                         .buttonStyle(PillButtonStyle(kind: .primary, wide: true)).disabled(!ready || !changed || busy)
@@ -91,9 +107,11 @@ struct RoutineView: View {
 
     private func controls(_ routine: Routine) -> some View {
         VStack(spacing: 0) {
-            ToggleRow(title: routine.enabled ? "Active" : "Paused", isOn: routine.enabled) { on in
+            ToggleRow(title: routine.enabled ? "Active" : routine.finished ? "Finished" : "Paused",
+                      hint: routine.finished ? "Its time has passed, so it is off. Choose a later date and save to use it again." : "", isOn: routine.enabled) { on in
                 Task { await model.call("PATCH", "/routines/\(routine.id)", ["enabled": on], detailsOf: botId) }
             }
+            .disabled(routine.finished)
             Hairline()
             HStack(spacing: 8) {
                 Button("Test run") { Task { await model.call("POST", "/routines/\(routine.id)/run", detailsOf: botId) } }.buttonStyle(PillButtonStyle(kind: .primary))
@@ -126,7 +144,7 @@ struct RoutineView: View {
                 watching
             } else {
                 Menu {
-                    ForEach(When.allCases.filter { routine == nil || $0 == .daily || $0 == .interval }, id: \.self) { choice in Button(choice.rawValue) { when = choice } }
+                    ForEach(When.allCases.filter { routine == nil || Self.byClock.contains($0) }, id: \.self) { choice in Button(choice.rawValue) { when = choice } }
                 } label: {
                     HStack {
                         Text(when.rawValue).font(.callout).foregroundStyle(Theme.text)
@@ -135,7 +153,26 @@ struct RoutineView: View {
                     }
                     .fieldBox(inCard: true)
                 }
-                if when == .daily {
+                if when == .days {
+                    HStack(spacing: 5) {
+                        ForEach(Schedule.week, id: \.self) { one in
+                            let on = days.contains(one)
+                            Button { Haptics.tap(); if on { days.remove(one) } else { days.insert(one) } } label: {
+                                Text(one.capitalized).font(.system(.caption, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                                    .foregroundStyle(on ? Theme.onSolid : Theme.muted)
+                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .background(on ? Theme.solid : Theme.raised, in: Capsule())
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel(Self.dayNames[one] ?? one).accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                    if days.isEmpty { Text("Choose at least one day.").font(.small).foregroundStyle(Theme.warn) }
+                }
+                if when == .once {
+                    DatePicker("Date", selection: $date, in: min(date, Calendar.current.startOfDay(for: .now))..., displayedComponents: .date).font(.reading).foregroundStyle(Theme.text)
+                }
+                if when == .daily || when == .days || when == .once {
                     DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute).font(.reading).foregroundStyle(Theme.text)
                 } else if when == .interval {
                     Stepper(value: $minutes, in: 5...10080, step: minutes < 60 ? 5 : 30) {
@@ -252,7 +289,9 @@ struct RoutineView: View {
     private func fill() {
         guard !loaded, let routine else { loaded = true; return }
         loaded = true
-        name = routine.name; prompt = routine.prompt; when = Self.when(of: routine)
+        name = routine.name; prompt = routine.prompt; when = Self.when(of: routine); fresh = routine.fresh
+        if let chosen = routine.schedule?.days { days = Set(chosen) }
+        if let set = routine.schedule?.date.flatMap(Self.day.date(from:)) { date = set }
         from = routine.trigger.from ?? ""; subject = routine.trigger.subject ?? ""; channel = routine.trigger.channel ?? ""; contains = routine.trigger.contains ?? ""
         time = Self.clock(routine.schedule?.time ?? "08:00"); minutes = routine.schedule?.minutes ?? 60
         url = routine.trigger.url ?? ""; every = routine.trigger.minutes ?? 15
@@ -260,15 +299,15 @@ struct RoutineView: View {
 
     private func save() async {
         busy = true; defer { busy = false }
-        let fields: [String: Any] = ["name": name.trimmingCharacters(in: .whitespaces), "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines)]
+        let fields: [String: Any] = ["name": name.trimmingCharacters(in: .whitespaces), "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines), "fresh": fresh]
         if let routine {
-            var body = routine.kind == "schedule" ? fields.merging(["schedule": schedule]) { $1 } : fields
+            var body = routine.kind == "schedule" ? fields.merging(["schedule": schedule.body]) { $1 } : fields
             if routine.kind == "email" || routine.kind == "slack" || routine.kind == "watch" { body["trigger"] = trigger }
             await model.call("PATCH", "/routines/\(routine.id)", body, detailsOf: botId)
         } else {
             var body = fields
             switch when {
-            case .daily, .interval: body["kind"] = "schedule"; body["schedule"] = schedule
+            case .daily, .days, .once, .interval: body["kind"] = "schedule"; body["schedule"] = schedule.body
             case .webhook: body["kind"] = "webhook"; body["trigger"] = trigger; if source == .linear { body["secret"] = secret.trimmingCharacters(in: .whitespaces) }
             case .email: body["kind"] = "email"; body["trigger"] = trigger
             case .slack: body["kind"] = "slack"; body["trigger"] = trigger
@@ -280,8 +319,19 @@ struct RoutineView: View {
     }
 
     private static func when(of routine: Routine) -> When {
-        switch routine.kind { case "webhook": .webhook; case "email": .email; case "slack": .slack; case "watch": .watch; default: routine.schedule?.type == "daily" ? .daily : .interval }
+        switch routine.kind { case "webhook": .webhook; case "email": .email; case "slack": .slack; case "watch": .watch; default:
+            switch routine.schedule?.type { case "daily": routine.schedule?.days == nil ? .daily : .days; case "once": .once; default: .interval }
+        }
     }
+    /// The kinds that run by the clock; the others wait for something from outside.
+    private static let byClock: [When] = [.daily, .days, .once, .interval]
+    private static let dayNames = ["sun": "Sunday", "mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday", "sat": "Saturday"]
+    /// "2026-12-25", whatever calendar this phone shows.
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
     /// "08:30" as today at that time, for the time picker, and back.
     private static func clock(_ text: String) -> Date {
         let parts = text.split(separator: ":").compactMap { Int($0) }

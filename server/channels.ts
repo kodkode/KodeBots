@@ -90,7 +90,7 @@ bus.on("event", (e: any) => {
 function pickBot(text: string, fallbackId?: string): { bot: BotRow | undefined; text: string } {
   const bots = all<BotRow>("SELECT * FROM bots ORDER BY is_primary DESC, created");
   // "@Name ..." at the start sends the message to that Bot; otherwise the channel's Bot, else the primary one.
-  const m = /^@([\w-]+)[\s,:]+([^]*)$/.exec(text.trim());
+  const m = /^@([\p{L}\p{N}\p{M}_-]+)[\s,:]+([^]*)$/u.exec(text.trim());
   if (m) {
     const named = bots.find((b) => b.name.trim().replace(/\s+/g, "-").toLowerCase() === m[1].toLowerCase());
     if (named) return { bot: named, text: m[2] };

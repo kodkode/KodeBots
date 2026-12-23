@@ -165,9 +165,9 @@ struct BotsView: View {
                 case .library(let id): LibraryView(botId: id)
                 }
             }
-            .sheet(isPresented: $showSettings) { SettingsSheet() }
-            .sheet(isPresented: $newBot) { NewBotSheet(createdTeam: { id in nav.path = [.group(id)] }) { id in nav.path = [.chat(id)] } }
-            .sheet(isPresented: $newGroup) { NewGroupSheet { id in nav.path = [.group(id)] } }
+            .sheet(isPresented: $showSettings) { SettingsSheet().toasts() }
+            .sheet(isPresented: $newBot) { NewBotSheet(createdTeam: { id in nav.path = [.group(id)] }) { id in nav.path = [.chat(id)] }.toasts() }
+            .sheet(isPresented: $newGroup) { NewGroupSheet { id in nav.path = [.group(id)] }.toasts() }
             .botDialogs(dialogs)
             // A tapped notification: go to its chat, from wherever the app was.
             .onReceive(Push.shared.$open) { route in

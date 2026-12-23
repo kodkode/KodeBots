@@ -254,7 +254,7 @@ function FilterTable({ children }: { children: ReactNode }) {
   }, [q, children]);
   return (
     <div className="md-table-wrap">
-      {rows > 6 && <input className="md-filter" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${rows} rows`} aria-label="Filter table rows" />}
+      {rows > 6 && <input dir="auto" className="md-filter" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${rows} rows`} aria-label="Filter table rows" />}
       <div className="md-table"><table ref={box} dir="auto">{children}</table></div>
     </div>
   );

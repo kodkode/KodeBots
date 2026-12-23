@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, door, saveLocalLook, type Bot, type Settings, type State, type Template } from "./api.ts";
 import { Avatar, COLORS, Icon, Modal, SHAPES, dollars } from "./ui.tsx";
+import { describeSchedule, type ScheduleShape } from "./schedule-words.ts";
 import { AvatarPicker, BotForm, type BotValues } from "./panels.tsx";
 
 // ---------------------------------------------------------------- New Bot
@@ -73,7 +74,7 @@ export function NewBot({ state, onClose, onCreated, onTeam, makePrimary, startTe
 
 type BotTemplate = {
   kodebots: "bot-template"; version: 1; name: string; job: string; color?: string; shape?: string; effort?: string; label?: string;
-  routines?: { name: string; prompt: string; schedule: { type: string; time?: string; minutes?: number } }[];
+  routines?: { name: string; prompt: string; schedule: ScheduleShape; fresh?: boolean }[];
   skills?: { name: string; description: string; body: string }[];
 };
 
@@ -90,7 +91,6 @@ function ImportTemplate({ provider, onBack, onClose, onCreated }: {
     try { t = JSON.parse(text); if (t?.kodebots !== "bot-template") { t = null; problem = "That isn't a KodeBots Bot template."; } }
     catch { problem = "That isn't a KodeBots Bot template."; }
   }
-  const when = (s: { type: string; time?: string; minutes?: number }) => s.type === "daily" ? `every day at ${s.time}` : `every ${s.minutes} minutes`;
   return (
     <Modal title="Import a Bot template" onClose={onClose}>
       <p className="muted small">Paste a template someone shared, or choose its file. Check what it brings before you create it: its job and routines become instructions to the new Bot, and its skills are shared by all your Bots.</p>
@@ -101,7 +101,7 @@ function ImportTemplate({ provider, onBack, onClose, onCreated }: {
         <div className="template-preview">
           <h3>{t.name}</h3>
           <p className="small pre">{t.job || "No job."}</p>
-          {!!t.routines?.length && <><div className="field-label">Routines (start paused)</div>{t.routines.map((r) => <p key={r.name} className="small"><strong>{r.name}</strong> · {when(r.schedule)}<br /><span className="muted pre">{r.prompt}</span></p>)}</>}
+          {!!t.routines?.length && <><div className="field-label">Routines (start paused)</div>{t.routines.map((r) => <p key={r.name} className="small"><strong>{r.name}</strong> · {describeSchedule(r.schedule)}{r.fresh ? " · each run starts fresh" : ""}<br /><span className="muted pre">{r.prompt}</span></p>)}</>}
           {!!t.skills?.length && <><div className="field-label">Skills (shared by all your Bots; one with the same name as yours is skipped)</div>{t.skills.map((k) => <details key={k.name}><summary className="small"><strong>{k.name}</strong> · {k.description}</summary><pre className="copyable">{k.body}</pre></details>)}</>}
           <p className="muted small">It starts with network and browser off, Auto Review on, and its routines paused. It uses {provider.model || "the default model"}.</p>
         </div>
@@ -245,7 +245,7 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
   return (
     <div className="overlay top" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="palette" role="dialog" aria-label="Search">
-        <input autoFocus value={q} placeholder="Search Bots, chats, Pages, routines and files" onChange={(e) => setQ(e.target.value)}
+        <input dir="auto" autoFocus value={q} placeholder="Search Bots, chats, Pages, routines and files" onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") onClose();
             else if (e.key === "ArrowDown") { e.preventDefault(); setIndex((i) => Math.min(i + 1, results.length - 1)); }
@@ -351,7 +351,7 @@ function General({ state, save, onError, openBot }: { state: State; save: (p: Pa
       <section>
         <h3>About you</h3>
         <p className="muted small">A few facts every Bot should know: your name, role, time zone, how you like to be addressed. Bots read this when a conversation starts.</p>
-        <textarea rows={4} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="I'm Sam, a product manager in Berlin (CET). Keep reports short and lead with the decision." />
+        <textarea dir="auto" rows={4} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="I'm Sam, a product manager in Berlin (CET). Keep reports short and lead with the decision." />
         <div className="row end"><button className="primary" disabled={about === state.settings.about_you} onClick={() => save({ about_you: about })}>Save</button></div>
       </section>
       {!state.limited && <section>
@@ -359,7 +359,7 @@ function General({ state, save, onError, openBot }: { state: State; save: (p: Pa
         <p className="muted small">Bring over what another assistant knows about you. Copy this prompt into it, then paste its answer below. Your primary Bot reads it and saves the durable facts.</p>
         <pre className="copyable">{prompt}</pre>
         <div><button onClick={() => { void navigator.clipboard.writeText(prompt); }}>Copy prompt</button></div>
-        <textarea rows={4} value={imported} onChange={(e) => setImported(e.target.value)} placeholder="Paste the other assistant's answer here" />
+        <textarea dir="auto" rows={4} value={imported} onChange={(e) => setImported(e.target.value)} placeholder="Paste the other assistant's answer here" />
         <div className="row end"><button className="primary" disabled={!imported.trim()} onClick={() => api("POST", "/api/import-memory", { text: imported }).then((r) => openBot(r.botId)).catch((e) => onError(e.message))}>Add to memory</button></div>
       </section>}
     </>
@@ -387,7 +387,7 @@ function ReviewRules({ state, save }: { state: State; save: (p: Partial<Settings
       ))}
       <form className="form" onSubmit={(e) => { e.preventDefault(); void save({ review_rules: [...rules, { mode, text: text.trim() }] }).then(() => setText("")); }}>
         <Segmented value={mode} options={[["ask", "Ask first"], ["allow", "Allow automatically"]]} onChange={setMode} />
-        <textarea rows={2} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} required
+        <textarea dir="auto" rows={2} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} required
           placeholder={mode === "ask" ? "Anything that touches the invoices folder" : "Reading and listing files in the workspace"} />
         <div className="row end"><span className="muted small">Up to 20 of each kind.</span><button className="primary" disabled={!text.trim() || count(mode) >= 20}>Add rule</button></div>
       </form>

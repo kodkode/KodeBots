@@ -4,7 +4,7 @@ import { all, get, getSetting, run, setSetting, today } from "./db.ts";
 // changing a Bot's model later does not change what was already spent.
 //
 // Claude prices are Anthropic's own API list prices per million tokens, checked against
-// platform.claude.com/docs/en/about-claude/pricing on 2026-11-27: input, output, writing to the prompt cache (the
+// platform.claude.com/docs/en/about-claude/pricing on 2026-11-27 (the 5.6 models on 2026-12-23): input, output, writing to the prompt cache (the
 // app caches for 5 minutes, billed at 1.25 times input) and reading from it. Not counted: US-only inference (1.1x;
 // the app does not ask for it), fast mode and batch (the app uses neither).
 // Other providers' prices are not known to the app: the person can enter them under Settings, Usage. Until then
@@ -15,9 +15,9 @@ const p = (input: number, output: number, cacheRead = input / 10, cacheWrite = i
 const CLAUDE: Record<string, Price> = {
   "claude-fable-5-2": p(8, 40, 0.2), "claude-mythos-5-2": p(8, 40, 0.2),
   "claude-fable-5-1": p(10, 50, 0.25), "claude-mythos-5-1": p(10, 50, 0.25), "claude-fable-5": p(10, 50), "claude-mythos-5": p(10, 50),
-  "claude-opus-5-5": p(4, 20, 0.2),
+  "claude-opus-5-6": p(4, 20, 0.2), "claude-opus-5-5": p(4, 20, 0.2),
   "claude-opus-5": p(5, 25), "claude-opus-4-8": p(5, 25), "claude-opus-4-7": p(5, 25), "claude-opus-4-6": p(5, 25),
-  "claude-sonnet-5-5": p(2, 10, 0.1), "claude-sonnet-5": p(2, 10), "claude-sonnet-4-6": p(3, 15),
+  "claude-sonnet-5-6": p(2, 10, 0.1), "claude-sonnet-5-5": p(2, 10, 0.1), "claude-sonnet-5": p(2, 10), "claude-sonnet-4-6": p(3, 15),
   "claude-haiku-5-5": p(0.1, 0.5), "claude-haiku-4-5": p(1, 5),
 };
 // Claude Haiku 5.5 costs more for a request whose prompt is over 100,000 tokens.
