@@ -106,6 +106,9 @@ export function App() {
   const error = notes.find((n) => n.error)?.text ?? "";
   const [offline, setOffline] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  // A Bot being dragged in the sidebar, and the part of the list it is over (see `drag` below).
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   // Chats you have been in, for Back and Forward, and the one before this for Ctrl+Tab.
   const trail = useRef<{ list: string[]; at: number; moving: boolean }>({ list: [], at: -1, moving: false });
   const actions = useRef<{ go: (key: string) => void; order: () => string[]; here: () => string; prompt: (id: string | null, text: string) => void; files: (list: File[]) => void; limited: boolean } | null>(null);
@@ -492,6 +495,40 @@ export function App() {
     });
   };
 
+  // Drag a Bot to pin it, move it to a section, or hide it: the same as its menu, which stays for the keyboard. The
+  // parts of the list say which they are in `data-zone`; some show only while
+  // something is dragged: Pin and Hide stay in sight at the ends, however long the list is.
+  const zoneOf = (b: Bot) => (b.hidden ? "hidden" : b.pinned ? "pinned" : b.section ? `s:${b.section}` : "loose");
+  const dragged = state.bots.find((b) => b.id === dragging) ?? null;
+  const zoneAt = (e: React.DragEvent) => {
+    const zone = dragged && (e.target as Element).closest<HTMLElement>("[data-zone]")?.dataset.zone;
+    return zone && zone !== zoneOf(dragged) ? zone : null;
+  };
+  const drag = {
+    onDragStart: (e: React.DragEvent) => {
+      const id = (e.target as Element).closest?.<HTMLElement>("[data-bot]")?.dataset.bot;
+      if (!id) return;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("application/x-kodebots-bot", id);
+      setTimeout(() => setDragging(id), 0); // the list may change only once the drag has begun, or the browser ends it
+    },
+    onDragEnter: (e: React.DragEvent) => setOver(zoneAt(e)),
+    onDragOver: (e: React.DragEvent) => { const zone = zoneAt(e); if (zone) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } if (zone !== over) setOver(zone); },
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null); },
+    onDragEnd: () => { setDragging(null); setOver(null); },
+    onDrop: (e: React.DragEvent) => {
+      const zone = zoneAt(e);
+      if (zone && dragged) {
+        e.preventDefault();
+        patch(dragged, zone === "hidden" ? { hidden: true } : zone === "pinned" ? { pinned: true, hidden: false }
+          : { pinned: false, hidden: false, section: zone === "loose" ? "" : zone.slice(2) });
+      }
+      setDragging(null); setOver(null);
+    },
+  };
+  const zone = (name: string) => ({ "data-zone": name, "data-over": over === name || undefined });
+  const emptyZone = (name: string, words: string) => dragged && zoneOf(dragged) !== name && <div className={"drop-here " + name} {...zone(name)}>{words}</div>;
+
   // The dot shows on a chat you are not in, and on the open one when you marked it unread yourself.
   const mark = (b: Bot) =>
     b.attention ? <span className="badge" title="Needs your OK">!</span>
@@ -507,7 +544,7 @@ export function App() {
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); else if (e.key === "Escape") { e.currentTarget.value = b.name; e.currentTarget.blur(); } }} />
     </div>
   ) : (
-    <button key={b.id} className={"bot-row" + (b.id === selected && !group && !today ? " active" : "")} onClick={() => openBot(b.id)} onDoubleClick={() => setRenaming(b.id)} onContextMenu={(e) => botMenu(b, e)} title={compact ? b.name : undefined}>
+    <button key={b.id} data-bot={b.id} draggable className={"bot-row" + (b.id === dragging ? " dragged" : "") + (b.id === selected && !group && !today ? " active" : "")} onClick={() => openBot(b.id)} onDoubleClick={() => setRenaming(b.id)} onContextMenu={(e) => botMenu(b, e)} title={compact ? b.name : undefined}>
       {face(b, 34)}
       <span className="bot-text">
         <span className="bot-line">
@@ -529,16 +566,17 @@ export function App() {
           <button className="round" aria-label="New Bot or group chat" title="New"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 6, items: [{ label: "New Bot", onClick: () => setModal("new") }, { label: "New group chat", onClick: () => setModal("new-group") }] }); }}><Icon name="plus" /></button>
         </div>
-        <nav aria-label="Chats">
+        <nav aria-label="Chats" {...drag}>
           <button className={"bot-row today-link" + (today ? " active" : "")} onClick={() => { setGroupId(null); setToday(true); }} title={compact ? "Today" : undefined}>
             <span className="face today-icon"><Icon name="sun" size={18} /></span>
             <span className="bot-text"><span className="bot-line"><span className="bot-name">Today</span>
               <span className="bot-time">{waitingCount > 0 ? <span className="badge" title="Waiting for your OK">{waitingCount}</span> : null}</span></span></span>
           </button>
+          {groups.pinned.length === 0 && emptyZone("pinned", "Pin")}
           {groups.pinned.length > 0 && (
-            <div className="tiles">
+            <div className="tiles" {...zone("pinned")}>
               {groups.pinned.map((b) => (
-                <button key={b.id} className={"tile" + (b.id === selected && !group && !today ? " active" : "")} onClick={() => openBot(b.id)} onContextMenu={(e) => botMenu(b, e)}>
+                <button key={b.id} data-bot={b.id} draggable className={"tile" + (b.id === dragging ? " dragged" : "") + (b.id === selected && !group && !today ? " active" : "")} onClick={() => openBot(b.id)} onContextMenu={(e) => botMenu(b, e)}>
                   <span className="tile-avatar">{face(b, compact ? 34 : 54)}{mark(b)}</span>
                   <span className="tile-name" dir="auto">{b.name.trim()}</span>
                 </button>
@@ -559,21 +597,27 @@ export function App() {
               ))}
             </div>
           )}
-          {state.groups.length > 0 && groups.loose.length > 0 && <div className="section-name gap">Bots</div>}
-          {groups.loose.map(row)}
+          {groups.loose.length === 0 && emptyZone("loose", "No section")}
+          {groups.loose.length > 0 && (
+            <div className="section loose" {...zone("loose")}>
+              {state.groups.length > 0 && <div className="section-name gap">Bots</div>}
+              {groups.loose.map(row)}
+            </div>
+          )}
           {groups.sections.map((s) => (
-            <div key={s.name} className="section">
+            <div key={s.name} className="section" {...zone(`s:${s.name}`)}>
               <div className="section-name">{s.name}</div>
               {s.bots.map(row)}
             </div>
           ))}
           {state.bots.length === 0 && <p className="muted small pad">No Bots yet.</p>}
           {groups.hidden.length > 0 && (
-            <div className="section">
+            <div className="section" {...zone("hidden")}>
               <button className="section-name as-button" onClick={() => setShowHidden((v) => !v)}>Hidden Bots ({groups.hidden.length})</button>
               {showHidden && groups.hidden.map(row)}
             </div>
           )}
+          {emptyZone("hidden", "Hide")}
         </nav>
         <div className="side-bottom">
           {state.limited

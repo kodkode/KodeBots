@@ -910,3 +910,12 @@ button:active:not(:disabled) { filter: brightness(0.94); }
 .now-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); align-self: center; flex: none; animation: now-dot 1.6s ease-in-out infinite; }
 @keyframes now-dot { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .now-dot { animation: none; } }
+
+/* Dragging a Bot in the sidebar: the part it would go to is lit, and the parts that are missing appear. */
+.bot-row img, .tile img { -webkit-user-drag: none; }
+.bot-row.dragged, .tile.dragged { opacity: .45; }
+.section.loose { margin-top: 0; flex: none; }
+.drop-here { flex: none; margin: 4px 2px; padding: 9px 6px; border: 1.5px dashed var(--faint); border-radius: 12px; background: var(--side); color: var(--muted); font-size: 13px; text-align: center; }
+.drop-here.pinned { position: sticky; top: 0; z-index: 2; } .drop-here.hidden { position: sticky; bottom: 0; z-index: 2; margin-top: auto; }
+[data-zone][data-over] { background: var(--hover); border-radius: 14px; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.drop-here[data-over] { border-color: transparent; color: var(--text); }

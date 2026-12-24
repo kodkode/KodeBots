@@ -8,6 +8,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { WORKSPACE, all, get, run } from "../server/db.ts";
+import { readMail } from "../server/mail-text.ts";
 import { writePage } from "../server/pages.ts";
 import { PHONE_ALLOW, PHONE_EVENTS } from "../server/phone-policy.ts";
 import { DAYS, describeSchedule, nextRun, scheduleSchema, type Schedule } from "../server/schedule.ts";
@@ -273,6 +274,13 @@ const parts: Record<string, (a: string) => Promise<void>> = {
     const late = (await errors()).pop();
     await call("POST", `/api/items/${late.id}/retry`, {}); await wait(150); await idle(a);
     check("a routine that failed runs again as itself", (await routine(a, r)).runs.length === 2, (await routine(a, r)).runs);
+  },
+  "long emails": async () => {
+    const html = (body: string) => readMail(`From: Dana <dana@example.com>\r\nSubject: x\r\nContent-Type: text/html; charset=utf-8\r\n\r\n${body}`);
+    check("a short one is read whole", (await html("<p>Hello <b>you</b></p><p>Two</p>")).text === "Hello you\n\nTwo");
+    const from = Date.now(), long = await html("<p>hi שלום</p>".repeat(150_000));
+    check("a very long one is read from its start, and quickly", !!long.text?.startsWith("hi שלום\n\nhi") && long.from?.value[0].address === "dana@example.com" && Date.now() - from < 3000, Date.now() - from);
+    check("a long style sheet does not take the words' place", (await html(`<style>${"a{b:c}".repeat(40_000)}</style><p>After it</p>`)).text === "After it");
   },
   "the record": async (a) => {
     const record = async (o: Record<string, string> = {}) => (await call("GET", "/api/record?" + new URLSearchParams({ bot: a, ...o }))).json;

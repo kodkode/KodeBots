@@ -422,6 +422,8 @@ were not seen, so the behaviour is theirs and every look is ours.
   Today, on the iPhone too. The Record is one line per thing done: the Bot's face, what happened (coloured only when it was allowed, refused
   or went wrong), what it was about, and the time, under a heading per day. From Meta's words about Muse ("a full
   record of everything it has done and plans to do next, along with every permission you've approved"); no picture seen.
+- **Dragging in the sidebar**: the Bot fades where it was, the part it would go to is lit, and "Pin" and "Hide" appear as
+  dashed places that stay in sight at the two ends of the list.
 - **Your bubble** in the light theme is the Bot's colour, darkened just enough for white words to reach 4.5:1 (blue
   1285ff becomes 0c73e0). The face and the Send button keep the colour itself.
 - **Right-to-left**: a list, a quote and a one-line preview each take the side of their own words.

@@ -2,7 +2,7 @@ import { randomInt } from "node:crypto";
 import { emailRoutines, slackRoutines, startFromOutside } from "./hooks.ts";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
-import { simpleParser } from "mailparser";
+import { readMail } from "./mail-text.ts";
 import { all, get, getKey, setKey } from "./db.ts";
 import { bus, submit } from "./agent.ts";
 import type { BotRow } from "./tool-types.ts";
@@ -250,7 +250,7 @@ async function emailLoop(run: number) {
           const msg = await client.fetchOne(String(seq), { source: true });
           await client.messageFlagsAdd(String(seq), ["\\Seen"]);
           if (!msg || !msg.source) continue;
-          const mail = await simpleParser(msg.source);
+          const mail = await readMail(msg.source);
           const from = addr(mail.from?.value?.[0]?.address ?? "");
           const auto = String(mail.headers.get("auto-submitted") ?? "no").toLowerCase() !== "no" || /bulk|list|junk/i.test(String(mail.headers.get("precedence") ?? ""));
           if (!from || from === addr(cfg.user)) continue;
