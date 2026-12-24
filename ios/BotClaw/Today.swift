@@ -126,6 +126,13 @@ struct TodayView: View {
                     Text("A quiet day so far: no routine has run and no Bot has replied in the last 24 hours.")
                         .font(.reading).foregroundStyle(Theme.muted).padding(.horizontal, 6)
                 }
+
+                if report != nil {
+                    group {
+                        lookBack(.record, "list.bullet", "Record", "Everything your Bots did, and every approval")
+                        lookBack(.allowed, "checkmark.shield", "Allowed", "What your Bots may do without asking you")
+                    }
+                }
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 30)
         }
@@ -136,6 +143,24 @@ struct TodayView: View {
         .refreshable { await load() }
         .task { await load() }
         .onChange(of: signature) { Task { try? await Task.sleep(for: .milliseconds(400)); await load() } }
+    }
+
+    private func lookBack(_ route: Route, _ symbol: String, _ title: String, _ text: String) -> some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
+                    .frame(width: 32, height: 32).background(Theme.raised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(text).font(.small).foregroundStyle(Theme.muted).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.trim)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowButtonStyle())
     }
 
     private func load() async {

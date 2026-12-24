@@ -407,7 +407,28 @@ struct PageVersion: Decodable, Identifiable, Hashable {
 }
 struct PageVersions: Decodable { let versions: LenientList<PageVersion> }
 struct MemoryNote: Decodable, Identifiable, Hashable { let id: String; let text: String }
-struct Rule: Decodable, Identifiable, Hashable { let id: String; let kind: String; let pattern: String }
+struct Rule: Decodable, Identifiable, Hashable {
+    let id: String; let kind: String; let pattern: String
+    private static let kinds = ["connector": "Use", "command": "Run", "site-read": "Read", "site-act": "Click and type on", "phone": "On your iPhone:", "image": "Create", "search": "Search"]
+
+    /// What it covers, in words: "Run npm", "Read example.com".
+    func words(_ connectors: [Connector]) -> String { "\(Self.kinds[kind] ?? kind) \(what(connectors))" }
+    private func what(_ connectors: [Connector]) -> String {
+        switch kind {
+        case "phone":
+            let parts = pattern.split(separator: ":").map(String.init), app = parts.first ?? ""
+            let names = ["location": "where it is", "timer": "timers and alarms", "home": "Apple Home accessories", "health": "Apple Health data"]
+            return "\(parts.last == "change" ? "change" : "read") \(names[app] ?? app)"
+        case "image": return "pictures, without asking"
+        case "search": return "the web, without asking"
+        case "connector":
+            // Stored as "<connector id>:<tool>"; the connector's name is what you know it by.
+            guard let colon = pattern.firstIndex(of: ":") else { return pattern }
+            return "\(connectors.first { pattern.hasPrefix($0.id + ":") }?.name ?? "?") · \(pattern[pattern.index(after: colon)...])"
+        default: return pattern
+        }
+    }
+}
 
 /// What a Bot's own browser is doing: whether a page is open, its address, and whether there is a picture of it.
 struct BrowserStatus: Decodable, Hashable {

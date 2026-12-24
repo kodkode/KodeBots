@@ -18,15 +18,18 @@ private let toolLabels: [String: String] = [
 private let decided: [String: String] = ["once": "Allowed", "always": "Always allowed", "deny": "Denied", "expired": "Expired", "stopped": "Stopped", "auto": "Auto-approved"]
 
 /// How an answered approval reads; a draft of an outgoing message was sent or discarded, not allowed or denied.
-private func decidedLabel(_ item: ChatItem) -> String {
-    let status = item.status ?? ""
-    if !item.draft.isEmpty {
-        if status == "once" || status == "always" { return item.edited ? "Sent with your edits" : "Sent" }
+private func decidedLabel(_ item: ChatItem) -> String { answerLabel(item.status ?? "", draft: !item.draft.isEmpty, edited: item.edited) }
+/// The same for a line of the record, which has no chat item.
+func answerLabel(_ status: String, draft: Bool, edited: Bool) -> String {
+    if draft {
+        if status == "once" || status == "always" { return edited ? "Sent with your edits" : "Sent" }
         if status == "deny" { return "Discarded" }
         if status == "saved" { return "Saved to Pages, not sent" }
     }
     return decided[status] ?? status
 }
+/// What a finished step did: "Ran a command".
+func stepLabel(tool: String, status: String) -> String { status == "error" ? "Did not finish" : toolLabels[tool] ?? tool }
 
 /// A Bot's working steps (thinking, tool calls, approvals already decided) come in runs between messages. A run
 /// of two or more shows as one "N steps" line, as on the Mac. A pending card is never a step.

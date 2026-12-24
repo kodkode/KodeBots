@@ -322,6 +322,20 @@ const parts: Record<string, (a: string) => Promise<void>> = {
     const next = (await call("GET", "/api/today")).json.next;
     check("Today says what runs next", next.some((n: any) => n.id === r && n.at > Date.now() && n.when), next);
   },
+  "what is allowed without asking": async (a) => {
+    const mine = async () => (await call("GET", "/api/rules")).json.rules.filter((r: any) => r.bot_id === a);
+    const card = async () => (await items(a)).find((i) => i.kind === "approval" && i.data.status === "pending");
+    const from = Date.now();
+    await say(a, "run touch allowed-check"); await until(card);
+    await call("POST", `/api/approvals/${(await card()).id}`, { decision: "always" }); await idle(a);
+    const [rule] = await mine();
+    check("\"Always allow\" is listed with the day it was chosen", rule?.kind === "command" && rule.pattern === "touch" && rule.ts >= from && rule.ts <= Date.now(), await mine());
+    await call("DELETE", `/api/rules/${rule?.id}`);
+    check("what was taken back is gone from the list", !(await mine()).length);
+    await say(a, "run touch allowed-check"); await until(card);
+    check("and asks again", !!(await card()));
+    await allow(a); await idle(a);
+  },
   "files": async (a) => {
     const name = `ישיבה ${a.slice(0, 6)}'s.html`;
     fs.writeFileSync(path.join(WORKSPACE, name), "<script>1</script>");

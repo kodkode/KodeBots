@@ -422,6 +422,8 @@ were not seen, so the behaviour is theirs and every look is ours.
   Today, on the iPhone too. The Record is one line per thing done: the Bot's face, what happened (coloured only when it was allowed, refused
   or went wrong), what it was about, and the time, under a heading per day. From Meta's words about Muse ("a full
   record of everything it has done and plans to do next, along with every permission you've approved"); no picture seen.
+- **Allowed**: the third part of that switch. One grey group per Bot, a line per permission: the verb in grey, what it covers
+  in the code face, "since Dec 15", and "Remove" at the right. No confirmation: the worst that can happen is being asked again.
 - **Dragging in the sidebar**: the Bot fades where it was, the part it would go to is lit, and "Pin" and "Hide" appear as
   dashed places that stay in sight at the two ends of the list.
 - **Settings**: at most three lines before the first control, the longer explanation in a fold called "How it works", and

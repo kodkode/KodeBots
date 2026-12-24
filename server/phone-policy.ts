@@ -41,6 +41,8 @@ export const PHONE_ALLOW = new Set([
   "usage",              // how many tokens the Bots used, read-only
   "search",             // finds messages and Pages by their words; the phone could read all of them already
   "today",              // what waits for an OK, routine runs, latest replies and Pages, read-only
+  "record",             // what the Bots did and how each approval was answered, read-only and without what a step printed; the phone can read those chats already
+  "rules.list",         // what the Bots may do without asking; the phone reads it per Bot already, and may take one back (rules.delete), never add one
   "items.react",
   "items.retry",        // the message or routine that ended in an error, or a run you stopped, taken up again
   "items.send", "items.remove", // send again, or take out of the chat, a message of yours that no Bot has read yet
@@ -77,7 +79,6 @@ const MAC_ONLY: Record<string, string> = {
 
 /** Routes the phone app does not use yet. Each moves to PHONE_ALLOW with the screen that needs it. */
 const NOT_YET = [
-  "record", // everything the Bots did, with every approval: a list to read at a desk; the phone has Today
   "importMemory", // pasting another assistant's memory in is a desktop job; nothing on the phone uses it
 ];
 

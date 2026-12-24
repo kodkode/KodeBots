@@ -3,6 +3,7 @@ import { api, untilLoaded, type Bot, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Loading, dollars } from "./ui.tsx";
 import { ItemView } from "./chat.tsx";
 import { Record as Records } from "./record.tsx";
+import { Allowed } from "./allowed.tsx";
 
 type Run = { ts: number; status: string; summary: string; cost: number | null; routine_id: string; name: string; bot_id: string };
 type Reply = { id: string; bot_id: string; ts: number; unread: boolean; preview: string };
@@ -35,7 +36,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
   openPage: (botId: string, pageId: string) => void; onError: (m: string) => void;
 }) {
   const [data, setData] = useState<TodayData | null>(null);
-  const [view, setView] = useState<"today" | "record">("today");
+  const [view, setView] = useState<"today" | "record" | "allowed">("today");
   const first = useRef(true);
   // Anything that changes what this shows (a card answered, a reply, a routine finishing) bumps `tick`;
   // a burst of them reloads once.
@@ -61,6 +62,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
         <span className="switch" role="group" aria-label="View">
           <button aria-pressed={view === "today"} onClick={() => setView("today")}>Today</button>
           <button aria-pressed={view === "record"} onClick={() => setView("record")} title="Everything your Bots did, and every approval">Record</button>
+          <button aria-pressed={view === "allowed"} onClick={() => setView("allowed")} title="What your Bots may do without asking you">Allowed</button>
         </span>
         <span className="spacer right" />
       </header>
@@ -69,6 +71,11 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
           <div className="column today-col">
             <div className="today-head"><h1>Record</h1><p className="muted">Everything your Bots did, and every approval you gave or refused.</p></div>
             <Records state={state} tick={tick} openBot={openBot} openGroup={openGroup} onError={onError} />
+          </div>
+        ) : view === "allowed" ? (
+          <div className="column today-col">
+            <div className="today-head"><h1>Allowed</h1><p className="muted">What your Bots may do without asking you, beyond their own files and notes.</p></div>
+            <Allowed state={state} tick={tick} openBot={openBot} onError={onError} />
           </div>
         ) : <div className="column today-col">
           <div className="today-head">

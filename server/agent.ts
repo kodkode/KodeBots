@@ -285,7 +285,7 @@ function approver(bot: BotRow, convId: string, tool: string, origin: string, sig
     clearTimeout(timer);
     pending.delete(item.id);
     if (decision === "always" && req.rule && !hasRule(bot.id, req.rule.kind, req.rule.pattern)) {
-      run("INSERT INTO rules (id, bot_id, kind, pattern) VALUES (?, ?, ?, ?)", uid(), bot.id, req.rule.kind, req.rule.pattern);
+      run("INSERT INTO rules (id, bot_id, kind, pattern, ts) VALUES (?, ?, ?, ?, ?)", uid(), bot.id, req.rule.kind, req.rule.pattern, Date.now());
     }
     item.data.status = signal.aborted ? "stopped" : decision;
     updateItem(item);

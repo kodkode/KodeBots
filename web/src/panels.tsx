@@ -608,6 +608,12 @@ function Fold({ title, on, open, children }: { title: string; on: boolean; open?
 const RULE_KIND: Record<string, string> = { connector: "Use", command: "Run", "site-read": "Read", "site-act": "Click and type on", phone: "On your iPhone:", image: "Create", search: "Search" };
 /** A saved answer for one of the phone's apps is stored as "<app>:read" or "<app>:change". */
 const phoneRule = (pattern: string) => { const [app, what] = pattern.split(":"); return `${what === "change" ? "change" : "read"} ${app === "location" ? "where it is" : app === "timer" ? "timers and alarms" : app === "home" ? "Apple Home accessories" : app === "health" ? "Apple Health data" : app}`; };
+/** What one "Always allow" covers, in words: "Run npm test", "Read example.com". */
+export function RuleWords({ rule: r, state }: { rule: { kind: string; pattern: string }; state: State }) {
+  return <><span className="muted">{RULE_KIND[r.kind] ?? r.kind}</span> <code>{r.kind === "connector"
+    ? `${state.connectors.find((c) => r.pattern.startsWith(c.id + ":"))?.name ?? "?"} · ${r.pattern.slice(r.pattern.indexOf(":") + 1)}`
+    : r.kind === "phone" ? phoneRule(r.pattern) : r.kind === "image" ? "pictures, without asking" : r.kind === "search" ? "the web, without asking" : r.pattern}</code></>;
+}
 const fmt = (ts: number) => new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 type Day = (typeof DAYS)[number];
@@ -977,8 +983,7 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
         {detail.rules.length === 0 && <p className="muted small">Nothing. Every command, site and app tool asks first{bot.auto_review ? " unless Auto Review lets it through" : ""}.</p>}
         {detail.rules.map((r) => (
           <div className="line" key={r.id}>
-            <span><span className="muted">{RULE_KIND[r.kind] ?? r.kind}</span> <code>{r.kind === "connector"
-              ? `${state.connectors.find((c) => r.pattern.startsWith(c.id + ":"))?.name ?? "?"} · ${r.pattern.slice(r.pattern.indexOf(":") + 1)}` : r.kind === "phone" ? phoneRule(r.pattern) : r.kind === "image" ? "pictures, without asking" : r.kind === "search" ? "the web, without asking" : r.pattern}</code></span>
+            <span><RuleWords rule={r} state={state} /></span>
             <button className="link" onClick={() => quiet(call("DELETE", `/api/rules/${r.id}`))}>Remove</button>
           </div>
         ))}

@@ -180,7 +180,6 @@ struct BotDetailsView: View {
 
     private var bot: Bot? { model.bots.first { $0.id == botId } }
     private var extras: BotExtras { model.extras[botId] ?? BotExtras() }
-    private static let ruleKinds = ["connector": "Use", "command": "Run", "site-read": "Read", "site-act": "Click and type on", "phone": "On your iPhone:", "image": "Create", "search": "Search"]
 
     var body: some View {
         ScrollViewReader { proxy in ScrollView {
@@ -432,26 +431,13 @@ struct BotDetailsView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(extras.rules.enumerated()), id: \.element.id) { index, rule in
                         if index > 0 { Hairline() }
-                        line("\(Self.ruleKinds[rule.kind] ?? rule.kind) \(shown(rule))", mono: true, action: "Remove") { await model.call("DELETE", "/rules/\(rule.id)", detailsOf: botId) }
+                        line(rule.words(model.connectors), mono: true, action: "Remove") { await model.call("DELETE", "/rules/\(rule.id)", detailsOf: botId) }
                     }
                 }
                 .card(padding: 0)
             }
         }
     }
-    /// A connector rule is stored as "<connector id>:<tool>"; show the connector's name.
-    private func shown(_ rule: Rule) -> String {
-        if rule.kind == "phone" {
-            let parts = rule.pattern.split(separator: ":").map(String.init), app = parts.first ?? ""
-            return "\(parts.last == "change" ? "change" : "read") \(app == "location" ? "where it is" : app == "timer" ? "timers and alarms" : app == "home" ? "Apple Home accessories" : app)"
-        }
-        if rule.kind == "image" { return "pictures, without asking" }
-        if rule.kind == "search" { return "the web, without asking" }
-        guard rule.kind == "connector", let colon = rule.pattern.firstIndex(of: ":") else { return rule.pattern }
-        let name = model.connectors.first { rule.pattern.hasPrefix($0.id + ":") }?.name ?? "?"
-        return "\(name) · \(rule.pattern[rule.pattern.index(after: colon)...])"
-    }
-
     private var skills: some View {
         DetailSection(title: "Skills", note: "shared by all Bots") {
             if model.skills.isEmpty {

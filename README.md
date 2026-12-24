@@ -1216,7 +1216,7 @@ voice chat act as if that was heard.
 
 Built (December 24): the chat and the windows around it, compared with Grok Bot, ChatGPT and Meta's Muse (DESIGN.md,
 seventeenth pass). The iPhone has Try again and Continue, Send now, Read aloud, the
-starters and Copy on code; **its code is written but has not been built or run yet**. Formulas are drawn on the Mac only.
+starters and Copy on code; **its code up to `98381c4` has been built on the Mac, what came after has not, and none of it has been run yet**. Formulas are drawn on the Mac only.
 - Continue after a stop, beside Try again after an error (both `POST /api/items/:id/retry`); Send now for a waiting message,
   which the Bot takes in between two steps (`POST /api/items/:id/now`). Both are open to a paired phone.
 - Read aloud, the up arrow to edit your last message, starters in an empty chat, a button back to
@@ -1229,7 +1229,11 @@ starters and Copy on code; **its code is written but has not been built or run y
   step the Bots took, every approval with how you answered it, and every routine run (the last 500 of each), with
   filters and a search; a line opens its place in the chat. Meta's Muse keeps such a record, which is where the idea is
   from. On the iPhone, Today shows who is working and what
-  comes next; the Record itself is on the Mac only for now (`GET /api/record`, closed to a phone).
+  comes next, and leads to the Record (`GET /api/record`; what a step printed is never in it).
+- **Allowed**, the third view beside Today and Record: everything your Bots may do without asking, Bot by Bot, with the day
+  you chose "Always allow" and one press to take it back; also which Bots have Auto Review on. Before, it was only under
+  each Bot's Details. Meta says you can review Muse's activity and manage its permissions at any time (ai.meta.com/muse,
+  read as a search summary). The iPhone has it too, under Today; it can take a permission back, never add one (`GET /api/rules`).
 - Drag a Bot in the sidebar to pin it, move it to a section, or hide it (Grok Bot 1.10 hides by dragging). The same
   choices stay in its menu. A very long email is read from its start only, so one mail cannot hold up the server.
 - The daily check-in takes your own words on what to mention, what to skip and how to sound (Grok Bot 1.10 has this).
@@ -1255,7 +1259,7 @@ starters and Copy on code; **its code is written but has not been built or run y
 - For everyone who needs it: your messages sit on a shade of the Bot's colour dark enough for white words (4.5:1), and
   the parts of the window have names for a screen reader. An automatic audit (axe) went from 39 remarks to 2 small ones.
 - Tested in Chromium on Linux with the stand-in model: each of the above by a script and by eye, in both themes and
-  at 620 points wide. The behaviour check passed in full, with new cases for Try again, Continue and Send now. The
-  security check passed 96 cases; the other 12 did not pass on that machine, and the same 12 did not pass there
+  at 620 points wide. The behaviour check passed in full, with new cases for Try again, Continue and Send now, and for Allowed. The
+  security check passed 97 cases; the other 12 did not pass on that machine, and the same 12 did not pass there
   before this work: most need macOS's sandbox, which Linux does not have. **Run it on the Mac before a release.**
 - Not tested: the Mac app window (WebKit), the sound of Read aloud, and Try again or Send now with a real model.

@@ -884,6 +884,8 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   ["vault.delete", "DELETE", /^\/api\/vault\/([\w-]+)$/, (m) => { removeLogin(m[1]); return {}; }],
 
   ["memory.delete", "DELETE", /^\/api\/memory\/([\w-]+)$/, (m) => { run("DELETE FROM memory WHERE id = ?", m[1]); return {}; }],
+  // Everything any Bot may do without asking, newest first, so that it can be looked over and taken back in one place.
+  ["rules.list", "GET", /^\/api\/rules$/, () => ({ rules: all("SELECT r.* FROM rules r JOIN bots b ON b.id = r.bot_id ORDER BY r.ts DESC, r.kind, r.pattern") })],
   ["rules.delete", "DELETE", /^\/api\/rules\/([\w-]+)$/, (m) => { run("DELETE FROM rules WHERE id = ?", m[1]); return {}; }],
   ["skills.delete", "DELETE", /^\/api\/skills\/([\w-]+)$/, (m) => { run("DELETE FROM skills WHERE id = ?", m[1]); return {}; }],
 

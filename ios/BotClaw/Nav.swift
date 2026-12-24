@@ -13,6 +13,8 @@ enum Route: Hashable {
     case group(String)
     /// What waits for you, what ran without you, the latest replies and Pages.
     case today
+    /// Everything the Bots did, and everything they may do without asking.
+    case record, allowed
     /// A Bot's computer: its browser and the workspace.
     case computer(String)
     /// A folder or a file of the workspace, by its path inside it.

@@ -121,6 +121,8 @@ db.exec("CREATE INDEX IF NOT EXISTS items_group ON items (group_id, ts)");
 db.exec("CREATE INDEX IF NOT EXISTS items_ts ON items (ts)"); // the Record reads all Bots together, back in time
 try { db.exec("ALTER TABLE rules ADD COLUMN kind TEXT NOT NULL DEFAULT 'command'"); } catch {}
 try { db.exec("ALTER TABLE bots ADD COLUMN browser INTEGER NOT NULL DEFAULT 0"); } catch {}
+// When "Always allow" was chosen. 0 = before this was kept (2026-12-24).
+try { db.exec("ALTER TABLE rules ADD COLUMN ts INTEGER NOT NULL DEFAULT 0"); } catch {}
 // Where Apple reaches this phone with a notification ("" = it has not asked for any). See push.ts.
 try { db.exec("ALTER TABLE phone_devices ADD COLUMN push_token TEXT NOT NULL DEFAULT ''"); } catch {}
 // "phone" or "mac": another Mac pairs through the same door and opens this Mac's interface in its KodeBots app.

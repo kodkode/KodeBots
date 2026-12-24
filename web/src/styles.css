@@ -963,3 +963,5 @@ textarea::placeholder { text-overflow: ellipsis; } .composer textarea:placeholde
 .record-bar + .muted { margin-top: 18px; }
 .note > .link { align-self: flex-start; }
 .nomodel { overflow-wrap: anywhere; } .nomodel > span { min-width: 0; }
+.allowed { padding: 6px 14px; } .allowed .line { padding: 7px 0; align-items: baseline; } .allowed .line .link { flex: none; }
+.allowed-who { display: flex; }

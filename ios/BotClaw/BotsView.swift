@@ -161,6 +161,8 @@ struct BotsView: View {
                 case .pageVersion(let bot, let page, let id): PageVersionView(botId: bot, pageId: page, versionId: id)
                 case .group(let id): GroupChatView(groupId: id)
                 case .today: TodayView()
+                case .record: RecordView()
+                case .allowed: AllowedView()
                 case .computer(let id): ComputerView(botId: id)
                 case .folder(let path): FolderView(path: path)
                 case .file(let path): FileView(path: path)
@@ -188,7 +190,7 @@ struct BotsView: View {
             }
             #if DEBUG
             // For automated checks: "-openBot <name>" opens that Bot's chat, "-openSettings 1" the settings sheet.
-            // "-openScreen today|library|computer|routine|group|newBot|newGroup|search" opens that screen (for the
+            // "-openScreen today|record|allowed|library|computer|routine|group|newBot|newGroup|search" opens that screen (for the
             // named Bot where it needs one).
             .onChange(of: model.bots.count, initial: true) {
                 let d = UserDefaults.standard
@@ -204,6 +206,8 @@ struct BotsView: View {
                 if nav.path.isEmpty, !model.bots.isEmpty {
                     switch d.string(forKey: "openScreen") ?? "" {
                     case "today": nav.path = [.today]
+                    case "record": nav.path = [.today, .record]
+                    case "allowed": nav.path = [.today, .allowed]
                     case "group": if let group = model.groups.first { nav.path = [.group(group.id)] }
                     case "newBot": newBot = true
                     case "newGroup": newGroup = true

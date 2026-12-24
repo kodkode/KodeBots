@@ -509,6 +509,14 @@ console.log("-- Bot behaviour (mock model)");
           && (await phone("PUT", "/m/api/settings", token, { daily_cap_usd: before.daily_cap_usd })).status === 200
           && (await call("GET", "/api/state")).json.settings.theme === before.theme);
         const login = { username: "phone-check-user", password: "phone-check-password-1" };
+        // What the Bots did and may do: the phone reads both and can take a permission back, but there is no way for it to add one.
+        dbRun("INSERT INTO rules (id, bot_id, kind, pattern, ts) VALUES ('phone-rule', ?, 'command', 'phonecheck', 1)", c);
+        const allowed = await phone("GET", "/m/api/rules", token), record = await phone("GET", `/m/api/record?kind=all&q=&bot=${c}`, token);
+        check("a phone sees the record without what steps printed, and permissions it can only take back", allowed.status === 200 && allowed.text.includes("phonecheck")
+          && record.status === 200 && Array.isArray(JSON.parse(record.text).entries) && !record.text.includes('"output"')
+          && (await phone("POST", "/m/api/rules", token, { bot_id: c, kind: "command", pattern: "rm" })).status === 404
+          && (await phone("GET", "/m/api/rules", undefined)).status === 401 && (await phone("GET", "/m/api/record", undefined)).status === 401
+          && (await phone("DELETE", "/m/api/rules/phone-rule", token)).status === 200 && !(await phone("GET", "/m/api/rules", token)).text.includes("phonecheck"));
         check("a phone cannot save a login to the vault", (await phone("POST", "/m/api/secure-forms/none", token, { ...login, save: true })).status === 403
           && (await phone("POST", "/m/api/secure-forms/none", token, login)).status === 410);
         // A Bot's request to use the iPhone's own apps (calendar, contacts...) is handed to a paired iPhone and to nothing else.
