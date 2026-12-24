@@ -286,7 +286,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     // A phone learns that a connector exists and whether it is connected: not its command, address or sign-in link.
     connectors: all<ConnectorRow>("SELECT * FROM connectors ORDER BY name").map((c) => who.via === "phone"
       ? { id: c.id, name: c.name, description: c.description, kind: c.kind, status: { state: connectorStatus(c.id).state } }
-      : { ...c, args: JSON.parse(c.args), status: connectorStatus(c.id) }),
+      : { ...c, args: JSON.parse(c.args), status: connectorStatus(c.id), bots: all<{ bot_id: string }>("SELECT bot_id FROM bot_connectors WHERE connector_id = ?", c.id).map((b) => b.bot_id) }),
     claudeModels: CLAUDE_MODELS,
     // Where a paired phone can reach this Mac from away, so it need not be paired again to learn it.
     // `limited` tells this interface, opened from another Mac through the same door, to leave out what the door refuses.

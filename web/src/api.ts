@@ -21,6 +21,7 @@ export type Routine = {
 export type Connector = {
   id: string; name: string; description: string; kind: "remote" | "command"; url: string | null; command: string | null; args: string[];
   status: { state: "idle" | "connected" | "needs-sign-in" | "error"; authUrl?: string; error?: string };
+  /** The Bots it is switched on for. Not told to a phone or another Mac. */ bots?: string[];
 };
 export type Template = { name: string; job: string; routine?: { name: string; prompt: string; schedule: any } };
 export type Team = { name: string; group: string; about: string; bots: { name: string; color: string; shape: string; job: string }[] };

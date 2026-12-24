@@ -152,7 +152,15 @@ and team sharing. (This early list is superseded by Status below.)
   half filled in, or where the Bot had scrolled to. The Bot's next step starts on a new, blank tab. Nothing is
   closed while any Bot is working, while the "Take control" window is open, or while a task is being recorded.
 
-## Connecting Gmail, Google Calendar and Slack
+## Connecting apps
+
+"Connect apps" in the sidebar lists them. **Notion, Todoist, Linear and monday.com** need one press: KodeBots registers
+itself with the service, you sign in on the service's own page, and then choose which Bots may use it. Their addresses,
+and that they let an app register itself, are from their own developer pages (December 2026, read as search summaries);
+the whole path has been run against a stand-in (`scripts/sign-in-stand.ts`), **not against the real services yet**.
+Asana was left out because it does not let an app register itself; Canva and Stripe because their pages left it unclear.
+
+### Gmail, Google Calendar and Slack
 
 None is connected out of the box. As of November 2026 each has a hosted MCP server, and all three use
 OAuth sign-in without self-registration, so you need your own OAuth client first:
@@ -163,8 +171,8 @@ OAuth sign-in without self-registration, so you need your own OAuth client first
 | Google Calendar | `https://calendarmcp.googleapis.com/mcp/v1` | The same Google OAuth client |
 | Slack | `https://mcp.slack.com/mcp` | A Slack app's client ID and secret |
 
-Set the client's redirect address to `http://localhost:8787/oauth/callback`. In KodeBots, add a Remote
-connector with the URL, open "Sign-in (OAuth) options" and paste the client ID and secret, then click
+Set the client's redirect address to `http://localhost:8787/oauth/callback`. In KodeBots, press "Set up…" beside the app (or add a
+web address yourself), open "Sign-in (OAuth) options" and paste the client ID and secret, then click
 "Connect and list tools" and follow the sign-in link. This path has not been run against the real services yet.
 
 ## Other limits
@@ -1230,6 +1238,9 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
   filters and a search; a line opens its place in the chat. Meta's Muse keeps such a record, which is where the idea is
   from. On the iPhone, Today shows who is working and what
   comes next, and leads to the Record (`GET /api/record`; what a step printed is never in it).
+- Connect apps: Notion, Todoist, Linear and monday.com connect with one press and a sign-in, as apps do in ChatGPT and Grok;
+  before, every app needed a form filled in. When you come back from signing in it finishes by itself (before, it said
+  "Not connected yet" until you pressed again), and you choose there which Bots may use it. "@" finds these apps too.
 - **Allowed**, the third view beside Today and Record: everything your Bots may do without asking, Bot by Bot, with the day
   you chose "Always allow" and one press to take it back; also which Bots have Auto Review on. Before, it was only under
   each Bot's Details. Meta says you can review Muse's activity and manage its permissions at any time (ai.meta.com/muse,
@@ -1262,4 +1273,7 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
   at 620 points wide. The behaviour check passed in full, with new cases for Try again, Continue and Send now, and for Allowed. The
   security check passed 97 cases; the other 12 did not pass on that machine, and the same 12 did not pass there
   before this work: most need macOS's sandbox, which Linux does not have. **Run it on the Mac before a release.**
+- Connect apps was then checked the same way, start to finish against the stand-in service: one press, sign in, back, a Bot
+  switched on and off, at 420 points wide too. A stand-in for the Mac's Keychain was used for it; with that the security
+  check passed 98 cases and 11 did not. The new windows were also run in WebKit on Linux, which is not the Mac app itself.
 - Not tested: the Mac app window (WebKit), the sound of Read aloud, and Try again or Send now with a real model.

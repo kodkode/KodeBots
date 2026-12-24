@@ -3,6 +3,7 @@
 // Run against a development copy, like security-check.ts:
 //   BOTCLAW_DATA=/some/scratch/dir PORT=8790 node scripts/behaviour-check.ts
 // "--restart-before" leaves a Bot busy with two messages waiting; restart the copy, then "--restart-after" checks them.
+import { signInStand } from "./sign-in-stand.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import http from "node:http";
@@ -321,6 +322,26 @@ const parts: Record<string, (a: string) => Promise<void>> = {
     check("the next part carries on where the last ended", rest.entries[0].id === all.entries[1].id && rest.until === all.until);
     const next = (await call("GET", "/api/today")).json.next;
     check("Today says what runs next", next.some((n: any) => n.id === r && n.at > Date.now() && n.when), next);
+  },
+  "connecting an app that asks you to sign in": async (a) => {
+    const stand = await signInStand();
+    let id = "";
+    try {
+      id = (await call("POST", "/api/connectors", { name: `stand-${Date.now()}`, kind: "remote", url: stand.url })).json.id;
+      if (!id) { console.log("      left out: an app's sign-in is kept with a key from macOS's Keychain, which is not here"); return; }
+      const mine = async () => (await call("GET", "/api/state")).json.connectors.find((c: any) => c.id === id);
+      await call("POST", `/api/connectors/${id}/test`, {});
+      const asks = await mine();
+      check("KodeBots registers itself, and gives the page to sign in at", stand.said.registered === 1 && asks?.status.state === "needs-sign-in" && asks.status.authUrl.startsWith(stand.url.replace("/mcp", "/authorize?")), asks);
+      const page = await (await fetch(asks.status.authUrl)).text(); // the service sends the browser back to KodeBots
+      check("coming back from there finishes it", /Signed in/.test(page) && (await mine()).status.state === "idle", page.slice(0, 300));
+      const tools = (await call("POST", `/api/connectors/${id}/test`, {})).json;
+      check("then its tools are there, without registering again", tools.ok && tools.tools.length === 2 && (await mine()).status.state === "connected" && stand.said.registered === 1, tools);
+      await call("PUT", `/api/bots/${a}/connectors`, { ids: [id] });
+      check("the list says which Bots may use it", (await mine()).bots.join() === a, (await mine()).bots);
+      const again = await (await fetch(asks.status.authUrl)).text();
+      check("the same sign-in link does not work twice", !/<h1>Signed in|<title>Signed in/.test(again) && /not valid any more/.test(again), again.slice(0, 300));
+    } finally { if (id) await call("DELETE", `/api/connectors/${id}`); await stand.close(); }
   },
   "what is allowed without asking": async (a) => {
     const mine = async () => (await call("GET", "/api/rules")).json.rules.filter((r: any) => r.bot_id === a);

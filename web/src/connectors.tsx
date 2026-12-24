@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Connector, type State } from "./api.ts";
-import { AppTile, Modal } from "./ui.tsx";
+import { AppTile, Avatar, Modal } from "./ui.tsx";
 import { sure } from "./ask-box.tsx";
 
 type Pair = { name: string; value: string };
@@ -25,47 +25,85 @@ function Pairs({ label, hint, pairs, set, namePh }: { label: string; hint: strin
   );
 }
 
-function Row({ c, refresh }: { c: Connector; refresh: () => Promise<void> }) {
+/** The page a service names for signing in. Only a web page is ever opened. */
+const signInPage = (url?: string) => { try { return ["https:", "http:"].includes(new URL(url ?? "").protocol) ? url : undefined; } catch { return undefined; } };
+
+function Row({ c, state, refresh, fresh }: { c: Connector; state: State; refresh: () => Promise<void>; /** Just added here with Connect. */ fresh: boolean }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
+  const [err, setErr] = useState("");
   const [label, cls] = STATUS[c.status.state];
+  const title = FEATURED.find((a) => a.url === c.url)?.title ?? c.name, page = c.status.state === "needs-sign-in" ? signInPage(c.status.authUrl) : undefined;
   const test = async () => {
-    setBusy(true);
+    setBusy(true); setErr("");
     try { setResult(await api("POST", `/api/connectors/${c.id}/test`, {})); } catch (e: any) { setResult({ ok: false, error: e.message }); }
     await refresh();
     setBusy(false);
   };
+  // Signed in, in the browser: finish connecting here, without another press.
+  const was = useRef(c.status.state);
+  useEffect(() => {
+    const before = was.current;
+    was.current = c.status.state;
+    if (before === "needs-sign-in" && c.status.state === "idle") void test();
+  }, [c.status.state]); // eslint-disable-line
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (fresh) { box.current?.scrollIntoView({ block: "center", behavior: "smooth" }); void test(); } }, []); // eslint-disable-line
+  const on = new Set(c.bots ?? []);
+  const give = (id: string) => {
+    const ids = state.connectors.filter((x) => (x.id === c.id ? !on.has(id) : x.bots?.includes(id))).map((x) => x.id);
+    setErr("");
+    api("PUT", `/api/bots/${id}/connectors`, { ids }).then(refresh).catch((e) => setErr(e.message));
+  };
   return (
-    <div className="card">
-      <div className="row between">
-        <span><strong>{c.name}</strong> <span className="muted small">{c.kind === "remote" ? c.url : [c.command, ...c.args].join(" ")}</span></span>
-        <span className={"pill " + cls}>{label}</span>
+    <div className="card app-card" ref={box}>
+      <div className="catalog-row">
+        <AppTile name={title} />
+        <span className="catalog-text"><strong>{title}</strong><span className="muted small clamp1">{c.kind === "remote" ? c.url : [c.command, ...c.args].join(" ")}</span></span>
+        <span className={"pill " + (busy ? "" : cls)}>{busy ? "Connecting…" : label}</span>
       </div>
       {c.description && <p className="small" style={{ margin: 0 }}>{c.description}</p>}
-      {c.status.state === "needs-sign-in" && c.status.authUrl && (
-        <p className="note">This service wants you to sign in. <a href={c.status.authUrl} target="_blank" rel="noreferrer">Open the sign-in page</a>, then come back here.</p>
-      )}
-      {result && !result.ok && c.status.state !== "needs-sign-in" && <p className="error small">{result.error}</p>}
-      {result?.ok && (
-        <div className="toollist">
-          {result.tools.length} tool{result.tools.length === 1 ? "" : "s"}:
-          {result.tools.map((t: any) => <div key={t.name}><code>{t.name}</code> <span className="muted">{t.description}</span></div>)}
+      {page && !busy && (
+        <div className="app-signin">
+          <a className="button primary" href={page} target="_blank" rel="noreferrer">Sign in to {title}</a>
+          <span className="muted small">Its page opens in your browser. When you are done there, this finishes by itself.</span>
         </div>
       )}
+      {result && !result.ok && c.status.state !== "needs-sign-in" && <p className="error small">{result.error}</p>}
+      {c.status.state === "connected" && state.bots.length > 0 && (
+        <div className="app-bots" role="group" aria-label={`Bots that may use ${title}`}>
+          <span className="muted small">{on.size ? "Bots that may use it:" : "No Bot may use it yet. Choose who may:"}</span>
+          <div className="chips pick">
+            {state.bots.map((b) => <button key={b.id} type="button" className={"chip" + (on.has(b.id) ? " on" : "")} aria-pressed={on.has(b.id)} onClick={() => give(b.id)}><Avatar bot={b} size={16} /><span dir="auto">{b.name.trim()}</span></button>)}
+          </div>
+        </div>
+      )}
+      {err && <p className="error small">{err}</p>}
+      {result?.ok && (
+        <details className="toollist">
+          <summary className="muted small">What it can do: {result.tools.length} tool{result.tools.length === 1 ? "" : "s"}</summary>
+          {result.tools.map((t: any) => <div key={t.name}><code>{t.name}</code> <span className="muted">{t.description}</span></div>)}
+        </details>
+      )}
       <div className="row">
-        <button disabled={busy} onClick={test}>{busy ? "Connecting…" : "Connect and list tools"}</button>
-        <button onClick={() => void sure(`Remove ${c.name}?`, { text: "Its saved secrets and your always-allow answers for it are deleted.", yes: "Remove", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/connectors/${c.id}`).then(refresh); })}>Remove</button>
+        {!page && <button disabled={busy} onClick={test}>{busy ? "Connecting…" : c.status.state === "connected" ? "Check again" : "Connect"}</button>}
+        <button onClick={() => void sure(`Remove ${title}?`, { text: "Its saved secrets and your always-allow answers for it are deleted.", yes: "Remove", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/connectors/${c.id}`).then(refresh, (e) => setErr(e.message)); })}>Remove</button>
       </div>
     </div>
   );
 }
 
-// Hosted connectors known to exist (looked up November 2026). All three sign in with OAuth and need a
-// client ID you register with the service; "Add" fills in the address and opens the sign-in options.
-export const FEATURED = [
-  { name: "gmail", title: "Gmail", description: "Search, read, draft and manage email.", url: "https://gmailmcp.googleapis.com/mcp/v1", color: "#d5534a" },
-  { name: "google-calendar", title: "Google Calendar", description: "Search events and schedule meetings.", url: "https://calendarmcp.googleapis.com/mcp/v1", color: "#5f8df0" },
-  { name: "slack", title: "Slack", description: "Search and read channels, send messages.", url: "https://mcp.slack.com/mcp", color: "#8b5cf6" },
+// Hosted connectors, each address read on the service's own pages. The first four (December 2026) let KodeBots register
+// itself, so signing in is all there is to do. The last three (November 2026) need a client ID you make with the
+// service: "Set up" fills in the address and opens the sign-in options.
+export const FEATURED: { name: string; title: string; description: string; url: string; /** Signing in is enough. */ easy?: boolean }[] = [
+  { name: "notion", title: "Notion", description: "Search, read and write your pages.", url: "https://mcp.notion.com/mcp", easy: true },
+  { name: "todoist", title: "Todoist", description: "Find, add and check off tasks.", url: "https://ai.todoist.net/mcp", easy: true },
+  { name: "linear", title: "Linear", description: "Find, create and update issues.", url: "https://mcp.linear.app/mcp", easy: true },
+  { name: "monday", title: "monday.com", description: "Boards and items. An admin may have to allow it.", url: "https://mcp.monday.com/mcp", easy: true },
+  { name: "gmail", title: "Gmail", description: "Search, read, draft and manage email.", url: "https://gmailmcp.googleapis.com/mcp/v1" },
+  { name: "google-calendar", title: "Google Calendar", description: "Search events and schedule meetings.", url: "https://calendarmcp.googleapis.com/mcp/v1" },
+  { name: "slack", title: "Slack", description: "Search and read channels, send messages.", url: "https://mcp.slack.com/mcp" },
 ];
 
 export function Connectors({ state, refresh, close, start }: { state: State; refresh: () => Promise<void>; close: () => void; /** Opened for this app (its name in FEATURED): its form is filled in already. */ start?: string | null }) {
@@ -83,31 +121,42 @@ export function Connectors({ state, refresh, close, start }: { state: State; ref
     setOauthOpen(true);
     requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
-  useEffect(() => { const a = FEATURED.find((x) => x.name === start); if (a) prefill(a); }, []); // eslint-disable-line
+  const [adding, setAdding] = useState("");
+  const [fresh, setFresh] = useState(""); // the id of the one just added with Connect: it goes on to sign in by itself
+  const [listErr, setListErr] = useState("");
+  const connect = async (a: typeof FEATURED[number]) => {
+    setAdding(a.name); setListErr("");
+    try {
+      const { id } = await api("POST", "/api/connectors", { name: a.name, description: a.description, kind: "remote", url: a.url });
+      setFresh(id);
+      await refresh();
+    } catch (e: any) { setListErr(e.message); } finally { setAdding(""); }
+  };
+  // Asked for by name (from "@" in a message): one that needs a client ID has its form filled in, another has its button in reach.
+  const wanted = useRef<HTMLButtonElement>(null);
+  useEffect(() => { const a = FEATURED.find((x) => x.name === start); if (a && !a.easy) prefill(a); else wanted.current?.focus(); }, []); // eslint-disable-line
   const installed = new Set(state.connectors.map((c) => c.url));
 
   return (
     <Modal title="Connect apps" wide onClose={close}>
-        <p className="muted small">
-          A connector links Bots to an app or service through an MCP server, the standard most services publish.
-          After adding one, switch it on for each Bot that should use it under that Bot’s Details. Every call a Bot makes shows you an approval card.
-        </p>
-        {state.connectors.length === 0 && <p className="muted small">No connectors yet.</p>}
-        {state.connectors.map((c) => <Row key={c.id} c={c} refresh={refresh} />)}
+        <p className="muted small">Your Bots can work in the apps you use. Connect one, then choose which Bots may use it. What they do there asks you first, except what you always allow or Auto Review lets through.</p>
+        {state.connectors.map((c) => <Row key={c.id} c={c} state={state} refresh={refresh} fresh={c.id === fresh} />)}
 
-        <div className="field-label">Featured</div>
+        <div className="field-label">Apps</div>
         <div className="catalog">
           {FEATURED.map((a) => (
             <div className="catalog-row" key={a.name}>
               <AppTile name={a.title} />
-              <span className="catalog-text"><strong>{a.title}</strong><span className="muted small clamp1">{a.description}</span></span>
-              <button className="pill" disabled={installed.has(a.url)} onClick={() => prefill(a)}>{installed.has(a.url) ? "Added" : "Add"}</button>
+              <span className="catalog-text"><strong>{a.title}</strong><span className="muted small clamp1" title={a.description}>{a.description}</span></span>
+              <button className="pill" ref={a.name === start ? wanted : undefined} disabled={installed.has(a.url) || !!adding} onClick={() => (a.easy ? void connect(a) : prefill(a))} aria-label={`${a.easy ? "Connect" : "Set up"} ${a.title}`}>
+                {installed.has(a.url) ? "Added" : adding === a.name ? "Adding…" : a.easy ? "Connect" : "Set up…"}</button>
             </div>
           ))}
         </div>
-        <p className="muted small">These need a client ID and secret from the service (a Google Cloud OAuth client, or a Slack app). Any other MCP server can be added below.</p>
+        {listErr && <p className="error small">{listErr}</p>}
+        <p className="muted small">Gmail, Google Calendar and Slack first need a client ID you make with Google or Slack. Any other service with an MCP server, the standard most of them publish, can be added below.</p>
 
-        <h3>Add a connector</h3>
+        <h3>Add another</h3>
         <form className="form" ref={formRef} onSubmit={async (e) => {
           e.preventDefault();
           setErr("");
@@ -123,8 +172,8 @@ export function Connectors({ state, refresh, close, start }: { state: State; ref
           } catch (e: any) { setErr(e.message); }
         }}>
           <div className="seg">
-            <button type="button" className={f.kind === "remote" ? "active" : ""} onClick={() => set({ kind: "remote" })}>Remote (a URL)</button>
-            <button type="button" className={f.kind === "command" ? "active" : ""} onClick={() => set({ kind: "command" })}>Command (runs on this Mac)</button>
+            <button type="button" className={f.kind === "remote" ? "active" : ""} onClick={() => set({ kind: "remote" })}>Web address</button>
+            <button type="button" className={f.kind === "command" ? "active" : ""} onClick={() => set({ kind: "command" })}>Program on this Mac</button>
           </div>
           <div className="two">
             <label>Name<input value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="gmail" required /></label>
@@ -141,7 +190,7 @@ export function Connectors({ state, refresh, close, start }: { state: State; ref
                   <label>Client ID<input value={f.client_id} onChange={(e) => set({ client_id: e.target.value })} /></label>
                   <label>Client secret<input type="password" autoComplete="off" value={f.client_secret} onChange={(e) => set({ client_secret: e.target.value })} /></label>
                 </div>
-                <p className="muted small">If the service asks for a redirect address, use <code>http://localhost:8787/oauth/callback</code>.</p>
+                <p className="muted small">If the service asks for a redirect address, use <code>{`http://localhost:${location.port || 8787}/oauth/callback`}</code>.</p>
               </details>
             </>
           ) : (
@@ -155,7 +204,7 @@ export function Connectors({ state, refresh, close, start }: { state: State; ref
           {err && <p className="error">{err}</p>}
           <div className="row end">
             <button type="button" onClick={close}>Done</button>
-            <button className="primary">Add connector</button>
+            <button className="primary">Add</button>
           </div>
         </form>
     </Modal>

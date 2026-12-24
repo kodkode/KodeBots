@@ -431,6 +431,10 @@ were not seen, so the behaviour is theirs and every look is ours.
 - **What does not fit** is cut or broken on purpose: a name beside something else ends in "…" at its own end (a Hebrew
   name at its left), words in a card break anywhere, a wide table or a line of code scrolls in its own box. Nothing pushes
   a button out of the window.
+- **Connect apps** starts with the apps, not with a form. "Connect" where signing in is enough, "Set up…" where a client ID
+  is needed first. A connected app is a card: its state, one main action ("Sign in to Notion"), the Bots that may use it as
+  chips, and what it can do folded away. The form for anything else comes last.
+- Long Bot names in Record and Allowed wrap instead of running off a narrow window.
 - **Your bubble** in the light theme is the Bot's colour, darkened just enough for white words to reach 4.5:1 (blue
   1285ff becomes 0c73e0). The face and the Send button keep the colour itself.
 - **Right-to-left**: a list, a quote and a one-line preview each take the side of their own words.
