@@ -217,7 +217,19 @@ export const Md = memo(function Md({ children, filters, onButton }: {
   const components = useMemo(() => mdComponents(!!filters, onButton ? (b) => press.current?.(b) : undefined), [filters, !!onButton]);
   return <Markdown remarkPlugins={PLUGINS} components={components}>{markMath(children)}</Markdown>;
 });
-const PLUGINS = [remarkGfm];
+/** Models like to open with "###". On screen that is only a size, but a screen reader announces a level, so the levels in one text are
+ *  told to it as they really nest: the largest heading used comes first, right under the chat's or Page's own title, and none is skipped. */
+const headingLevels = () => (tree: any) => {
+  const found: any[] = [], walk = (n: any) => { if (n.type === "heading") found.push(n); n.children?.forEach(walk); };
+  walk(tree);
+  const above: number[] = []; // the sizes the current heading sits under
+  for (const h of found) {
+    while (above.length && above.at(-1)! >= h.depth) above.pop();
+    above.push(h.depth);
+    h.data = { ...h.data, hProperties: { ...h.data?.hProperties, ariaLevel: above.length + 1 } };
+  }
+};
+const PLUGINS = [remarkGfm, headingLevels];
 /** The hint in a message box. A long name is cut here, by its own words: the box would cut a Hebrew one at its beginning. */
 export const messageHint = (name: string) => { const c = [...name.trim()]; return `Message \u2068${c.length > 24 ? c.slice(0, 23).join("").trim() + "…" : c.join("")}\u2069`; };
 /** The words inside a piece of parsed Markdown. */
