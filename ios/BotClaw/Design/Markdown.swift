@@ -125,10 +125,7 @@ struct MarkdownText: View {
                     }
                     .padding(.leading, CGFloat(block.indent) * 16)
                 case .code:
-                    Text(block.text).font(.mono)
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.side, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    CodeBlock(text: block.text, language: block.language)
                 case .quote:
                     Text(block.text).foregroundStyle(Theme.muted)
                         .padding(.leading, 10)
@@ -168,6 +165,8 @@ struct MarkdownText: View {
         /// Which way its words read, set once when the text is parsed. Code always reads from the left; a table,
         /// a line and a block with no letters in it go the way of the text around them.
         var direction: LayoutDirection?
+        /// For code: what was written after its opening marks ("swift").
+        var language = ""
     }
 
     static func parse(_ source: String) -> [Block] {
@@ -211,11 +210,12 @@ struct MarkdownText: View {
             var lists = 0
             var item: (identity: Int, ordinal: Int)?
             var ordered = false, sawListKind = false
+            var language = ""
             // Components run from the innermost block outwards.
             for component in intent.components {
                 switch component.kind {
                 case .header(let level): kind = .heading(level)
-                case .codeBlock: kind = .code
+                case .codeBlock(let hint): kind = .code; language = hint ?? ""
                 case .blockQuote: if case .paragraph = kind { kind = .quote }
                 case .thematicBreak: kind = .rule
                 case .listItem(let ordinal): if item == nil { item = (component.identity, ordinal) }
@@ -224,7 +224,7 @@ struct MarkdownText: View {
                 default: break
                 }
             }
-            var block = Block(id: blocks.count, kind: kind, text: piece, indent: max(0, lists - 1))
+            var block = Block(id: blocks.count, kind: kind, text: piece, indent: max(0, lists - 1), language: language)
             if let item, case .paragraph = kind {
                 // Only the first paragraph of a list item carries its number or bullet.
                 if lastListItem != item.identity {
@@ -276,6 +276,41 @@ struct MarkdownText: View {
         }
         guard let table, let row, let column else { return nil }
         return (table, row, column, alignments)
+    }
+}
+
+/// Code in an answer: its language and a Copy button, and lines that scroll sideways instead of breaking.
+private struct CodeBlock: View {
+    let text: AttributedString
+    let language: String
+    @State private var copied = false
+
+    private static let names = ["js": "JavaScript", "javascript": "JavaScript", "ts": "TypeScript", "typescript": "TypeScript", "tsx": "TSX", "jsx": "JSX", "py": "Python", "python": "Python",
+                                "sh": "Shell", "bash": "Shell", "zsh": "Shell", "shell": "Shell", "console": "Shell", "json": "JSON", "yaml": "YAML", "yml": "YAML", "html": "HTML", "css": "CSS", "sql": "SQL",
+                                "xml": "XML", "csv": "CSV", "md": "Markdown", "markdown": "Markdown", "text": "Text", "txt": "Text", "": "Code"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(Self.names[language.lowercased()] ?? language.capitalized).font(.tiny).foregroundStyle(Theme.muted).lineLimit(1)
+                Spacer(minLength: 8)
+                Button {
+                    UIPasteboard.general.string = String(text.characters); Haptics.tap(); copied = true
+                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc").font(.tiny).foregroundStyle(Theme.muted)
+                        .padding(.vertical, 8).padding(.leading, 12).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel(copied ? "Copied" : "Copy this code")
+            }
+            .padding(.horizontal, 12)
+            Rectangle().fill(Theme.line).frame(height: 0.5)
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(text).font(.mono).fixedSize().padding(.horizontal, 12).padding(.vertical, 10)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.side, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

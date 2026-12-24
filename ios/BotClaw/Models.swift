@@ -172,6 +172,10 @@ struct ChatItem: Identifiable, Hashable {
     /// Your message, written while the Bot worked: `waiting` for its turn, or `unsent` when the work was stopped before it.
     var waiting = false
     var unsent = false
+    /// A waiting message the Bot takes in after the step it is on, without waiting for the rest ("Send now").
+    var soon = false
+    /// On an error or a stop: the run can be picked up from the last step it finished.
+    var again = false
     /// No Bot has read it, so it can still be taken back.
     var notRead: Bool { waiting || unsent }
 }
@@ -220,7 +224,7 @@ extension ChatItem: Decodable {
     }
     enum DataKeys: String, CodingKey {
         case text, origin, routineName, started, from, to, via, tool, summary, status, title, reason, warning, site, output, outputTruncated, files, pics, reaction, replyTo, voice
-        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links, macOnly, waiting, unsent
+        case options, answer, name, prompt, scheduleText, why, path, size, note, seconds, lines, draft, edited, app, rule, connector, links, macOnly, waiting, unsent, soon, again
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -254,7 +258,8 @@ extension ChatItem: Decodable {
         edited = d.flag(.edited)
         macOnly = d.flag(.macOnly)
         canAlways = d.contains(.rule)
-        waiting = d.flag(.waiting); unsent = d.flag(.unsent)
+        waiting = d.flag(.waiting); unsent = d.flag(.unsent); soon = d.flag(.soon)
+        again = string(.again) != nil
     }
 }
 

@@ -137,8 +137,16 @@ struct ChatView: View {
                                 Text(model.items[botId] == nil ? "This conversation will show as soon as your Mac is reachable."
                                      : "Give \(bot.name) one job: what you want back, where to look, and when to check with you.")
                                     .font(.reading).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                                if model.items[botId] != nil {
+                                    Starters(browser: bot.browser) { text in
+                                        Haptics.tap()
+                                        // Whatever is being written already stays.
+                                        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = text }
+                                    }
+                                    .padding(.top, 10)
+                                }
                             }
-                            .frame(maxWidth: .infinity).padding(.top, 90).padding(.horizontal, 30)
+                            .frame(maxWidth: .infinity).padding(.top, typing ? 24 : 70).padding(.horizontal, 12)
                         }
                         ForEach(rows) { row in
                             switch row {
@@ -146,7 +154,7 @@ struct ChatView: View {
                                 Text(stampText(ts)).font(.tiny).foregroundStyle(Theme.muted)
                                     .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 2)
                             case .entry(.item(let item)):
-                                VStack(alignment: .leading, spacing: 8) { ItemRow(item: item, bot: bot) }
+                                VStack(alignment: .leading, spacing: 8) { ItemRow(item: item, bot: bot, last: item.id == items.last?.id) }
                                     .modifier(Arriving(id: item.id, mine: item.kind == "user"))
                                     .id(item.id)
                             case .entry(.steps(let steps)):
@@ -274,6 +282,7 @@ struct ChatView: View {
         .environment(\.mineTint, bot?.color)
         .environment(\.replyAction, { item in replyTo = item })
         .environment(\.selectAction, { item in selecting = item })
+        .environment(\.editAction, { item in Prefill.put(item.text ?? "", into: botId, add: true) })
         .sheet(item: $selecting) { item in SelectTextSheet(text: item.text ?? "", botId: botId) }
         // A shortcut opened this chat to dictate: start once the chat is on screen.
         .onReceive(Launch.shared.$action) { action in
@@ -314,7 +323,7 @@ struct ChatView: View {
         .botDialogs(dialogs, onDeleted: { nav.home() })
         .onChange(of: dictation.problem) { if let problem = dictation.problem { model.error = problem; dictation.problem = nil } }
         .onAppear { model.showing = botId }
-        .onDisappear { dictation.stop(); if model.showing == botId { model.showing = nil } }
+        .onDisappear { dictation.stop(); MemoAudio.shared.stop(); if model.showing == botId { model.showing = nil } }
     }
 }
 
@@ -491,6 +500,11 @@ private struct SelectAction: EnvironmentKey { static let defaultValue: ((ChatIte
 extension EnvironmentValues {
     var selectAction: ((ChatItem) -> Void)? { get { self[SelectAction.self] } set { self[SelectAction.self] = newValue } }
 }
+/// Where "Edit and send again" in the menu of your own message puts its words: set in a Bot's own chat.
+private struct EditAction: EnvironmentKey { static let defaultValue: ((ChatItem) -> Void)? = nil }
+extension EnvironmentValues {
+    var editAction: ((ChatItem) -> Void)? { get { self[EditAction.self] } set { self[EditAction.self] = newValue } }
+}
 let reactions = ["👍", "❤️", "😂", "😮", "🙏", "👎"]
 
 struct Bubble<Content: View>: View {
@@ -503,6 +517,7 @@ struct Bubble<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.replyAction) private var reply
     @Environment(\.selectAction) private var select
+    @Environment(\.editAction) private var edit
     var body: some View {
         // In a Bot's own chat, yours is in that Bot's colour, in the light theme and the dark one. A colour so
         // dark that it would vanish on the dark page keeps the grey bubble there.
@@ -522,6 +537,8 @@ struct Bubble<Content: View>: View {
                     } label: { Label("React", systemImage: "face.smiling") } }
                     if let reply, !item.notRead { Button { reply(item) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") } }
                     if let text = item.text, !text.isEmpty {
+                        if mine, let edit { Button { edit(item) } label: { Label("Edit and send again", systemImage: "pencil") } }
+                        if item.kind == "assistant" { Button { MemoAudio.shared.play(text, id: item.id) } label: { Label("Read aloud", systemImage: "speaker.wave.2") } }
                         Button { UIPasteboard.general.string = text; model.confirm("Copied") } label: { Label("Copy", systemImage: "doc.on.doc") }
                         if let select { Button { select(item) } label: { Label("Select text", systemImage: "text.cursor") } }
                     }
@@ -569,6 +586,8 @@ struct ItemRow: View {
     @EnvironmentObject private var model: AppModel
     let item: ChatItem
     let bot: Bot?
+    /// Nothing came after it, so a run that failed or was stopped here can be picked up.
+    var last = false
 
     var body: some View {
         switch item.kind {
@@ -607,10 +626,11 @@ struct ItemRow: View {
         case "assistant":
             Bubble(mine: false, item: item) {
                 VStack(alignment: .leading, spacing: 8) {
-                    if item.voice { MemoPlayer(text: item.text ?? "") }
+                    if item.voice { MemoPlayer(id: item.id, text: item.text ?? "") }
                     MarkdownText(item.text ?? "")
                 }
             }
+            if !item.voice { StopReading(id: item.id) }
             if !item.pics.isEmpty { PictureStrip(paths: item.pics) }
             if !item.links.isEmpty { LinkStrip(links: item.links, botId: item.botId) }
         case "handoff":
@@ -651,12 +671,80 @@ struct ItemRow: View {
             }
         case "divider":
             Text(item.text ?? "").font(.tiny).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 4)
+            if last, item.again { AgainButton(item: item, word: "Continue").frame(maxWidth: .infinity) }
         case "error":
-            Text(item.text ?? "").font(.reading).foregroundStyle(Theme.danger)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(item.text ?? "").font(.reading).foregroundStyle(Theme.danger)
+                if last, item.again { AgainButton(item: item, word: "Try again") }
+            }
                 .padding(.horizontal, 16).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.danger.opacity(0.09), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         default:
             EmptyView()
+        }
+    }
+}
+
+/// Under an error or a stop, while nothing has come after it: the Bot carries on from the last step it finished.
+struct AgainButton: View {
+    @EnvironmentObject private var model: AppModel
+    let item: ChatItem
+    let word: String
+    @State private var busy = false
+
+    var body: some View {
+        Button {
+            busy = true; Haptics.tap()
+            Task { await model.call("POST", "/items/\(item.id)/again"); busy = false }
+        } label: { Label(word, systemImage: "arrow.clockwise") }
+            .buttonStyle(PillButtonStyle()).disabled(busy)
+            .accessibilityHint("Carries on from the last finished step. Nothing is sent or done twice.")
+    }
+}
+
+/// Four ways to begin, in a chat with nothing in it. A tap puts the words in the message field; it never sends.
+struct Starters: View {
+    let browser: Bool
+    let pick: (String) -> Void
+    private static let all: [(symbol: String, name: String, text: String, browser: Bool)] = [
+        ("sun.max", "Plan my day", "Help me plan today. Ask me what is on my plate, then give me a short plan in order.", false),
+        ("magnifyingglass", "Look something up", "Find the best options for … Compare the top three in a table, with links, and say which one you would pick.", true),
+        ("pencil", "Draft something", "Draft a message to … about … Keep it short and friendly, and show it to me first.", false),
+        ("clock", "Do it every week", "Every Monday at 9:00, …", false),
+        ("doc", "Work through a file", "I've attached a file. Sum it up in five points and list what needs doing, by when.", false),
+    ]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(Self.all.filter { browser || !$0.browser }.prefix(4), id: \.name) { s in
+                Button { pick(s.text) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: s.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(s.name).font(.system(.subheadline, weight: .medium)).foregroundStyle(Theme.text)
+                            Text(s.text).font(.small).foregroundStyle(Theme.muted).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(Theme.bubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityHint("Puts this in the message field")
+            }
+        }
+    }
+}
+
+/// Under the answer being read aloud: the way to stop it.
+struct StopReading: View {
+    let id: String
+    @ObservedObject private var audio = MemoAudio.shared
+    var body: some View {
+        if audio.reading == id {
+            Button { audio.stop() } label: { Label("Stop reading", systemImage: "stop.fill") }
+                .buttonStyle(PillButtonStyle(kind: .quiet)).transition(.opacity)
         }
     }
 }
@@ -670,8 +758,10 @@ struct NotReadRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(item.waiting ? "Waiting for \(botName) to finish" : "Not sent").foregroundStyle(Theme.muted).lineLimit(1)
+            Text(item.soon ? "Next: after this step" : item.waiting ? "Waiting for \(botName)" : "Not sent").foregroundStyle(Theme.muted).lineLimit(1)
             if item.unsent { action("Send", "POST", "/items/\(item.id)/send") }
+            // Taken in between two steps of what the Bot is doing now, instead of after all of it.
+            if item.waiting, !item.soon { action("Send now", "POST", "/items/\(item.id)/now") }
             action("Remove", "DELETE", "/items/\(item.id)")
         }
         .font(.small).padding(.trailing, 6)
@@ -995,19 +1085,21 @@ struct ReplyingBar: View {
 
 /// A voice memo from a Bot: tap to hear its words read by this phone's own voice. Nothing is recorded.
 struct MemoPlayer: View {
+    let id: String
     let text: String
-    @StateObject private var audio = MemoAudio()
+    @ObservedObject private var audio = MemoAudio.shared
+    private var on: Bool { audio.reading == id }
 
     var body: some View {
         Button {
-            if audio.state == .idle { audio.play(text) } else { audio.stop() }
+            if on { audio.stop() } else { audio.play(text, id: id) }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: audio.state == .idle ? "play.fill" : "stop.fill").font(.system(size: 12, weight: .bold))
+                Image(systemName: on ? "stop.fill" : "play.fill").font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.bg).frame(width: 30, height: 30).background(Theme.text, in: Circle())
                 HStack(spacing: 2) {
                     ForEach(0..<20, id: \.self) { i in
-                        Capsule().frame(width: 2.5, height: CGFloat(4 + (i * 7) % 11)).opacity(audio.state == .playing ? 0.9 : 0.45)
+                        Capsule().frame(width: 2.5, height: CGFloat(4 + (i * 7) % 11)).opacity(on ? 0.9 : 0.45)
                     }
                 }
                 Text("Voice memo · 0:\(String(format: "%02d", max(2, text.split(separator: " ").count * 10 / 26)))")
@@ -1015,18 +1107,25 @@ struct MemoPlayer: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(audio.state == .idle ? "Play voice memo" : "Stop voice memo")
-        .onDisappear { audio.stop() }
+        .accessibilityLabel(on ? "Stop voice memo" : "Play voice memo")
+        .onDisappear { if on { audio.stop() } }
     }
 }
 
+/// Reads voice memos, and any answer with "Read aloud", with this phone's own voice. One thing at a time: starting
+/// another stops the first.
 @MainActor
 final class MemoAudio: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
-    enum State { case idle, playing }
-    @Published var state = State.idle
+    static let shared = MemoAudio()
+    /// The message being read, if any.
+    @Published private(set) var reading: String?
+    private var current: AVSpeechUtterance?
     private let speaker = AVSpeechSynthesizer()
 
-    func play(_ text: String) {
+    func play(_ markdown: String, id: String) {
+        stop()
+        let text = Self.spoken(markdown)
+        guard !text.isEmpty else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
         let words = AVSpeechUtterance(string: text)
@@ -1035,13 +1134,31 @@ final class MemoAudio: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         NSLog("memo voice: %@", words.voice?.identifier ?? "none")
         #endif
         speaker.delegate = self
+        current = words
         speaker.speak(words)
-        state = .playing
+        reading = id
     }
 
     func stop() {
         if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
-        state = .idle
+        if reading != nil { reading = nil; current = nil; release() }
+    }
+
+    /// Hands the sound back, so music that was paused for the reading can go on.
+    private func release() { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+
+    /// Markdown as it would be said (as in web/src/speech.ts): no signs, code named rather than spelled out, links by their words.
+    static func spoken(_ text: String) -> String {
+        let steps: [(String, String)] = [
+            (#"```[\s\S]*?(```|$)"#, "\n(A block of code.)\n"),
+            (#"(?m)^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$"#, ""),
+            (#"!?\[([^\]]*)\]\([^)\s]*\)"#, "$1"),
+            (#"https?://(?:www\.)?([^\s/)]+)\S*"#, "$1"),
+            (#"(?m)^[ \t]*(?:[-*+]|#{1,6}|>+)[ \t]+"#, ""),
+            (#"[*`~]+"#, ""),
+            (#"[ \t]*\|[ \t]*"#, ", "),
+        ]
+        return steps.reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .regularExpression) }.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The most natural voice installed on this phone for the language the text is written in. Asking for a voice by
@@ -1064,6 +1181,8 @@ final class MemoAudio: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.state = .idle }
+        let ended = ObjectIdentifier(utterance)
+        // One that was replaced ends too; only the one being read now clears the button.
+        Task { @MainActor in if let current = self.current, ObjectIdentifier(current) == ended { self.reading = nil; self.current = nil; self.release() } }
     }
 }
