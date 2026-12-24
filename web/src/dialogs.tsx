@@ -301,7 +301,7 @@ export function SettingsDialog({ state, refresh, onClose, onError, openBot, at =
     <Modal title="Settings" wide tall onClose={onClose}>
       <div className="settings">
         <nav aria-label="Settings">
-          {panes.map((p) => <button key={p} className={pane === p ? "active" : ""} onClick={() => setPane(p)}>{p}</button>)}
+          {panes.map((p) => <button key={p} aria-current={pane === p ? "page" : undefined} className={pane === p ? "active" : ""} onClick={() => setPane(p)}>{p}</button>)}
           {state.limited && <p className="muted small door-note">These are the Bots on another Mac. Keys, saved logins, channels, phones, backups and the Bots' computer are set up on that Mac.</p>}
         </nav>
         <div className="settings-body">
@@ -324,8 +324,13 @@ const ZONES: string[] = (() => { try { return (Intl as any).supportedValuesOf("t
 /** Spell checking in the message boxes follows the setting. It is this window's own, like the theme through the door. */
 export function applySpellcheck() { document.documentElement.dataset.spell = localStorage.getItem("botclaw.spellcheck") === "off" ? "off" : "on"; }
 
-function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
-  return <div className="seg">{options.map(([v, label]) => <button key={v} type="button" className={value === v ? "active" : ""} onClick={() => onChange(v)}>{label}</button>)}</div>;
+/** What a settings page is for, in a line or two; the rest of it opens. */
+function About({ children, more }: { children: React.ReactNode; more: React.ReactNode }) {
+  return <><p className="muted small">{children}</p><details className="how"><summary>How it works</summary><div className="muted small">{more}</div></details></>;
+}
+
+function Segmented<T extends string>({ value, options, onChange, name }: { value: T; options: [T, string][]; onChange: (v: T) => void; name: string }) {
+  return <div className="seg" role="group" aria-label={name}>{options.map(([v, label]) => <button key={v} type="button" aria-pressed={value === v} className={value === v ? "active" : ""} onClick={() => onChange(v)}>{label}</button>)}</div>;
 }
 
 function General({ state, save, onError, openBot }: { state: State; save: (p: Partial<Settings>) => Promise<void>; onError: (m: string) => void; openBot: (id: string) => void }) {
@@ -337,8 +342,8 @@ function General({ state, save, onError, openBot }: { state: State; save: (p: Pa
     <>
       <section>
         <h3>Appearance{state.limited ? <span className="muted small"> · this Mac only</span> : null}</h3>
-        <div className="setting"><span>Theme</span><Segmented value={state.settings.theme} options={[["system", "Follow system"], ["light", "Light"], ["dark", "Dark"]]} onChange={(theme) => save({ theme })} /></div>
-        <div className="setting"><span>Accent</span><Segmented value={state.settings.accent} options={[["bot", "Bot color"], ["neutral", "Neutral"]]} onChange={(accent) => save({ accent })} /></div>
+        <div className="setting"><span>Theme</span><Segmented name="Theme" value={state.settings.theme} options={[["system", "Follow system"], ["light", "Light"], ["dark", "Dark"]]} onChange={(theme) => save({ theme })} /></div>
+        <div className="setting"><span>Accent</span><Segmented name="Accent" value={state.settings.accent} options={[["bot", "Bot color"], ["neutral", "Neutral"]]} onChange={(accent) => save({ accent })} /></div>
       </section>
       <section>
         <h3>Time zone</h3>
@@ -352,7 +357,7 @@ function General({ state, save, onError, openBot }: { state: State; save: (p: Pa
       </section>
       <section>
         <h3>Writing</h3>
-        <div className="setting"><span>Check spelling as you type</span><Segmented value={spell ? "on" : "off"} options={[["on", "On"], ["off", "Off"]]} onChange={(v) => { localStorage.setItem("botclaw.spellcheck", v); setSpell(v === "on"); applySpellcheck(); }} /></div>
+        <div className="setting"><span>Check spelling as you type</span><Segmented name="Check spelling as you type" value={spell ? "on" : "off"} options={[["on", "On"], ["off", "Off"]]} onChange={(v) => { localStorage.setItem("botclaw.spellcheck", v); setSpell(v === "on"); applySpellcheck(); }} /></div>
       </section>
       <section>
         <h3>About you</h3>
@@ -380,10 +385,10 @@ function ReviewRules({ state, save }: { state: State; save: (p: Partial<Settings
   return (
     <section>
       <h3>Auto Review rules</h3>
-      <p className="muted small">
-        For Bots with Auto Review switched on (under each Bot's Details), a model checks every action before it runs. Low-risk actions go ahead; the rest show you a card.
-        Your rules steer it in plain words. “Ask first” always wins. If the check fails or is unsure, you get the card. It lowers how often you are asked; it does not make risky actions safe.
-      </p>
+      <About more={<>
+        <p>Low-risk actions go ahead; the rest show you a card. Your rules steer the check in plain words, and “Ask first” always wins. If the check fails or is unsure, you get the card.</p>
+        <p>It lowers how often you are asked; it does not make risky actions safe.</p>
+      </>}>For Bots with Auto Review switched on (under each Bot's Details), a model checks every action before it runs.</About>
       {rules.length === 0 && <p className="muted small">No rules yet. The built-in checks still apply: anything destructive, outward-facing, paid or security-related asks.</p>}
       {rules.map((r, i) => (
         <div className="line" key={i}>
@@ -392,7 +397,7 @@ function ReviewRules({ state, save }: { state: State; save: (p: Partial<Settings
         </div>
       ))}
       <form className="form" onSubmit={(e) => { e.preventDefault(); void save({ review_rules: [...rules, { mode, text: text.trim() }] }).then(() => setText("")); }}>
-        <Segmented value={mode} options={[["ask", "Ask first"], ["allow", "Allow automatically"]]} onChange={setMode} />
+        <Segmented name="What the rule does" value={mode} options={[["ask", "Ask first"], ["allow", "Allow automatically"]]} onChange={setMode} />
         <textarea dir="auto" rows={2} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} required
           placeholder={mode === "ask" ? "Anything that touches the invoices folder" : "Reading and listing files in the workspace"} />
         <div className="row end"><span className="muted small">Up to 20 of each kind.</span><button className="primary" disabled={!text.trim() || count(mode) >= 20}>Add rule</button></div>
@@ -456,11 +461,10 @@ function Channels({ state, onError }: { state: State; onError: (m: string) => vo
     <>
       <section>
         <h3>Channels</h3>
-        <p className="muted small">
-          Talk to your Bots from outside this app. A message from a paired chat or an approved address counts as coming from you, so each channel only listens to one sender.
-          Start a message with @Name to pick a Bot. Approvals and sign-ins are never done over a channel: the Bot tells you it is waiting and you answer in the app.
-          Channels work only while KodeBots is running. None of these has been tried against the real service yet.
-        </p>
+        <About more={<>
+          <p>A message from a paired chat or an approved address counts as coming from you, so each channel only listens to one sender. Start a message with @Name to pick a Bot.</p>
+          <p>Approvals and sign-ins are never done over a channel: the Bot tells you it is waiting and you answer in the app. Channels work only while KodeBots is running.</p>
+        </>}>Talk to your Bots from outside this app. None of these has been tried against the real service yet.</About>
       </section>
       <section className="card">
         {head("Telegram", st.telegram)}
@@ -540,12 +544,12 @@ function Phone({ onError }: { onError: (m: string) => void }) {
     <>
       <section>
         <h3>Phone</h3>
-        <p className="muted small">
-          Lets the KodeBots iPhone app talk to this Mac: at home over your own network, and from away if you set that up below. It is a separate, encrypted door that only paired phones can use,
-          and a phone can chat with your Bots and groups, send them photos and files, answer approval cards (allow once or deny) and sign-in forms, look at a Bot's browser and the workspace, and create, set up or delete Bots, routines and Pages.
-          The phone app asks for Face ID before it deletes a Bot, lets one reach more, or sends a login. It can also read usage and change what Bots are told about you, the daily cap and your Auto Review rules. Your keys, the vault, adding connectors or channels, pairing and this Mac's appearance stay on the Mac.
-          Another Mac can pair through the same door, and its KodeBots app then shows these Bots with the same limits.
-        </p>
+        <About more={<>
+          <p>It is a separate, encrypted door that only paired phones can use, at home over your own network, and from away if you set that up below.</p>
+          <p>A phone can chat with your Bots and groups, send them photos and files, answer approval cards (allow once or deny) and sign-in forms, look at a Bot's browser and the workspace, and create, set up or delete Bots, routines and Pages. It can also read usage and change what Bots are told about you, the daily cap and your Auto Review rules.</p>
+          <p>The phone app asks for Face ID before it deletes a Bot, lets one reach more, or sends a login. Your keys, the vault, adding connectors or channels, pairing and this Mac's appearance stay on the Mac.</p>
+          <p>Another Mac can pair through the same door, and its KodeBots app then shows these Bots with the same limits.</p>
+        </>}>Use your Bots from the KodeBots iPhone app, or from another Mac. They keep working here.</About>
         <div className="setting">
           <span>Phone access<br /><span className="muted small">{st.listening ? `On. Listening at ${st.address || "this Mac"}, port ${st.port}.` : "Off. Nothing outside this Mac can reach KodeBots."}</span></span>
           <input type="checkbox" role="switch" checked={st.enabled} aria-label="Phone access" onChange={(e) => api("PUT", "/api/phone", { enabled: e.target.checked }).then(setSt).catch((er) => onError(er.message))} />
@@ -635,11 +639,10 @@ function Vault({ onError }: { onError: (m: string) => void }) {
   return (
     <section>
       <h3>Vault</h3>
-      <p className="muted small">
-        Logins your Bots can use in their browser. When a Bot reaches a sign-in page it asks to sign in, you approve the site and account on a card,
-        and the app types the login into the page. A Bot never sees a saved password, and a login is only ever filled on the exact site it was saved for, over https.
-        Passwords are stored encrypted and cannot be shown again, only replaced. Every Bot with the browser switched on can ask to use every login.
-      </p>
+      <About more={<>
+        <p>When a Bot reaches a sign-in page it asks to sign in, you approve the site and account on a card, and the app types the login into the page. A login is only ever filled on the exact site it was saved for, over https.</p>
+        <p>Passwords are stored encrypted and cannot be shown again, only replaced.</p>
+      </>}>Logins your Bots can use in their browser. A Bot never sees a saved password, but every Bot with the browser switched on can ask to use every login.</About>
       {logins.length === 0 && <p className="muted small">No logins saved yet.</p>}
       {logins.map((l) => (
         <div className="card" key={l.id}>
@@ -713,8 +716,8 @@ function Keys({ state, refresh }: { state: State; refresh: () => Promise<void> }
       {state.providers.filter((p) => p.kind !== "mock").map((p) => (
         <div className="provider" key={p.id}>
           <div><strong>{p.name}</strong><div className="muted small clamp1">{p.base_url ?? "Official Claude API"}</div></div>
-          <span className={"pill" + (p.hasKey ? " ok" : "")}>{p.hasKey ? "Key saved" : "No key"}</span>
-          <input type="password" autoComplete="off" placeholder={p.hasKey ? "Replace key" : "Paste API key"} value={keys[p.id] ?? ""} onChange={(e) => setKeys({ ...keys, [p.id]: e.target.value })} aria-label={`API key for ${p.name}`} />
+          <span className={"pill" + (p.hasKey ? " ok" : "")}>{p.hasKey ? "Key saved" : p.id === "ollama" ? "No key needed" : "No key"}</span>
+          <input type="password" autoComplete="off" placeholder={p.hasKey ? "Replace key" : p.id === "ollama" ? "Only if yours has one" : "Paste API key"} value={keys[p.id] ?? ""} onChange={(e) => setKeys({ ...keys, [p.id]: e.target.value })} aria-label={`API key for ${p.name}`} />
           <button disabled={!keys[p.id]} onClick={() => guard(api("PUT", `/api/providers/${p.id}/key`, { key: keys[p.id] })).then(() => setKeys({ ...keys, [p.id]: "" }))}>Save</button>
           {p.hasKey ? <button onClick={() => guard(api("PUT", `/api/providers/${p.id}/key`, { key: "" }))}>Remove</button> : <span />}
         </div>
@@ -749,17 +752,20 @@ function Usage({ state, save }: { state: State; save: (p: Partial<Settings>) => 
     });
   }, [state.settings.daily_cap_usd, state.settings.model_prices]);
   const byBot = useMemo(() => {
-    const m = new Map<string, { name: string; cost: number; tokens: number; calls: number; unpriced: number }>();
+    const m = new Map<string, { id: string; name: string; cost: number; tokens: number; calls: number; unpriced: number }>();
     for (const r of data?.rows ?? []) {
-      const e = m.get(r.bot_id) ?? { name: r.name ?? "Deleted Bot", cost: 0, tokens: 0, calls: 0, unpriced: 0 };
+      const e = m.get(r.bot_id) ?? { id: r.bot_id, name: r.name ?? "Deleted Bot", cost: 0, tokens: 0, calls: 0, unpriced: 0 };
       e.cost += r.cost; e.tokens += r.input + r.output + r.cached; e.calls += r.calls; e.unpriced += r.unpriced;
       m.set(r.bot_id, e);
     }
     return [...m.values()].sort((a, b) => b.cost - a.cost || b.tokens - a.tokens);
   }, [data]);
   const byDay = useMemo(() => {
+    if (!data?.rows.length) return [];
+    // All seven days, so that a day without work is seen as one.
     const m = new Map<string, number>();
-    for (const r of data?.rows ?? []) m.set(r.day, (m.get(r.day) ?? 0) + r.cost);
+    for (let i = 6; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); m.set(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`, 0); }
+    for (const r of data.rows) m.set(r.day, (m.get(r.day) ?? 0) + r.cost);
     return [...m].sort((a, b) => a[0].localeCompare(b[0]));
   }, [data]);
   const week = byDay.reduce((sum, [, c]) => sum + c, 0);
@@ -781,11 +787,11 @@ function Usage({ state, save }: { state: State; save: (p: Partial<Settings>) => 
         </div>
       )}
       {byDay.length > 0 && (
-        <div className="day-bars" aria-label="Spending by day">
+        <div className="day-bars" role="group" aria-label="Spending by day">
           {byDay.map(([d, c]) => (
             <div key={d} className="day-bar" title={`${d}: ${dollars(c)}`}>
               <span className="muted small">{dollars(c)}</span>
-              <span className="bar-v"><span style={{ height: `${Math.max(2, (c / maxDay) * 100)}%` }} /></span>
+              <span className="bar-v"><span style={{ height: `${c ? Math.max(2, (c / maxDay) * 100) : 0}%` }} /></span>
               <span className="muted small">{dayName(d)}</span>
             </div>
           ))}
@@ -794,7 +800,7 @@ function Usage({ state, save }: { state: State; save: (p: Partial<Settings>) => 
       <h3>Last 7 days by Bot</h3>
       {byBot.length === 0 && <p className="muted small">No usage yet.</p>}
       {byBot.map((b) => (
-        <div className="usage-row" key={b.name}>
+        <div className="usage-row" key={b.id}>
           <span className="clamp1">{b.name}</span>
           <span className="bar"><span style={{ width: `${(b.cost / max) * 100}%` }} /></span>
           <span className="muted">{dollars(b.cost)} · {n(b.tokens)} tokens · {b.calls} call{b.calls === 1 ? "" : "s"}</span>
@@ -852,12 +858,10 @@ function Backups({ onError }: { onError: (m: string) => void }) {
   return (
     <section>
       <h3>Backups</h3>
-      <p className="muted small">
-        Every night KodeBots copies your Bots, chats, memory, routines, Pages and settings, the saved keys (still encrypted),
-        the Apple push key, the tunnel sign-in, the phone certificate and the Bots' workspace into a dated folder on this Mac,
-        outside the app's own folder. Backups older than {st?.keepDays ?? 7} days are removed, but the newest three are always kept.
-        The browser's cookies are kept, but not the rest of its profile.
-      </p>
+      <About more={<>
+        <p>A backup holds your Bots, chats, memory, routines, Pages and settings, the saved keys (still encrypted), the Apple push key, the tunnel sign-in, the phone certificate and the Bots' workspace. The browser's cookies are kept, but not the rest of its profile.</p>
+        <p>Backups older than {st?.keepDays ?? 7} days are removed, but the newest three are always kept.</p>
+      </>}>Every night KodeBots copies your Bots, chats, files and settings into a dated folder on this Mac, outside the app's own folder.</About>
       <div className="setting">
         <span>Last backup<br /><span className="muted small">{last ? `${when(last.ts)} · ${mb(last.bytes)}${last.reason === "manual" ? " · made by you" : ""}` : "None yet. The first one is made about a minute after KodeBots starts."}</span></span>
         <span className="row">

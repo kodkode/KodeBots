@@ -424,6 +424,8 @@ were not seen, so the behaviour is theirs and every look is ours.
   record of everything it has done and plans to do next, along with every permission you've approved"); no picture seen.
 - **Dragging in the sidebar**: the Bot fades where it was, the part it would go to is lit, and "Pin" and "Hide" appear as
   dashed places that stay in sight at the two ends of the list.
+- **Settings**: at most three lines before the first control, the longer explanation in a fold called "How it works", and
+  16 px more above a heading in the middle of a page.
 - **Your bubble** in the light theme is the Bot's colour, darkened just enough for white words to reach 4.5:1 (blue
   1285ff becomes 0c73e0). The face and the Send button keep the colour itself.
 - **Right-to-left**: a list, a quote and a one-line preview each take the side of their own words.

@@ -1232,6 +1232,8 @@ starters and Copy on code; **its code is written but has not been built or run y
   comes next; the Record itself is on the Mac only for now (`GET /api/record`, closed to a phone).
 - Drag a Bot in the sidebar to pin it, move it to a section, or hide it (Grok Bot 1.10 hides by dragging). The same
   choices stay in its menu. A very long email is read from its start only, so one mail cannot hold up the server.
+- Settings pages say what they are for in a line or two; the rest is under "How it works". Usage shows all seven days,
+  and Ollama no longer looks as if it needs a key.
 - For everyone who needs it: your messages sit on a shade of the Bot's colour dark enough for white words (4.5:1), and
   the parts of the window have names for a screen reader. An automatic audit (axe) went from 39 remarks to 2 small ones.
 - Tested in Chromium on Linux with the stand-in model: each of the above by a script and by eye, in both themes and
