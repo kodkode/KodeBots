@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, upload, type Bot, type GroupChat, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Menu, Modal, messageHint, timeLabel, useAutoGrow, type MenuItem } from "./ui.tsx";
 import { askText, sure } from "./ask-box.tsx";
+import { SignInAgain } from "./connectors.tsx";
 import { AttachStrip, JumpDown, useDropFiles, useJump } from "./composer-parts.tsx";
 import { FindBar, uploadName, ItemView, StepGroup, prefilled, takeFiles, useAsked, useFocusItem, typedMention, useStickToBottom, withSteps, withoutTypedMention, type Prefill } from "./chat.tsx";
 
@@ -133,6 +134,12 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted, fo
         </div>
       </div>
       <JumpDown jump={jump} />
+      <SignInAgain apps={state.connectors.filter((c) => c.bots?.some((id) => group.memberIds.includes(id)))} busy={working.length > 0}
+        goOn={async (text, apps) => { // said to the Bots that use the app: without a name only the first member would answer
+          const to = members.filter((b) => apps.some((c) => c.bots?.includes(b.id))).map((b) => `@${b.name.trim()}`).join(" ");
+          try { await api("POST", `/api/groups/${group.id}/messages`, { text: `${to} ${text}`, files: [] }); } catch (e: any) { onError(e.message); throw e; }
+          stick.current = true; await refresh().catch(() => {});
+        }} />
       <GroupComposer group={group} members={members} input={input} onError={onError} refresh={refresh} onSent={() => { stick.current = true; }} />
       {editing && <Members group={group} state={state} onClose={() => setEditing(false)} refresh={refresh} />}
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}

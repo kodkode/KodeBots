@@ -490,8 +490,10 @@ final class AppModel: ObservableObject {
     }
 
     /// The connected apps this Bot uses that want you to sign in again. Signing in is done on the Mac, so a chat says that.
-    func signInsNeeded(_ bot: Bot) -> String? {
-        let names = connectors.filter { $0.bots.contains(bot.id) && $0.state == "needs-sign-in" }.map(\.name)
+    func signInsNeeded(_ bot: Bot) -> String? { signInsNeeded([bot.id]) }
+    /// The same for a group chat: the apps any of its Bots uses.
+    func signInsNeeded(_ bots: [String]) -> String? {
+        let names = connectors.filter { !Set($0.bots).isDisjoint(with: bots) && $0.state == "needs-sign-in" }.map(\.name)
         return names.isEmpty ? nil : "\(names.formatted(.list(type: .and))) \(names.count == 1 ? "wants" : "want") you to sign in, in KodeBots on your Mac."
     }
 

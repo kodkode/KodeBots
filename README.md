@@ -1244,7 +1244,8 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
 - When an app's sign-in runs out, a new one is asked for. Before, a service that refused to renew the old one left the
   app stuck on an empty error until it was removed and added again. The chat of a Bot that uses the app now shows "Sign in
   to Notion" over the message box, then "Tell it to go on"; Today lists it, for a routine that met it overnight. The
-  iPhone app says it in both places too, and that signing in is done on the Mac. A group chat does not show the line.
+  iPhone app says it in both places too, and that signing in is done on the Mac. A group chat shows it for the apps
+  its Bots use, and tells those Bots to go on by name.
 - **Allowed**, the third view beside Today and Record: everything your Bots may do without asking, Bot by Bot, with the day
   you chose "Always allow" and one press to take it back; also which Bots have Auto Review on. Before, it was only under
   each Bot's Details. Meta says you can review Muse's activity and manage its permissions at any time (ai.meta.com/muse,
@@ -1278,6 +1279,7 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
   security check passed 97 cases; the other 12 did not pass on that machine, and the same 12 did not pass there
   before this work: most need macOS's sandbox, which Linux does not have. **Run it on the Mac before a release.**
 - Connect apps was then checked the same way, start to finish against the stand-in service: one press, sign in, back, a Bot
-  switched on and off, at 420 points wide too. A stand-in for the Mac's Keychain was used for it; with that the security
-  check passed 98 cases and 11 did not. The new windows were also run in WebKit on Linux, which is not the Mac app itself.
+  switched on and off, at 420 points wide too. A stand-in for the Mac's Keychain was used for it; with that, and
+  with `BOTCLAW_IMAGES` set, the security check passed 99 cases. The other 10 all need macOS's sandbox (Bots' commands run
+  in it) or a connection to example.com, which that machine lacks: they say nothing yet either way. The new windows were also run in WebKit on Linux, which is not the Mac app itself.
 - Not tested: the Mac app window (WebKit), the sound of Read aloud, and Try again or Send now with a real model.

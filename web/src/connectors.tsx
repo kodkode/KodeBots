@@ -213,9 +213,9 @@ export function Connectors({ state, refresh, close, start }: { state: State; ref
 
 export const appTitle = (c: Connector) => FEATURED.find((a) => a.url === c.url)?.title ?? c.name;
 
-/** Over the message box: an app this Bot uses wants you to sign in, often because the last sign-in ran out while the
+/** Over the message box: an app this Bot, or one in this group, uses wants you to sign in, often because the last sign-in ran out while the
  *  Bot was at work. Once you have, the Bot can be told to go on with one press. */
-export function SignInAgain({ apps, busy, goOn }: { apps: Connector[]; busy: boolean; goOn: (text: string) => Promise<void> }) {
+export function SignInAgain({ apps, busy, goOn }: { apps: Connector[]; busy: boolean; goOn: (text: string, apps: Connector[]) => Promise<void> }) {
   const [asked, setAsked] = useState<string[]>([]), [sent, setSent] = useState(false); // apps seen here wanting it
   const wants = apps.filter((c) => c.status.state === "needs-sign-in"), key = wants.map((c) => c.id).join();
   useEffect(() => { if (key) setAsked((a) => [...new Set([...a, ...key.split(",")])]); }, [key]);
@@ -230,5 +230,5 @@ export function SignInAgain({ apps, busy, goOn }: { apps: Connector[]; busy: boo
   if (!done.length || busy) return null;
   const names = done.map(appTitle).join(" and ");
   return <div className="nomodel" role="status"><span>Signed in to {names}.</span>
-    <button className="pill" disabled={sent} onClick={() => { setSent(true); void goOn(`I've signed in to ${names}. Please go on.`).then(() => setAsked([]), () => {}).finally(() => setSent(false)); }}>Tell it to go on</button></div>;
+    <button className="pill" disabled={sent} onClick={() => { setSent(true); void goOn(`I've signed in to ${names}. Please go on.`, done).then(() => setAsked([]), () => {}).finally(() => setSent(false)); }}>Tell it to go on</button></div>;
 }

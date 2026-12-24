@@ -150,6 +150,10 @@ struct GroupChatView: View {
             // The Mac is back in reach: fetch what was said meanwhile.
             .onChange(of: model.online) { if model.online { Task { await model.openGroup(groupId, going: false) } } }
             .onChange(of: draft) { Drafts.save(Drafts.key(group: groupId), draft) }
+            if let why = model.signInsNeeded(group?.memberIds ?? []) {
+                Text(why).font(.small).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 6)
+            }
             Composer(placeholder: "Message \(group?.name ?? "the group")", draft: $draft, running: group?.running == true,
                      send: { text in
                          let going = attached
