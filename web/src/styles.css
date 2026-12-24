@@ -614,6 +614,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .today-list { display: flex; flex-direction: column; background: var(--surface); border-radius: 14px; padding: 4px; }
 .today-row { border: 0; background: none; border-radius: 11px; display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 9px 10px; width: 100%; }
 .today-row:hover { background: var(--raised); }
+.today-row.still { align-items: center; } .today-row.still:hover { background: none; } .today-row.still .today-text { flex: 1; }
 .today-row > .avatar, .today-page { margin-top: 1px; flex: none; }
 .today-page { width: 28px; height: 28px; border-radius: 8px; background: var(--raised); display: grid; place-items: center; color: var(--muted); }
 .today-text { white-space: normal; display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
@@ -967,6 +968,7 @@ textarea::placeholder { text-overflow: ellipsis; } .composer textarea:placeholde
 .allowed { padding: 6px 14px; } .allowed .line { padding: 7px 0; align-items: baseline; } .allowed .line .link { flex: none; }
 .allowed-who { display: flex; }
 .app-card { gap: 10px; } .app-card .catalog-row { padding: 0; } .app-card > .row { flex-wrap: wrap; }
+a.button.small-button { padding: 4px 12px; font-size: 13px; color: var(--text); } a.button.small-button:hover { background: var(--hover); }
 .app-signin { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; } .app-signin > span { flex: 1 1 220px; }
 .app-bots { display: flex; flex-direction: column; gap: 7px; } .app-bots .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; } .app-bots .chip > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 a.button { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-weight: 500; color: inherit; text-decoration: none; white-space: nowrap; }

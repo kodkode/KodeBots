@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, untilLoaded, type Bot, type Item, type State } from "./api.ts";
-import { Avatar, Icon, Loading, dollars } from "./ui.tsx";
+import { AppTile, Avatar, Icon, Loading, dollars } from "./ui.tsx";
 import { ItemView } from "./chat.tsx";
 import { Record as Records } from "./record.tsx";
 import { Allowed } from "./allowed.tsx";
+import { appTitle, signInPage } from "./connectors.tsx";
 
 type Run = { ts: number; status: string; summary: string; cost: number | null; routine_id: string; name: string; bot_id: string };
 type Reply = { id: string; bot_id: string; ts: number; unread: boolean; preview: string };
@@ -52,6 +53,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
   );
   const now = new Date();
   const waiting = data?.waiting.filter((i) => bot(i.bot_id)) ?? [];
+  const signIns = state.connectors.filter((c) => c.status.state === "needs-sign-in" && c.bots?.length !== 0); // one no Bot uses can wait
   const working = state.bots.filter((b) => b.running && !b.attention); // one that waits for you is listed above
   const share = data && data.spend.cap > 0 ? data.spend.today / data.spend.cap : 0;
 
@@ -99,6 +101,25 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
                   <ItemView item={i} bot={bot(i.bot_id)!} onError={onError} openPages={() => {}} />
                 </div>
               ))}
+            </section>
+          )}
+
+          {signIns.length > 0 && (
+            <section className="today-section">
+              <h2>Needs you to sign in</h2>
+              <div className="today-list">
+                {signIns.map((c) => {
+                  const page = signInPage(c.status.authUrl), users = (c.bots ?? []).map((id) => bot(id)?.name.trim()).filter(Boolean);
+                  return (
+                    <div className="today-row still" key={c.id}>
+                      <AppTile name={appTitle(c)} size={28} />
+                      <span className="today-text"><strong>{appTitle(c)}</strong>
+                        <span className="muted clamp2" dir="auto">{users.length ? `${users.join(", ")} cannot use it until you do.` : "It cannot be used until you do."}{!page && " Sign in on the Mac KodeBots runs on."}</span></span>
+                      {page && <a className="button small-button" href={page} target="_blank" rel="noreferrer" aria-label={`Sign in to ${appTitle(c)}`}>Sign in</a>}
+                    </div>
+                  );
+                })}
+              </div>
             </section>
           )}
 
@@ -207,7 +228,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
             </section>
           )}
 
-          {data && !waiting.length && !working.length && !data.next.length && !data.runs.length && !data.replies.length && !data.pages.length && (
+          {data && !waiting.length && !signIns.length && !working.length && !data.next.length && !data.runs.length && !data.replies.length && !data.pages.length && (
             <p className="muted">{state.bots.length ? "A quiet day so far: no routine has run and no Bot has replied in the last 24 hours."
               : "Once you have a Bot, this shows what waits for your OK, what is running and what comes next. Create one with the + at the top left."}</p>
           )}

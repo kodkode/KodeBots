@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { FEATURED } from "./connectors.tsx";
+import { FEATURED, SignInAgain } from "./connectors.tsx";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, behindText, messageHint, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
@@ -764,6 +764,8 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
 
       <JumpDown jump={jump} />
       <NoModel bot={bot} state={state} refresh={refresh} onError={onError} choose={() => setPanel("details")} />
+      <SignInAgain apps={state.connectors.filter((c) => detail.connectorIds.includes(c.id))} busy={bot.running}
+        goOn={async (text) => { try { await api("POST", `/api/bots/${bot.id}/messages`, { text, files: [] }); } catch (e: any) { onError(e.message); throw e; } stick.current = true; await refresh().catch(() => {}); }} />
       <Composer bot={bot} detail={detail} state={state} input={input} replyTo={replyTo} setReplyTo={setReplyTo}
         onError={onError} refresh={refresh} onSent={() => { stick.current = true; }} />
     </main>

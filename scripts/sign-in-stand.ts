@@ -44,5 +44,5 @@ export async function signInStand(port = 0) {
     return json(200, { jsonrpc: "2.0", id: m.id, result });
   });
   await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
-  return { said, url: `http://127.0.0.1:${(server.address() as any).port}/mcp`, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) };
+  return { said, /** Every sign-in so far stops counting, as when one runs out. */ expire: () => tokens.clear(), url: `http://127.0.0.1:${(server.address() as any).port}/mcp`, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) };
 }

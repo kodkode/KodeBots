@@ -9,7 +9,7 @@ import { serveShared } from "./share.ts";
 import { handleHook } from "./hooks.ts";
 import { startChannels } from "./channels.ts";
 import { shutdownBrowser, startIdleSweeper } from "./browser.ts";
-import { REDIRECT_PATH, finishOAuth, setRedirectBase, shutdownConnectors } from "./connectors.ts";
+import { REDIRECT_PATH, finishOAuth, onSignInNeeded, setRedirectBase, shutdownConnectors } from "./connectors.ts";
 import { startScheduler } from "./scheduler.ts";
 import { startWatching } from "./watch.ts";
 import { startBackups } from "./backup.ts";
@@ -126,6 +126,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => { void Promise.all([shutdownBrowser(), shutdownConnectors()]).finally(() => process.exit(0)); });
 }
 
+onSignInNeeded(() => bus.emit("event", { botId: "*", type: "connectors" }));
 setRedirectBase(`http://localhost:${PORT}`);
 attachPhoneApi(servePhone);
 // The same interface files, for another Mac that opens this one through the phone door (see mobile.ts).

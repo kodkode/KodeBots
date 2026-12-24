@@ -78,8 +78,21 @@ function oauthProvider(id: string): OAuthClientProvider {
     saveClientInformation(info) { saveSecrets(id, { oauthClient: info }); },
     tokens() { return secretsOf(id).oauthTokens; },
     saveTokens(tokens) { saveSecrets(id, { oauthTokens: tokens }); },
-    redirectToAuthorization(url) { authUrls.set(id, url.toString()); },
+    redirectToAuthorization(url) {
+      const news = !authUrls.has(id);
+      authUrls.set(id, url.toString());
+      // A sign-in can run out in the middle of a Bot's work: open windows hear it at once and offer to sign in.
+      if (news) signInNeeded();
+    },
     saveCodeVerifier(v) { verifiers.set(id, v); },
+    // The service said that what is kept here no longer counts: a sign-in that ran out, or an app it has forgotten.
+    // Dropping it is what makes the next step a new sign-in; kept, the app would be refused the same way for good.
+    // A client ID the user pasted stays.
+    invalidateCredentials(scope) {
+      if (scope === "all" || scope === "tokens") saveSecrets(id, { oauthTokens: undefined });
+      if (scope === "all" || scope === "client") saveSecrets(id, { oauthClient: undefined });
+      if (scope === "all" || scope === "verifier") verifiers.delete(id);
+    },
     codeVerifier() {
       const v = verifiers.get(id);
       if (!v) throw new Error("sign-in was not started from this app");
@@ -101,7 +114,7 @@ function remoteTransport(c: ConnectorRow) {
 /** Finish a sign-in from the OAuth callback. Returns the connector's name. */
 export async function finishOAuth(state: string, code: string): Promise<string> {
   const id = pendingStates.get(state);
-  if (!id) throw new Error("This sign-in link is not valid any more. Start again from Connectors.");
+  if (!id) throw new Error("This sign-in link is not valid any more. Start again from Connect apps.");
   pendingStates.delete(state);
   const c = get<ConnectorRow>("SELECT * FROM connectors WHERE id = ?", id);
   if (!c) throw new Error("That connector was removed.");
@@ -120,12 +133,16 @@ const lastError = new Map<string, string>();
 
 export class NeedsSignIn extends Error {}
 
+let signInNeeded = () => {};
+/** Who to tell when an app starts asking for a sign-in (set at the door, in index.ts). */
+export const onSignInNeeded = (f: () => void) => { signInNeeded = f; };
+
 // Turns a failure into what the user (or the model) should hear. A service may ask for sign-in at any
 // point, not only on connect: some accept the first request and refuse the next.
 function explain(c: ConnectorRow, e: unknown, doing: string): Error {
-  const message = e instanceof Error ? e.message : String(e);
+  const message = (e instanceof Error ? e.message || (e.name !== "Error" ? e.name : "") : String(e)) || "it gave no reason";
   if (e instanceof UnauthorizedError || authUrls.has(c.id)) {
-    return new NeedsSignIn(`"${c.name}" needs the user to sign in. Ask them to open Connectors and use the sign-in link there.`);
+    return new NeedsSignIn(`"${c.name}" needs the user to sign in. In this chat they now see a "Sign in" button above the message box (it is also under Connect apps). Ask them to press it and then tell you to go on; do not try again before that.`);
   }
   if (/dynamic client registration|registration_endpoint/i.test(message)) {
     return new Error(`"${c.name}" needs a client ID before anyone can sign in. Remove this connector and add it again with the client ID and secret from the service, under "Sign-in (OAuth) options".`);

@@ -11,7 +11,7 @@ function find(ctx: Ctx, name: string): ConnectorRow {
   if (!c) {
     throw new Error(mine.length
       ? `No connector named "${name}" is enabled for you. Yours: ${mine.map((x) => x.name).join(", ")}.`
-      : "No connectors are enabled for this Bot. The user can add them under Connectors and tick them in Details.");
+      : "No connectors are enabled for this Bot. The user can add them under Connect apps and choose this Bot there.");
   }
   return c;
 }
@@ -56,7 +56,7 @@ export const CONNECTOR_TOOLS = [
       if (!i.connector) {
         const mine = connectorsFor(ctx.bot.id);
         return mine.map((c) => `${c.name}: ${c.description || "(no description)"}`).join("\n")
-          || "No connectors are enabled for this Bot. The user can add them under Connectors and tick them in Details.";
+          || "No connectors are enabled for this Bot. The user can add them under Connect apps and choose this Bot there.";
       }
       const c = find(ctx, i.connector);
       const tools = await listTools(c, ctx.signal);

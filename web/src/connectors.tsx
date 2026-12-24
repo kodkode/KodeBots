@@ -26,14 +26,14 @@ function Pairs({ label, hint, pairs, set, namePh }: { label: string; hint: strin
 }
 
 /** The page a service names for signing in. Only a web page is ever opened. */
-const signInPage = (url?: string) => { try { return ["https:", "http:"].includes(new URL(url ?? "").protocol) ? url : undefined; } catch { return undefined; } };
+export const signInPage = (url?: string) => { try { return ["https:", "http:"].includes(new URL(url ?? "").protocol) ? url : undefined; } catch { return undefined; } };
 
 function Row({ c, state, refresh, fresh }: { c: Connector; state: State; refresh: () => Promise<void>; /** Just added here with Connect. */ fresh: boolean }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [err, setErr] = useState("");
   const [label, cls] = STATUS[c.status.state];
-  const title = FEATURED.find((a) => a.url === c.url)?.title ?? c.name, page = c.status.state === "needs-sign-in" ? signInPage(c.status.authUrl) : undefined;
+  const title = appTitle(c), page = c.status.state === "needs-sign-in" ? signInPage(c.status.authUrl) : undefined;
   const test = async () => {
     setBusy(true); setErr("");
     try { setResult(await api("POST", `/api/connectors/${c.id}/test`, {})); } catch (e: any) { setResult({ ok: false, error: e.message }); }
@@ -209,4 +209,26 @@ export function Connectors({ state, refresh, close, start }: { state: State; ref
         </form>
     </Modal>
   );
+}
+
+export const appTitle = (c: Connector) => FEATURED.find((a) => a.url === c.url)?.title ?? c.name;
+
+/** Over the message box: an app this Bot uses wants you to sign in, often because the last sign-in ran out while the
+ *  Bot was at work. Once you have, the Bot can be told to go on with one press. */
+export function SignInAgain({ apps, busy, goOn }: { apps: Connector[]; busy: boolean; goOn: (text: string) => Promise<void> }) {
+  const [asked, setAsked] = useState<string[]>([]), [sent, setSent] = useState(false); // apps seen here wanting it
+  const wants = apps.filter((c) => c.status.state === "needs-sign-in"), key = wants.map((c) => c.id).join();
+  useEffect(() => { if (key) setAsked((a) => [...new Set([...a, ...key.split(",")])]); }, [key]);
+  const done = apps.filter((c) => asked.includes(c.id) && (c.status.state === "idle" || c.status.state === "connected"));
+  // The Bot is at work again: whatever it was told, the offer has served.
+  useEffect(() => { if (busy && !key) setAsked([]); }, [busy, key]);
+  if (wants.length) return <>{wants.map((c) => {
+    const page = signInPage(c.status.authUrl), title = appTitle(c);
+    return <div className="nomodel" role="status" key={c.id}><span>{title} wants you to sign in{page ? "." : ", on the Mac KodeBots runs on."}</span>
+      {page && <a className="button small-button" href={page} target="_blank" rel="noreferrer">Sign in to {title}</a>}</div>;
+  })}</>;
+  if (!done.length || busy) return null;
+  const names = done.map(appTitle).join(" and ");
+  return <div className="nomodel" role="status"><span>Signed in to {names}.</span>
+    <button className="pill" disabled={sent} onClick={() => { setSent(true); void goOn(`I've signed in to ${names}. Please go on.`).then(() => setAsked([]), () => {}).finally(() => setSent(false)); }}>Tell it to go on</button></div>;
 }

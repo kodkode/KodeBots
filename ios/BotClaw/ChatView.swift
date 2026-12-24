@@ -261,7 +261,7 @@ struct ChatView: View {
                 if note.userInfo?["botId"] as? String == botId { Task { await attachHandedOver() } }
             }
             .task { await attachHandedOver() }
-            if let bot, let why = model.noModel(bot) {
+            if let bot, let why = model.noModel(bot) ?? model.signInsNeeded(bot) {
                 Text(why).font(.small).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 6)
             }

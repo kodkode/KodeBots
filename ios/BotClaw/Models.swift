@@ -282,12 +282,14 @@ struct Connector: Decodable, Identifiable, Hashable {
     let name: String
     let description: String
     let state: String
-    enum CodingKeys: String, CodingKey { case id, name, description, status }
+    let bots: [String]   // the Bots it is switched on for
+    enum CodingKeys: String, CodingKey { case id, name, description, status, bots }
     enum StatusKeys: String, CodingKey { case state }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         name = c.text(.name); description = c.text(.description)
+        bots = (try? c.decode([String].self, forKey: .bots)) ?? []
         state = (try? c.nestedContainer(keyedBy: StatusKeys.self, forKey: .status))?.text(.state) ?? "idle"
     }
 }

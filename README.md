@@ -1241,6 +1241,10 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
 - Connect apps: Notion, Todoist, Linear and monday.com connect with one press and a sign-in, as apps do in ChatGPT and Grok;
   before, every app needed a form filled in. When you come back from signing in it finishes by itself (before, it said
   "Not connected yet" until you pressed again), and you choose there which Bots may use it. "@" finds these apps too.
+- When an app's sign-in runs out, a new one is asked for. Before, a service that refused to renew the old one left the
+  app stuck on an empty error until it was removed and added again. The chat of a Bot that uses the app now shows "Sign in
+  to Notion" over the message box, then "Tell it to go on"; Today lists it, for a routine that met it overnight. The
+  iPhone app says it in both places too, and that signing in is done on the Mac. A group chat does not show the line.
 - **Allowed**, the third view beside Today and Record: everything your Bots may do without asking, Bot by Bot, with the day
   you chose "Always allow" and one press to take it back; also which Bots have Auto Review on. Before, it was only under
   each Bot's Details. Meta says you can review Muse's activity and manage its permissions at any time (ai.meta.com/muse,

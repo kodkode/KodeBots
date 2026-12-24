@@ -113,7 +113,7 @@ function buildSystem(bot: BotRow): string {
     `do something on a site.`,
     `## Connectors\nThe person may have linked apps and services to you as connectors. Use \`connector_list_tools\` ` +
     `to see which you have and what each can do, and \`connector_call\` to use one. Prefer a connector over the ` +
-    `browser when one covers the task. If a connector needs sign-in, ask the person to open Connectors and sign in.`,
+    `browser when one covers the task. If a connector needs sign-in, ask the person to press the "Sign in" button above the message box and tell you to go on.`,
     `## Approvals\nSome actions show the person an approval card before they run. If they deny one, do not retry ` +
     `it or work around it; carry on with what you can do, or ask what they would prefer. When a tool result says ` +
     `an approval expired, the person was away: leave that step undone and say so in your report.`,

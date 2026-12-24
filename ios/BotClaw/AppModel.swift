@@ -489,6 +489,12 @@ final class AppModel: ObservableObject {
         return nil
     }
 
+    /// The connected apps this Bot uses that want you to sign in again. Signing in is done on the Mac, so a chat says that.
+    func signInsNeeded(_ bot: Bot) -> String? {
+        let names = connectors.filter { $0.bots.contains(bot.id) && $0.state == "needs-sign-in" }.map(\.name)
+        return names.isEmpty ? nil : "\(names.formatted(.list(type: .and))) \(names.count == 1 ? "wants" : "want") you to sign in, in KodeBots on your Mac."
+    }
+
     /// `lost` is what did not happen, for something you asked for: said at once, since the line at the top may already be there.
     private func report(_ error: Error, lost: String? = nil) {
         if error is CancellationError { return }   // a request the app dropped itself, for example when a screen closed

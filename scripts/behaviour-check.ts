@@ -339,6 +339,11 @@ const parts: Record<string, (a: string) => Promise<void>> = {
       check("then its tools are there, without registering again", tools.ok && tools.tools.length === 2 && (await mine()).status.state === "connected" && stand.said.registered === 1, tools);
       await call("PUT", `/api/bots/${a}/connectors`, { ids: [id] });
       check("the list says which Bots may use it", (await mine()).bots.join() === a, (await mine()).bots);
+      stand.expire();
+      const late = (await call("POST", `/api/connectors/${id}/test`, {})).json, wants = await mine();
+      check("when a sign-in runs out, a new one is asked for, for the Bots that use it", !late.ok && /sign in/i.test(late.error) && wants.status.state === "needs-sign-in" && wants.bots.join() === a, { late, wants });
+      await fetch(wants.status.authUrl);
+      check("and signing in again brings it back", (await call("POST", `/api/connectors/${id}/test`, {})).json.ok === true);
       const again = await (await fetch(asks.status.authUrl)).text();
       check("the same sign-in link does not work twice", !/<h1>Signed in|<title>Signed in/.test(again) && /not valid any more/.test(again), again.slice(0, 300));
     } finally { if (id) await call("DELETE", `/api/connectors/${id}`); await stand.close(); }

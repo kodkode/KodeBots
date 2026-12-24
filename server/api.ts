@@ -89,6 +89,8 @@ const connectorInput = z.object({
   command: z.string().max(500).optional(), args: z.array(z.string().max(2000)).max(50).default([]), env: pairs,
   client_id: z.string().max(500).default(""), client_secret: z.string().max(500).default(""),
 });
+/** The Bots an app is switched on for. */
+const usersOf = (connector: string) => all<{ bot_id: string }>("SELECT bot_id FROM bot_connectors WHERE connector_id = ?", connector).map((b) => b.bot_id);
 const toRecord = (list: { name: string; value: string }[]) => Object.fromEntries(list.map((p) => [p.name.trim(), p.value]));
 // What starts a routine from outside (see hooks.ts). Filters match words anywhere, ignoring case; empty matches all.
 const triggerInput = z.object({
@@ -283,10 +285,10 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     settings: settingsOut(),
     providers: all("SELECT * FROM providers ORDER BY rowid").map((p) => ({ ...p, hasKey: !!getKey(p.id) })),
     skills: all("SELECT * FROM skills ORDER BY name"),
-    // A phone learns that a connector exists and whether it is connected: not its command, address or sign-in link.
+    // A phone learns that a connector exists, whether it is connected and which Bots may use it: not its command, address or sign-in link.
     connectors: all<ConnectorRow>("SELECT * FROM connectors ORDER BY name").map((c) => who.via === "phone"
-      ? { id: c.id, name: c.name, description: c.description, kind: c.kind, status: { state: connectorStatus(c.id).state } }
-      : { ...c, args: JSON.parse(c.args), status: connectorStatus(c.id), bots: all<{ bot_id: string }>("SELECT bot_id FROM bot_connectors WHERE connector_id = ?", c.id).map((b) => b.bot_id) }),
+      ? { id: c.id, name: c.name, description: c.description, kind: c.kind, status: { state: connectorStatus(c.id).state }, bots: usersOf(c.id) }
+      : { ...c, args: JSON.parse(c.args), status: connectorStatus(c.id), bots: usersOf(c.id) }),
     claudeModels: CLAUDE_MODELS,
     // Where a paired phone can reach this Mac from away, so it need not be paired again to learn it.
     // `limited` tells this interface, opened from another Mac through the same door, to leave out what the door refuses.

@@ -434,6 +434,8 @@ were not seen, so the behaviour is theirs and every look is ours.
 - **Connect apps** starts with the apps, not with a form. "Connect" where signing in is enough, "Set up…" where a client ID
   is needed first. A connected app is a card: its state, one main action ("Sign in to Notion"), the Bots that may use it as
   chips, and what it can do folded away. The form for anything else comes last.
+- **A sign-in that ran out** is a grey line over the message box with one button, as for a missing model key, and a row in
+  Today. Not a dialog: the Bot's other work goes on.
 - Long Bot names in Record and Allowed wrap instead of running off a narrow window.
 - **Your bubble** in the light theme is the Bot's colour, darkened just enough for white words to reach 4.5:1 (blue
   1285ff becomes 0c73e0). The face and the Send button keep the colour itself.

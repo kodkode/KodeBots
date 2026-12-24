@@ -20,6 +20,8 @@ struct TodayView: View {
     /// Changes whenever a card appears or is answered, a Bot replies or starts or stops: then this reloads.
     private var signature: String { model.bots.map { "\($0.id)\($0.attention)\($0.running)\($0.lastTs)" }.joined(separator: "|") }
     private var waiting: [ChatItem] { (report?.waiting ?? []).filter { bot($0.botId) != nil } }
+    /// Connected apps whose sign-in ran out, for the Bots that use them.
+    private var signIns: [Connector] { model.connectors.filter { app in app.state == "needs-sign-in" && app.bots.contains { bot($0) != nil } } }
     private var working: [Bot] { model.bots.filter { $0.running && !$0.attention } }   // one that waits for you is listed above
 
     var body: some View {
@@ -50,6 +52,26 @@ struct TodayView: View {
                                     .buttonStyle(.plain)
                                     if item.kind == "secure_form" { SecureFormCard(item: item) } else if item.draft.isEmpty { ApprovalCard(item: item) } else { DraftCard(item: item) }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if !signIns.isEmpty {
+                    DetailSection(title: "Needs you to sign in") {
+                        group {
+                            ForEach(signIns) { app in
+                                HStack(spacing: 12) {
+                                    AppTile(name: app.name, size: 32)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(app.name).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text)
+                                        Text("\(app.bots.compactMap { bot($0)?.name }.formatted(.list(type: .and))) cannot use it until you do. Sign in, in KodeBots on your Mac.")
+                                            .font(.small).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 11)
+                                .accessibilityElement(children: .combine)
                             }
                         }
                     }
@@ -122,7 +144,7 @@ struct TodayView: View {
                     }
                 }
 
-                if let report, waiting.isEmpty, working.isEmpty, report.next.isEmpty, report.runs.isEmpty, report.replies.isEmpty, report.pages.isEmpty {
+                if let report, waiting.isEmpty, signIns.isEmpty, working.isEmpty, report.next.isEmpty, report.runs.isEmpty, report.replies.isEmpty, report.pages.isEmpty {
                     Text("A quiet day so far: no routine has run and no Bot has replied in the last 24 hours.")
                         .font(.reading).foregroundStyle(Theme.muted).padding(.horizontal, 6)
                 }
