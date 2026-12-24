@@ -1234,6 +1234,10 @@ starters and Copy on code; **its code is written but has not been built or run y
   choices stay in its menu. A very long email is read from its start only, so one mail cannot hold up the server.
 - The daily check-in takes your own words on what to mention, what to skip and how to sound (Grok Bot 1.10 has this).
   You write them on the Mac, under the Primary Bot's Details; the iPhone keeps them when it changes the time.
+- The first minutes: a Bot without a real model says so over its message box, with the one step that mends it (add a key,
+  or switch to Claude once there is one); before, a first Bot made without a key played a scripted example and nothing
+  said it was one. The Create dialog says it too. Return in the name makes the Bot, and the empty Today and Record say
+  what they are for.
 - When KodeBots stops answering for a moment (an update, a restart), a chat or Today opened meanwhile fills in by itself,
   a group stays open, and a message says so in plain words instead of the browser's "Failed to fetch".
 - A dark KodeBots on a light Mac no longer flashes white at every start.

@@ -131,6 +131,10 @@ struct BotFormFields: View {
                     } label: { pickerFace(values.effort) }
                 }
             }
+            if provider?.kind == "mock" {
+                Text("This is a scripted example, not a model. Add a model key on your Mac under Settings → Models & keys, then choose that provider here.")
+                    .font(.small).foregroundStyle(Theme.muted)
+            }
             if let provider, provider.kind != "mock", !provider.hasKey, provider.id != "ollama" {
                 Text("No API key saved for \(provider.name). Add one in KodeBots on the Mac, under Settings, Models & keys.")
                     .font(.small).foregroundStyle(Theme.warn)

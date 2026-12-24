@@ -201,7 +201,8 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
           )}
 
           {data && !waiting.length && !working.length && !data.next.length && !data.runs.length && !data.replies.length && !data.pages.length && (
-            <p className="muted">A quiet day so far: no routine has run and no Bot has replied in the last 24 hours.</p>
+            <p className="muted">{state.bots.length ? "A quiet day so far: no routine has run and no Bot has replied in the last 24 hours."
+              : "Once you have a Bot, this shows what waits for your OK, what is running and what comes next. Create one with the + at the top left."}</p>
           )}
         </div>}
       </div>

@@ -959,3 +959,7 @@ textarea::placeholder { text-overflow: ellipsis; } .composer textarea:placeholde
 .modal { overflow-wrap: anywhere; } .modal label > input:is([type="checkbox"], [type="radio"]) { flex: none; } .modal label > span:not(.label-chip) { min-width: 0; }
 /* A heading that is read out but not drawn, where the screen says it another way. */
 .heard-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.nomodel { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 12px; padding: 8px 20px 6px; font-size: 13.5px; color: var(--muted); text-align: center; }
+.record-bar + .muted { margin-top: 18px; }
+.note > .link { align-self: flex-start; }
+.nomodel { overflow-wrap: anywhere; } .nomodel > span { min-width: 0; }

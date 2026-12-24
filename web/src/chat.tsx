@@ -88,6 +88,8 @@ export const ask = {
   edit: (item: Item) => window.dispatchEvent(new CustomEvent("botclaw-edit", { detail: item })),
   /** Open Connect apps (a connected app's card in a chat). `name`: with the form for that app filled in. */
   apps: (name?: string) => window.dispatchEvent(new CustomEvent("botclaw-apps", { detail: name })),
+  /** Open Settings at Models & keys. */
+  keys: () => window.dispatchEvent(new CustomEvent("botclaw-keys")),
   /** Attach files to the message being written in the open chat (a file opened with the Mac app). */
   attach: (files: File[], chat?: string) => {
     waitingFiles = { files, chat, at: Date.now() };
@@ -761,9 +763,30 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
       </div>
 
       <JumpDown jump={jump} />
+      <NoModel bot={bot} state={state} refresh={refresh} onError={onError} choose={() => setPanel("details")} />
       <Composer bot={bot} detail={detail} state={state} input={input} replyTo={replyTo} setReplyTo={setReplyTo}
         onError={onError} refresh={refresh} onSent={() => { stick.current = true; }} />
     </main>
+  );
+}
+
+/** Over the message box of a Bot that has no real model to think with: what that means, and the one step that mends it.
+ *  Without it a first Bot made before a key was added plays its scripted example, and nothing says so. */
+const KEYED = ["anthropic", "openai", "xai", "openrouter"];
+function NoModel({ bot, state, refresh, onError, choose }: { bot: Bot; state: State; refresh: () => Promise<void>; onError: (m: string) => void; choose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const p = state.providers.find((x) => x.id === bot.provider_id), name = bot.name.trim();
+  const example = p?.kind === "mock", lost = !!p && KEYED.includes(p.id) && !p.hasKey;
+  if (!example && !lost) return null;
+  const claude = state.providers.find((x) => x.id === "anthropic")?.hasKey ? state.claudeModels[0] : "";
+  const useClaude = () => { setBusy(true); api("PATCH", `/api/bots/${bot.id}`, { provider_id: "anthropic", model: claude }).then(refresh).catch((e) => onError(e.message)).finally(() => setBusy(false)); };
+  const step = claude ? <button className="pill" disabled={busy || bot.running} onClick={useClaude} title="Starts a new conversation; memory carries over">Use {claude}</button>
+    : state.providers.some((x) => x.hasKey) ? <button className="pill" onClick={choose}>Choose its model</button>
+    : door.limited ? null : <button className="pill" onClick={ask.keys}>Add a model key</button>;
+  return (
+    <div className="nomodel" role="status">
+      <span>{example ? `${name} has no model yet. What it says and does here is a scripted example.` : `No key is saved for ${p!.name}, so ${name} cannot answer.`}{!step && " Add a key on that Mac."}</span>{step}
+    </div>
   );
 }
 

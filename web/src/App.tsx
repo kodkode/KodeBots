@@ -321,8 +321,9 @@ export function App() {
   useEffect(() => { if (state) setLiveApps(state.connectors, detail ? { id: detail.bot.id, connectorIds: detail.connectorIds } : undefined); }, [state?.connectors, detail?.bot.id, detail?.connectorIds]);
   useEffect(() => {
     const open = (e: Event) => { if (!door.limited) { setAppToAdd((e as CustomEvent).detail ?? null); setModal("connectors"); } };
-    window.addEventListener("botclaw-apps", open);
-    return () => window.removeEventListener("botclaw-apps", open);
+    const keys = () => { if (!door.limited) setModal("keys"); };
+    window.addEventListener("botclaw-apps", open); window.addEventListener("botclaw-keys", keys);
+    return () => { window.removeEventListener("botclaw-apps", open); window.removeEventListener("botclaw-keys", keys); };
   }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

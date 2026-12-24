@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ask } from "./chat.tsx";
 import { api, door, saveLocalLook, type Bot, type Settings, type State, type Template } from "./api.ts";
 import { Avatar, COLORS, Icon, Loading, Modal, SHAPES, dollars } from "./ui.tsx";
 import { useOverlay } from "./overlay.ts";
@@ -29,8 +30,9 @@ export function NewBot({ state, onClose, onCreated, onTeam, makePrimary, startTe
   return (
     <Modal title={makePrimary ? "Create your primary Bot" : "Create New Bot"} onClose={onClose}>
       {!makePrimary && <div className="row end"><button type="button" className="link" onClick={() => setImporting(true)}>Import a template…</button></div>}
-      <AvatarPicker bot={{ id: "new", name, avatar: 0, ...look }} onChange={(p) => setLook((l) => ({ ...l, ...p }))} name={name} onName={setName} />
-      <BotForm state={state} key={template?.name ?? "blank"} start={start} submitLabel="Create" onCancel={onClose} name={name}
+      <AvatarPicker bot={{ id: "new", name, avatar: 0, ...look }} onChange={(p) => setLook((l) => ({ ...l, ...p }))} name={name} onName={setName} form="new-bot" />
+      {first.kind === "mock" && <p className="note">There is no model key yet. Until you add one, this Bot plays a scripted example.{!door.limited && <> <button type="button" className="link" onClick={ask.keys}>Add a key first</button></>}</p>}
+      <BotForm id="new-bot" state={state} key={template?.name ?? "blank"} start={start} submitLabel="Create" onCancel={onClose} name={name}
         onSubmit={async (v) => {
           const { id } = await api("POST", "/api/bots", { ...v, ...look });
           if (template?.routine && addRoutine) await api("POST", `/api/bots/${id}/routines`, { ...template.routine, kind: "schedule" });

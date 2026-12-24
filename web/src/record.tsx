@@ -57,7 +57,7 @@ export function Record({ state, tick, openBot, openGroup, onError }: {
 
   return (
     <>
-      <div className="record-bar">
+      {(filtered || !data || data.entries.length > 0) && <div className="record-bar">
         <div className="chips pick lib-filter" role="group" aria-label="Show">
           {KINDS.map(([id, name]) => <button key={id} aria-pressed={kind === id} className={"chip" + (kind === id ? " on" : "")} onClick={() => setKind(id)}>{name}</button>)}
         </div>
@@ -66,7 +66,7 @@ export function Record({ state, tick, openBot, openGroup, onError }: {
           {state.bots.map((b) => <option key={b.id} value={b.id}>{b.name.trim()}</option>)}
         </select>
         <input type="search" dir="auto" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the record" aria-label="Search the record" />
-      </div>
+      </div>}
       {!data && <Loading rows={6} />}
       {data && !data.entries.length && <p className="muted">{filtered ? "Nothing in the record matches." : "Nothing yet. What your Bots do, and what you allow or refuse, is listed here."}</p>}
       {days.map(([day, list]) => (

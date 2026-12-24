@@ -535,7 +535,8 @@ export type BotValues = { name: string; job: string; provider_id: string; model:
 
 // `initial` is an existing Bot being edited (Save stays off until something changes).
 // `start` only pre-fills a new Bot, for example from a template.
-export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel, onName, name, more }: {
+export function BotForm({ id, state, initial, start, submitLabel, onSubmit, onCancel, onName, name, more }: {
+  /** So that a field outside it can belong to it. */ id?: string;
   state: State; initial?: BotValues; start?: BotValues; submitLabel: string; onSubmit: (v: BotValues) => Promise<void>; onCancel?: () => void; onName?: (name: string) => void;
   /** When the name is typed elsewhere (the Create dialog's own field), it is passed in and this form shows none. */
   name?: string;
@@ -554,8 +555,9 @@ export function BotForm({ state, initial, start, submitLabel, onSubmit, onCancel
   const dirty = !initial || JSON.stringify(initial) !== JSON.stringify(v);
 
   return (
-    <form className="form" onSubmit={async (e) => {
+    <form className="form" id={id} onSubmit={async (e) => {
       e.preventDefault();
+      if (busy) return;
       setBusy(true); setErr("");
       try { await onSubmit(name === undefined ? v : { ...v, name: name.trim() }); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
     }}>
@@ -797,15 +799,15 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
 
 // Big preview, colour row, shape row: the same picker when creating a Bot and when editing one.
 // Laid out as in the reference's "Create New Bot": the face, the name, the shapes, then the colours in two rows.
-export function AvatarPicker({ bot, onChange, onUpload, name, onName }: {
+export function AvatarPicker({ bot, onChange, onUpload, name, onName, form }: {
   bot: Pick<Bot, "id" | "name" | "color" | "shape" | "avatar">; onChange: (patch: { color?: string; shape?: string }) => void; onUpload?: (f: File) => void;
-  name?: string; onName?: (name: string) => void;
+  name?: string; onName?: (name: string) => void; /** The form the name belongs to: Return in the name sends it. */ form?: string;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   return (
     <div className="identity">
       <Avatar bot={bot} size={112} />
-      {onName && <input dir="auto" className="identity-name" value={name ?? ""} onChange={(e) => onName(e.target.value)} placeholder="Name your Bot" aria-label="Name" maxLength={60} autoFocus />}
+      {onName && <input dir="auto" className="identity-name" form={form} value={name ?? ""} onChange={(e) => onName(e.target.value)} placeholder="Name your Bot" aria-label="Name" maxLength={60} autoFocus />}
       <div className="shape-row shapes">
         {Object.keys(SHAPES).map((s) => (
           <button type="button" key={s} className={"shape" + (bot.shape === s && !bot.avatar ? " active" : "")} onClick={() => onChange({ shape: s })} aria-label={`Shape: ${s}`}>
