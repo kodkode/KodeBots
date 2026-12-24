@@ -100,7 +100,8 @@ struct RoutineView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .task {
-            if model.extras[botId] == nil { await model.reloadDetails(botId) }
+            // Also when the phone read this Bot before the routine was made: Today can open one it has not heard of.
+            if model.extras[botId] == nil || (routineId != nil && routine == nil) { await model.reloadDetails(botId) }
             fill()
         }
     }

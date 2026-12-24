@@ -641,18 +641,29 @@ struct TodayReport: Decodable {
             id = c.text(.id); botId = c.text(.botId); title = c.text(.title); updated = c.number(.updated)
         }
     }
+    /// A routine that runs soon, and its schedule in words.
+    struct Next: Decodable, Identifiable {
+        let id: String, name: String, botId: String, at: Double, when: String
+        enum CodingKeys: String, CodingKey { case id, name, at, when, botId = "bot_id" }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.text(.id); name = c.text(.name); botId = c.text(.botId); at = c.number(.at); when = c.text(.when)
+        }
+    }
     let waiting: [ChatItem]
     let runs: [Run]
+    let next: [Next]
     let replies: [Reply]
     let pages: [PageRow]
     let spent: Double
     let cap: Double
-    enum CodingKeys: String, CodingKey { case waiting, runs, replies, pages, spend }
+    enum CodingKeys: String, CodingKey { case waiting, runs, next, replies, pages, spend }
     enum SpendKeys: String, CodingKey { case today, cap }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         waiting = (try? c.decode(LenientList<ChatItem>.self, forKey: .waiting))?.values ?? []
         runs = (try? c.decode(LenientList<Run>.self, forKey: .runs))?.values ?? []
+        next = (try? c.decode(LenientList<Next>.self, forKey: .next))?.values ?? []   // not sent by an older Mac
         replies = (try? c.decode(LenientList<Reply>.self, forKey: .replies))?.values ?? []
         pages = (try? c.decode(LenientList<PageRow>.self, forKey: .pages))?.values ?? []
         let s = try? c.nestedContainer(keyedBy: SpendKeys.self, forKey: .spend)

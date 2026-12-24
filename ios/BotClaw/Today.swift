@@ -1,7 +1,17 @@
 import SwiftUI
 
-/// One place for the start of the day, as on the Mac: what waits for your OK, what ran without you in the last
-/// 24 hours, each Bot's latest reply, and the Pages written this week. Everything opens where it lives.
+/// "9:00 AM", "Tomorrow 9:00 AM", "Friday 9:00 AM", then a date.
+private func ahead(_ ts: Double) -> String {
+    let date = Date(timeIntervalSince1970: ts / 1000), calendar = Calendar.current
+    let time = date.formatted(date: .omitted, time: .shortened)
+    if calendar.isDateInToday(date) { return time }
+    if calendar.isDateInTomorrow(date) { return "Tomorrow \(time)" }
+    let day = date.timeIntervalSinceNow < 6 * 86_400 ? date.formatted(.dateTime.weekday(.wide)) : date.formatted(.dateTime.month(.abbreviated).day())
+    return "\(day) \(time)"
+}
+
+/// One place for the start of the day, as on the Mac: what waits for your OK, who is working and which routines
+/// come next, what ran without you in the last 24 hours, each Bot's latest reply, and the Pages written this week. Everything opens where it lives.
 struct TodayView: View {
     @EnvironmentObject private var model: AppModel
     @State private var report: TodayReport?
@@ -10,6 +20,7 @@ struct TodayView: View {
     /// Changes whenever a card appears or is answered, a Bot replies or starts or stops: then this reloads.
     private var signature: String { model.bots.map { "\($0.id)\($0.attention)\($0.running)\($0.lastTs)" }.joined(separator: "|") }
     private var waiting: [ChatItem] { (report?.waiting ?? []).filter { bot($0.botId) != nil } }
+    private var working: [Bot] { model.bots.filter { $0.running && !$0.attention } }   // one that waits for you is listed above
 
     var body: some View {
         ScrollView {
@@ -44,12 +55,39 @@ struct TodayView: View {
                     }
                 }
 
+                if !working.isEmpty {
+                    DetailSection(title: "Working now") {
+                        group {
+                            ForEach(working) { bot in
+                                NavigationLink(value: Route.chat(bot.id)) {
+                                    row(face: bot, title: bot.name, time: "", text: bot.preview.isEmpty ? "Working" : bot.preview)
+                                }
+                                .buttonStyle(RowButtonStyle())
+                            }
+                        }
+                    }
+                }
+
+                if let next = report?.next.filter({ bot($0.botId) != nil }), !next.isEmpty {
+                    DetailSection(title: "Coming up") {
+                        group {
+                            ForEach(next) { routine in
+                                NavigationLink(value: Route.routine(bot: routine.botId, id: routine.id)) {
+                                    row(face: bot(routine.botId), title: routine.name, by: bot(routine.botId)?.name ?? "", time: ahead(routine.at),
+                                        text: routine.when.prefix(1).uppercased() + routine.when.dropFirst())
+                                }
+                                .buttonStyle(RowButtonStyle())
+                            }
+                        }
+                    }
+                }
+
                 if let runs = report?.runs, !runs.isEmpty {
                     DetailSection(title: "Routines, last 24 hours") {
                         group {
                             ForEach(runs) { run in
                                 NavigationLink(value: Route.chat(run.botId)) {
-                                    row(face: bot(run.botId), title: run.name, by: bot(run.botId)?.name ?? "Deleted Bot", ts: run.ts,
+                                    row(face: bot(run.botId), title: run.name, by: bot(run.botId)?.name ?? "Deleted Bot", time: shortTime(run.ts),
                                         status: run.status, cost: run.cost, text: run.summary)
                                 }
                                 .buttonStyle(RowButtonStyle())
@@ -63,7 +101,7 @@ struct TodayView: View {
                         group {
                             ForEach(replies) { reply in
                                 NavigationLink(value: Route.chat(reply.botId)) {
-                                    row(face: bot(reply.botId), title: bot(reply.botId)?.name ?? "", ts: reply.ts, unread: reply.unread, text: reply.preview)
+                                    row(face: bot(reply.botId), title: bot(reply.botId)?.name ?? "", time: shortTime(reply.ts), unread: reply.unread, text: reply.preview)
                                 }
                                 .buttonStyle(RowButtonStyle())
                             }
@@ -76,7 +114,7 @@ struct TodayView: View {
                         group {
                             ForEach(pages) { page in
                                 NavigationLink(value: Route.page(bot: page.botId, id: page.id)) {
-                                    row(face: nil, title: page.title, by: bot(page.botId)?.name ?? "", ts: page.updated, text: "")
+                                    row(face: nil, title: page.title, by: bot(page.botId)?.name ?? "", time: shortTime(page.updated), text: "")
                                 }
                                 .buttonStyle(RowButtonStyle())
                             }
@@ -84,7 +122,7 @@ struct TodayView: View {
                     }
                 }
 
-                if let report, waiting.isEmpty, report.runs.isEmpty, report.replies.isEmpty, report.pages.isEmpty {
+                if let report, waiting.isEmpty, working.isEmpty, report.next.isEmpty, report.runs.isEmpty, report.replies.isEmpty, report.pages.isEmpty {
                     Text("A quiet day so far: no routine has run and no Bot has replied in the last 24 hours.")
                         .font(.reading).foregroundStyle(Theme.muted).padding(.horizontal, 6)
                 }
@@ -121,7 +159,7 @@ struct TodayView: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
-    private func row(face: Bot?, title: String, by: String = "", ts: Double, status: String = "", cost: Double? = nil, unread: Bool = false, text: String) -> some View {
+    private func row(face: Bot?, title: String, by: String = "", time: String, status: String = "", cost: Double? = nil, unread: Bool = false, text: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             if let face { BotAvatar(bot: face, size: 32) } else {
                 Image(systemName: "doc.text").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
@@ -132,7 +170,7 @@ struct TodayView: View {
                     Text(title).font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                     if unread { Circle().fill(Theme.unread).frame(width: 8, height: 8).accessibilityLabel("Unread") }
                     Spacer(minLength: 6)
-                    Text(shortTime(ts)).font(.footnote).foregroundStyle(Theme.faint).lineLimit(1)
+                    Text(time).font(.footnote).foregroundStyle(Theme.faint).lineLimit(1)
                 }
                 if !by.isEmpty || !status.isEmpty {
                     HStack(spacing: 6) {
