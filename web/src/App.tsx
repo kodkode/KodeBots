@@ -88,6 +88,7 @@ export function App() {
     loadGroup(groupId).catch(() => setGroupId(null));
   }, [groupId, loadGroup]); // eslint-disable-line
   const [modal, setModal] = useState<ModalName>(null);
+  const [appToAdd, setAppToAdd] = useState<string | null>(null); // Connect apps opened for this one, from "@" in a chat
   const [panel, setPanel] = useState<PanelTab | null>(null);
   // "Open" on a chat step that wrote a Page: that Page, beside the chat.
   const openPageHere = useCallback((pageId: string) => { setPageTarget(pageId); setPanel("pages"); }, []);
@@ -317,7 +318,7 @@ export function App() {
   // A connected app's card in a chat reads the apps as they are now, and its button opens Connect apps.
   useEffect(() => { if (state) setLiveApps(state.connectors, detail ? { id: detail.bot.id, connectorIds: detail.connectorIds } : undefined); }, [state?.connectors, detail?.bot.id, detail?.connectorIds]);
   useEffect(() => {
-    const open = () => { if (!door.limited) setModal("connectors"); };
+    const open = (e: Event) => { if (!door.limited) { setAppToAdd((e as CustomEvent).detail ?? null); setModal("connectors"); } };
     window.addEventListener("botclaw-apps", open);
     return () => window.removeEventListener("botclaw-apps", open);
   }, []);
@@ -671,7 +672,7 @@ export function App() {
           onPick={(id) => { localStorage.setItem("botclaw.primaryIntro", "seen"); setModal(null); setSelected(id); act(api("POST", `/api/bots/${id}/primary`, {})); }}
           onCreate={() => { localStorage.setItem("botclaw.primaryIntro", "seen"); setModal("new-primary"); }} />
       )}
-      {modal === "connectors" && <Connectors state={state} refresh={refresh} close={() => setModal(null)} />}
+      {modal === "connectors" && <Connectors state={state} refresh={refresh} start={appToAdd} close={() => { setModal(null); setAppToAdd(null); }} />}
       {(modal === "settings" || modal === "keys") && <SettingsDialog at={modal === "keys" ? "Models & keys" : "General"} state={state} refresh={refresh} onClose={() => setModal(null)} onError={setError} openBot={(id) => { openBot(id); setModal(null); }} />}
       {modal === "palette" && <Palette state={state} onClose={() => setModal(null)} onPick={(id) => { openBot(id); setModal(null); }}
         onAction={(m) => { if (m === "today") { setModal(null); setGroupId(null); setToday(true); } else setModal(m); }} onFound={onFound} />}

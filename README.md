@@ -1234,6 +1234,9 @@ starters and Copy on code; **its code is written but has not been built or run y
   choices stay in its menu. A very long email is read from its start only, so one mail cannot hold up the server.
 - The daily check-in takes your own words on what to mention, what to skip and how to sound (Grok Bot 1.10 has this).
   You write them on the Mac, under the Primary Bot's Details; the iPhone keeps them when it changes the time.
+- "@" in a message also finds an app this Bot cannot use yet, as in Grok Bot: one that is added is switched on for the Bot
+  after a question, one that is not opens Connect apps with its form filled in. Names that begin with what you typed come first.
+- An app added while the Keychain is locked is no longer left behind half added, with its name taken.
 - The iPhone has the field for what the daily check-in should mention or skip, too.
 - Long names, unbroken words, long links and big tables stay inside the window at every size: a name is cut with "…" and
   the buttons beside it stay in reach. A Hebrew or Arabic list keeps its numbers on the right when its first item opens

@@ -979,10 +979,15 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     run("INSERT INTO connectors (id, name, description, kind, url, command, args, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       id, c.name, c.description, c.kind, c.kind === "remote" ? c.url! : null, c.kind === "command" ? c.command!.trim() : null,
       JSON.stringify(c.kind === "command" ? c.args : []), Date.now());
-    storeSecrets(id, {
-      headers: toRecord(c.headers), env: toRecord(c.env),
-      ...(c.client_id ? { clientId: c.client_id.trim(), clientSecret: c.client_secret.trim() || undefined } : {}),
-    });
+    try {
+      storeSecrets(id, {
+        headers: toRecord(c.headers), env: toRecord(c.env),
+        ...(c.client_id ? { clientId: c.client_id.trim(), clientSecret: c.client_secret.trim() || undefined } : {}),
+      });
+    } catch (e) { // a locked Keychain: without its secrets it is of no use, and its name would be taken at the next try
+      run("DELETE FROM connectors WHERE id = ?", id);
+      throw e;
+    }
     return { id };
   }],
   ["connectors.delete", "DELETE", /^\/api\/connectors\/([\w-]+)$/, async (m) => { await removeConnector(m[1]); return {}; }],

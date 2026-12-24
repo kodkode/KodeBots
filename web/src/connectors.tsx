@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Connector, type State } from "./api.ts";
 import { AppTile, Modal } from "./ui.tsx";
 import { sure } from "./ask-box.tsx";
@@ -62,13 +62,13 @@ function Row({ c, refresh }: { c: Connector; refresh: () => Promise<void> }) {
 
 // Hosted connectors known to exist (looked up November 2026). All three sign in with OAuth and need a
 // client ID you register with the service; "Add" fills in the address and opens the sign-in options.
-const FEATURED = [
+export const FEATURED = [
   { name: "gmail", title: "Gmail", description: "Search, read, draft and manage email.", url: "https://gmailmcp.googleapis.com/mcp/v1", color: "#d5534a" },
   { name: "google-calendar", title: "Google Calendar", description: "Search events and schedule meetings.", url: "https://calendarmcp.googleapis.com/mcp/v1", color: "#5f8df0" },
   { name: "slack", title: "Slack", description: "Search and read channels, send messages.", url: "https://mcp.slack.com/mcp", color: "#8b5cf6" },
 ];
 
-export function Connectors({ state, refresh, close }: { state: State; refresh: () => Promise<void>; close: () => void }) {
+export function Connectors({ state, refresh, close, start }: { state: State; refresh: () => Promise<void>; close: () => void; /** Opened for this app (its name in FEATURED): its form is filled in already. */ start?: string | null }) {
   const blank = { name: "", description: "", kind: "remote" as "remote" | "command", url: "", command: "", args: "", client_id: "", client_secret: "" };
   const [f, setF] = useState(blank);
   const [headers, setHeaders] = useState<Pair[]>([]);
@@ -83,6 +83,7 @@ export function Connectors({ state, refresh, close }: { state: State; refresh: (
     setOauthOpen(true);
     requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
+  useEffect(() => { const a = FEATURED.find((x) => x.name === start); if (a) prefill(a); }, []); // eslint-disable-line
   const installed = new Set(state.connectors.map((c) => c.url));
 
   return (

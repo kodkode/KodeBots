@@ -946,7 +946,7 @@ button:active:not(:disabled) { filter: brightness(0.94); }
 .card, .options button, .filecard { overflow-wrap: anywhere; } .options button > span:last-child { min-width: 0; }
 .filecards.sent, .filecard { max-width: 100%; min-width: 0; } .filecard-name { white-space: nowrap; }
 .filecard-icon { flex: none; }
-.bot-line .bot-name { flex: 0 1 auto; min-width: 45%; } .bot-line .label-chip { flex: 0 1 auto; min-width: 0; } .bot-line .bot-name:has(+ .bot-time) { min-width: 0; }
+.bot-line .bot-name { flex: 0 1 auto; min-width: 0; } .bot-line .label-chip { flex: 0 30 auto; min-width: 26px; } /* short of room, the label gives way before the name */
 .compact .tile { padding-left: 0; padding-right: 0; } .compact .tile-avatar .face { max-width: 100%; }
 .panel-body { overflow-wrap: anywhere; } .file.page { min-width: 0; } .file.page > span:not(.muted) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .file.page > .muted { flex: none; }
 textarea::placeholder { text-overflow: ellipsis; } .composer textarea:placeholder-shown { white-space: nowrap; overflow: hidden; }

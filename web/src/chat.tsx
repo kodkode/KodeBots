@@ -1,4 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { FEATURED } from "./connectors.tsx";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, behindText, messageHint, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
@@ -85,8 +86,8 @@ export const ask = {
   members: () => window.dispatchEvent(new CustomEvent("botclaw-members")),
   /** Put one of your own messages back in the message box of its chat, to change it and send it again. */
   edit: (item: Item) => window.dispatchEvent(new CustomEvent("botclaw-edit", { detail: item })),
-  /** Open Connect apps (a connected app's card in a chat). */
-  apps: () => window.dispatchEvent(new CustomEvent("botclaw-apps")),
+  /** Open Connect apps (a connected app's card in a chat). `name`: with the form for that app filled in. */
+  apps: (name?: string) => window.dispatchEvent(new CustomEvent("botclaw-apps", { detail: name })),
   /** Attach files to the message being written in the open chat (a file opened with the Mac app). */
   attach: (files: File[], chat?: string) => {
     waitingFiles = { files, chat, at: Date.now() };
@@ -620,7 +621,8 @@ function SecureForm({ item, onError }: { item: Item; onError: (m: string) => voi
 }
 
 type Attachment = { path: string; name: string; image: boolean };
-type Suggestion = { kind: string; name: string; insert: string; hint: string };
+type Suggestion = { kind: string; name: string; insert: string; hint: string;
+  /** An app this Bot cannot use yet: what picking it does. True when its name may then go in the message. */ first?: () => Promise<boolean> };
 
 /** Keeps a conversation at its newest message while you are at the bottom, whatever makes it taller: a new
  *  message, a reply being written, a picture that has just loaded. Scrolling up lets go; scrolling back takes hold. */
@@ -792,7 +794,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
   const [draft, setDraft] = useState(() => sessionStorage.getItem(`draft.${bot.id}`) ?? "");
   const [files, setFiles] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(0);
-  const [mention, setMention] = useState<{ query: string; index: number } | null>(null);
+  const [mention, setMention] = useState<{ query: string; index: number; /** Chosen with the arrow keys. */ moved?: boolean } | null>(null);
   const [listening, setListening] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const recog = useRef<any>(null);
@@ -849,16 +851,37 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
       ...state.connectors.filter((c) => detail.connectorIds.includes(c.id)).map((c) => ({ kind: "App", name: c.name, insert: "@" + c.name, hint: c.description || "connector" })),
       ...detail.routines.map((r) => ({ kind: "Routine", name: r.name, insert: "@" + r.name.replace(/\s+/g, "-"), hint: r.scheduleText })),
     ];
-    return all.filter((s) => s.name.toLowerCase().includes(q)).slice(0, 8);
-  }, [mention, state, detail, bot.id]);
+    // Also the apps it cannot use yet, once you type a letter: one to switch on for it, or one to add first.
+    if (q && !door.limited) {
+      const mine = bot.name.trim(), known = new Set(state.connectors.map((c) => c.url));
+      all.push(...state.connectors.filter((c) => !detail.connectorIds.includes(c.id)).map((c) => ({ kind: "App", name: c.name, insert: "@" + c.name, hint: `Off for ${mine}. Switch it on…`, first: async () => {
+        if (!(await sure(`Let ${mine} use ${c.name}?`, { text: `Each thing it does there asks you first, except what you always allow${bot.auto_review ? " and what Auto Review lets through" : ""}. You can switch it off again under Details.`, yes: "Switch on" }))) return false;
+        await api("PUT", `/api/bots/${bot.id}/connectors`, { ids: [...detail.connectorIds, c.id] });
+        await refresh().catch(() => {});
+        return true;
+      } })));
+      all.push(...FEATURED.filter((a) => !known.has(a.url)).map((a) => ({ kind: "App", name: a.title, insert: "", hint: "Not connected. Connect…", first: async () => { ask.apps(a.name); return false; } })));
+    }
+    const at = (s: Suggestion) => { const n = s.name.toLowerCase(); return n.startsWith(q) ? 0 : n.includes(q) || n.replace(/\s+/g, "-").includes(q) ? 1 : 2; };
+    // What can be used comes before what cannot, and names that begin with what you typed before the others.
+    return all.filter((s) => at(s) < (s.first ? 1 : 2) || (s.first && s.name.toLowerCase().split(/[\s-]+/).some((w) => w.startsWith(q)))).sort((a, b) => Number(!!a.first) - Number(!!b.first) || at(a) - at(b)).slice(0, 8);
+  }, [mention, state, detail, bot.id, bot.name, refresh]);
+
+  // Return takes the marked one. An app that is not switched on is marked only by the arrow keys: "meet at @google"
+  // and Return still sends the message instead of opening a dialog.
+  const aimed = mention && suggestions[mention.index] && (mention.moved || !suggestions[mention.index].first) ? mention.index : -1;
 
   const onDraft = (value: string, caret: number) => {
     setDraft(value);
     const typed = typedMention(value.slice(0, caret));
     setMention(typed !== undefined ? { query: typed, index: 0 } : null);
   };
-  const pick = (s: Suggestion) => {
+  const pick = async (s: Suggestion) => {
     const el = input.current!;
+    if (s.first) {
+      setMention(null);
+      try { if (!(await s.first())) return; } catch (e: any) { onError(e.message); return; }
+    }
     const before = withoutTypedMention(draft.slice(0, el.selectionStart)) + s.insert + " ";
     setDraft(before + draft.slice(el.selectionStart));
     setMention(null);
@@ -927,7 +950,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
         {mention && suggestions.length > 0 && (
           <div className="suggest" role="listbox">
             {suggestions.map((s, i) => (
-              <button key={s.kind + s.name} role="option" aria-selected={i === mention.index} className={i === mention.index ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); pick(s); }}>
+              <button key={s.kind + s.name} role="option" aria-selected={i === aimed} className={i === aimed ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); void pick(s); }}>
                 <span className="suggest-kind">{s.kind}</span><span>{s.name}</span><span className="muted suggest-hint">{s.hint}</span>
               </button>
             ))}
@@ -962,8 +985,8 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
             onPaste={(e) => { const imgs = [...e.clipboardData.files]; if (imgs.length) { e.preventDefault(); void addFiles(imgs); } }}
             onKeyDown={(e) => {
               if (mention && suggestions.length) {
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMention({ ...mention, index: (mention.index + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length }); return; }
-                if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[mention.index]); return; }
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMention({ ...mention, moved: true, index: aimed < 0 ? (e.key === "ArrowDown" ? 0 : suggestions.length - 1) : (aimed + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length }); return; }
+                if ((e.key === "Enter" || e.key === "Tab") && aimed >= 0) { e.preventDefault(); void pick(suggestions[aimed]); return; }
                 if (e.key === "Escape") { setMention(null); return; }
               }
               if (e.key === "Escape" && replyTo) { setReplyTo(null); return; }
