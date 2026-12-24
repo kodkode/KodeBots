@@ -585,7 +585,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .stepfold-outline { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .stepfold-line .link { flex: none; font-size: 13px; }
 .stepfold-body { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px 5px; padding-left: 10px; border-left: 2px solid var(--line); }
-.msg.found { outline: 2px solid var(--mention); outline-offset: 2px; transition: outline-color 0.6s; }
+.msg.found, .trace.found, .decided.found { outline: 2px solid var(--mention); outline-offset: 2px; transition: outline-color 0.6s; }
 
 /* Search results in the palette: where, who and when, then the words around what was found. */
 .palette-section { font-size: 12px; color: var(--muted); padding: 10px 10px 4px; }
@@ -890,3 +890,23 @@ button:active:not(:disabled) { filter: brightness(0.94); }
 /* The chat's name is the page's heading for a screen reader; it looks like the button it is. */
 .title-line { display: contents; }
 .bot-row.active .bot-time { color: var(--muted); }
+
+/* Today and the Record behind one switch; what runs now and what comes next. */
+.switch { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface); border-radius: 999px; }
+.switch button { border: 0; background: none; border-radius: 999px; padding: 4px 16px; font-weight: 550; color: var(--muted); }
+.switch button[aria-pressed="true"] { background: var(--raised); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+.record-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.record-bar .chips { flex: 0 1 auto; }
+.record-bar select { width: auto; max-width: 150px; }
+.record-bar input { flex: 1 1 150px; width: auto; min-width: 0; }
+.record-row { padding-block: 7px; }
+.record-row .run-status { flex: none; color: var(--muted); }
+.record-row .run-status.done { color: var(--ok); } .record-row .run-status.error { color: var(--danger); } .record-row .run-status.skipped { color: var(--warn); }
+.record-row strong { font-weight: 450; }
+.record-row .clamp1 { font-size: 13px; }
+.record-more { align-self: center; margin-top: 18px; }
+.record-end { text-align: center; margin-top: 18px; }
+.trace.found, .decided.found { border-radius: 8px; }
+.now-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); align-self: center; flex: none; animation: now-dot 1.6s ease-in-out infinite; }
+@keyframes now-dot { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .now-dot { animation: none; } }

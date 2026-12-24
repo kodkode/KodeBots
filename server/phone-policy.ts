@@ -77,6 +77,7 @@ const MAC_ONLY: Record<string, string> = {
 
 /** Routes the phone app does not use yet. Each moves to PHONE_ALLOW with the screen that needs it. */
 const NOT_YET = [
+  "record", // everything the Bots did, with every approval: a list to read at a desk; the phone has Today
   "importMemory", // pasting another assistant's memory in is a desktop job; nothing on the phone uses it
 ];
 

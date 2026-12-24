@@ -41,7 +41,8 @@ export function withSteps(items: Item[]): Entry[] {
   }
   return out.map((e) => ("steps" in e && e.steps.length === 1 ? { item: e.steps[0] } : e));
 }
-const stepLabel = (i: Item) =>
+/** What a step did, in a few words ("Ran a command"). */
+export const stepLabel = (i: Item) =>
   i.kind === "thinking" ? "Thought" : i.kind === "approval" ? decidedLabel(i.data)
     : i.data.status === "running" ? "Working" : i.data.status === "error" ? "Did not finish" : TOOL_LABEL[i.data.tool] ?? i.data.tool;
 
@@ -60,7 +61,7 @@ function StepGroupView({ steps, bot, onError, openPages }: StepProps) {
   const pics: string[] = open ? [] : steps.flatMap((st) => (st.kind === "tool" ? st.data.pics ?? [] : []));
   return (
     <>
-      <div className={"stepfold" + (open ? " open" : "")}>
+      <div className={"stepfold" + (open ? " open" : "")} data-steps={steps.map((s) => s.id).join(" ")}>
         <div className="stepfold-line">
           <button className="stepfold-head" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Hide the steps" : "Show the steps"}>
             <span className="stepfold-count">{steps.length} steps</span><span className="stepfold-outline">{outline}</span>
@@ -180,14 +181,22 @@ export function FindBar({ scroller, stick, stamp, more, loadAll, onClose }: {
 export function useFocusItem(scroller: React.RefObject<HTMLDivElement | null>, stick: React.MutableRefObject<boolean>, focus: string | null | undefined, ready: unknown, done?: () => void) {
   useEffect(() => {
     if (!focus) return;
-    const el = scroller.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(focus)}"]`);
-    if (!el) return;
-    stick.current = false;
-    el.scrollIntoView({ block: "center" });
-    el.classList.add("found");
-    const t = setTimeout(() => el.classList.remove("found"), 2400);
-    done?.();
-    return () => clearTimeout(t);
+    const find = (what: string) => scroller.current?.querySelector<HTMLElement>(what);
+    const id = CSS.escape(focus), here = `[data-item="${id}"]`;
+    let clear: number | undefined;
+    const show = (el: HTMLElement) => {
+      stick.current = false;
+      el.scrollIntoView({ block: "center" });
+      el.classList.add("found");
+      setTimeout(() => el.classList.remove("found"), 2400);
+      done?.();
+    };
+    const el = find(here);
+    if (el) { show(el); return; }
+    // A step inside a closed "N steps" line: open that line, then show it.
+    const fold = find(`[data-steps~="${id}"] .stepfold-head[aria-expanded="false"]`);
+    if (fold) { stick.current = false; fold.click(); clear = window.setTimeout(() => { const step = find(here); if (step) show(step); }, 60); }
+    return () => clearTimeout(clear);
   }, [focus, ready]); // eslint-disable-line
 }
 
@@ -337,7 +346,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply, retry 
     case "tool":
       return (
         <>
-        <details className={"trace " + d.status}>
+        <details className={"trace " + d.status} data-item={item.id}>
           <summary>
             <span>{d.status === "running" ? "Working" : d.status === "error" ? "Did not finish" : TOOL_LABEL[d.tool] ?? d.tool}</span>
             {d.summary && <code>{d.summary}</code>}
@@ -351,7 +360,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply, retry 
     case "approval": {
       if (d.status !== "pending") {
         return (
-          <div className={"decided " + d.status}>
+          <div className={"decided " + d.status} data-item={item.id}>
             <span>{decidedLabel(d)}</span> · {d.title}
             {d.status === "auto" && d.reason ? <span className="muted"> · {d.reason}</span> : null}
             <code>{String(d.summary).split("\n")[0].slice(0, 120)}</code>
@@ -591,7 +600,7 @@ function SecureForm({ item, onError }: { item: Item; onError: (m: string) => voi
   const [v, setV] = useState({ username: "", password: "", save: !door.limited });
   const [busy, setBusy] = useState(false);
   if (d.status !== "pending") {
-    return <div className={"decided " + (d.status === "filled" ? "auto" : "deny")}><span>{d.status === "filled" ? "Filled into the page" : "Sign-in form closed"}</span> · {d.site}{d.status === "filled" ? <span className="muted"> · secret values were never shown to your Bot</span> : null}</div>;
+    return <div className={"decided " + (d.status === "filled" ? "auto" : "deny")} data-item={item.id}><span>{d.status === "filled" ? "Filled into the page" : "Sign-in form closed"}</span> · {d.site}{d.status === "filled" ? <span className="muted"> · secret values were never shown to your Bot</span> : null}</div>;
   }
   const answer = (body: Record<string, unknown>) => { setBusy(true); api("POST", `/api/secure-forms/${item.id}`, body).catch((e) => onError(e.message)).finally(() => setBusy(false)); };
   return (

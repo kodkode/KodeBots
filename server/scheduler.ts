@@ -40,8 +40,8 @@ export async function runRoutine(r: Routine, payload?: string) {
   const res = await submit(r.bot_id, { text, origin: payload ? "webhook" : "routine", label: r.name, routineId: r.id, task: r.prompt, fresh: r.fresh ? r.id : undefined, ...(r.kind === "watch" ? { started: "watch" } : {}) })
     .catch((e) => ({ status: "error" as const, text: String(e) }));
   run("INSERT INTO routine_runs (id, routine_id, ts, status, summary, cost) VALUES (?, ?, ?, ?, ?, ?)", uid(), r.id, now, res.status, res.text.slice(0, 400), "cost" in res ? res.cost ?? null : null);
-  // Keep the last 20 runs of each routine.
-  run("DELETE FROM routine_runs WHERE routine_id = ? AND id NOT IN (SELECT id FROM routine_runs WHERE routine_id = ? ORDER BY ts DESC LIMIT 20)", r.id, r.id);
+  // The Record on Today lists them, so many are kept; not without end, for a routine that runs every ten minutes.
+  run("DELETE FROM routine_runs WHERE routine_id = ? AND id NOT IN (SELECT id FROM routine_runs WHERE routine_id = ? ORDER BY ts DESC LIMIT 500)", r.id, r.id);
 }
 
 // Checks twice a minute. A routine whose Bot is busy waits for the next check instead of queueing up.

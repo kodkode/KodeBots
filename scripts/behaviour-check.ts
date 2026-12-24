@@ -274,6 +274,23 @@ const parts: Record<string, (a: string) => Promise<void>> = {
     await call("POST", `/api/items/${late.id}/retry`, {}); await wait(150); await idle(a);
     check("a routine that failed runs again as itself", (await routine(a, r)).runs.length === 2, (await routine(a, r)).runs);
   },
+  "the record": async (a) => {
+    const record = async (o: Record<string, string> = {}) => (await call("GET", "/api/record?" + new URLSearchParams({ bot: a, ...o }))).json;
+    await say(a, "run echo 100%_done"); await until(async () => (await items(a)).some((i) => i.kind === "approval" && i.data.status === "pending"));
+    check("a card still waiting is not in it", !(await record()).entries.some((e: any) => e.kind === "approval"));
+    await allow(a); await idle(a);
+    const r = (await call("POST", `/api/bots/${a}/routines`, { name: "Morning look", prompt: "remember the weather", schedule: daily })).json.id;
+    await call("POST", `/api/routines/${r}/run`); await wait(150); await idle(a);
+    const all = await record();
+    check("it lists steps, approvals and routine runs, newest first", ["tool", "approval", "run"].every((k) => all.entries.some((e: any) => e.kind === k)) && all.entries.every((e: any, i: number) => !i || e.ts <= all.entries[i - 1].ts), all.entries.map((e: any) => [e.kind, e.data.status]));
+    check("each filter shows its own kind", (await record({ kind: "runs" })).entries.every((e: any) => e.kind === "run") && (await record({ kind: "steps" })).entries.every((e: any) => e.kind === "tool") && (await record({ kind: "answers" })).entries.every((e: any) => e.kind === "approval"));
+    check("words are found as written, a % too", (await record({ q: "100%_done" })).entries.length > 0 && (await record({ q: "100%Xdone" })).entries.length === 0 && (await record({ q: "morning LOOK" })).entries.length === 1);
+    check("what a step printed is not sent", all.entries.every((e: any) => !("output" in e.data)));
+    const rest = await record({ until: String(all.until), skip: "1" });
+    check("the next part carries on where the last ended", rest.entries[0].id === all.entries[1].id && rest.until === all.until);
+    const next = (await call("GET", "/api/today")).json.next;
+    check("Today says what runs next", next.some((n: any) => n.id === r && n.at > Date.now() && n.when), next);
+  },
   "files": async (a) => {
     const name = `ישיבה ${a.slice(0, 6)}'s.html`;
     fs.writeFileSync(path.join(WORKSPACE, name), "<script>1</script>");

@@ -1225,6 +1225,10 @@ starters and Copy on code; **its code is written but has not been built or run y
   Page shared by link. Hebrew and Arabic lists, quotes and previews start on the right side.
 - The app asks in its own windows, never the browser's; menus work from the keyboard; Escape closes one window at a
   time; the theme follows the Mac while the window is open; a lost connection is said.
+- Today has two views. **Today** also says which Bots are working now and which routines come next. **Record** lists every
+  step the Bots took, every approval with how you answered it, and every routine run (the last 500 of each), with
+  filters and a search; a line opens its place in the chat. Meta's Muse keeps such a record, which is where the idea is
+  from. It is on the Mac only for now (`GET /api/record`, closed to a phone).
 - For everyone who needs it: your messages sit on a shade of the Bot's colour dark enough for white words (4.5:1), and
   the parts of the window have names for a screen reader. An automatic audit (axe) went from 39 remarks to 2 small ones.
 - Tested in Chromium on Linux with the stand-in model: each of the above by a script and by eye, in both themes and

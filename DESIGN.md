@@ -418,6 +418,10 @@ were not seen, so the behaviour is theirs and every look is ours.
 - **Lost connection**: an amber pill at the top after 2.5 seconds, gone when it is back.
 - **Loading** is grey outlines, shown only after a quarter of a second. Windows and menus arrive in 0.1 to 0.16 s;
   Reduce Motion turns that off.
+- **Today and Record**: a two-part switch where the title was. "Working now" and "Coming up" are rows like the others on
+  Today. The Record is one line per thing done: the Bot's face, what happened (coloured only when it was allowed, refused
+  or went wrong), what it was about, and the time, under a heading per day. From Meta's words about Muse ("a full
+  record of everything it has done and plans to do next, along with every permission you've approved"); no picture seen.
 - **Your bubble** in the light theme is the Bot's colour, darkened just enough for white words to reach 4.5:1 (blue
   1285ff becomes 0c73e0). The face and the Send button keep the colour itself.
 - **Right-to-left**: a list, a quote and a one-line preview each take the side of their own words.

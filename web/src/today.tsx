@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Bot, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Loading, dollars } from "./ui.tsx";
 import { ItemView } from "./chat.tsx";
+import { Record as Records } from "./record.tsx";
 
 type Run = { ts: number; status: string; summary: string; cost: number | null; routine_id: string; name: string; bot_id: string };
 type Reply = { id: string; bot_id: string; ts: number; unread: boolean; preview: string };
 type PageRow = { id: string; bot_id: string; title: string; updated: number };
-type TodayData = { waiting: Item[]; runs: Run[]; replies: Reply[]; pages: PageRow[]; spend: { today: number; cap: number } };
+type Next = { id: string; name: string; bot_id: string; at: number; when: string };
+type TodayData = { waiting: Item[]; runs: Run[]; next: Next[]; replies: Reply[]; pages: PageRow[]; spend: { today: number; cap: number } };
 
 const clock = (ts: number) => {
   const d = new Date(ts), now = new Date();
@@ -15,15 +17,25 @@ const clock = (ts: number) => {
   const y = new Date(now); y.setDate(now.getDate() - 1);
   return d.toDateString() === y.toDateString() ? `Yesterday ${time}` : d.toLocaleDateString([], { month: "short", day: "numeric" });
 };
-const RUN_STATUS: Record<string, string> = { done: "Done", error: "Failed", stopped: "Stopped", skipped: "Skipped" };
+export const RUN_STATUS: Record<string, string> = { done: "Done", error: "Failed", stopped: "Stopped", skipped: "Skipped" };
 
-/** One place for the start of the day: what waits for your OK, what ran without you in the last 24 hours,
+/** "9:00 AM", "Tomorrow 9:00 AM", "Friday 9:00 AM", then a date. */
+const ahead = (ts: number) => {
+  const d = new Date(ts), now = new Date(), t = new Date(now);
+  t.setDate(now.getDate() + 1);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === now.toDateString() ? time : d.toDateString() === t.toDateString() ? `Tomorrow ${time}`
+    : `${d.toLocaleDateString([], ts - now.getTime() < 6 * 86400_000 ? { weekday: "long" } : { month: "short", day: "numeric" })} ${time}`;
+};
+
+/** One place for the start of the day: what waits for your OK, what is running and what comes next, what ran without you in the last 24 hours,
  *  each Bot's latest reply, and the Pages written this week. Everything opens where it lives. */
 export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
   state: State; tick: number; openBot: (id: string, itemId?: string) => void; openGroup: (id: string) => void;
   openPage: (botId: string, pageId: string) => void; onError: (m: string) => void;
 }) {
   const [data, setData] = useState<TodayData | null>(null);
+  const [view, setView] = useState<"today" | "record">("today");
   const first = useRef(true);
   // Anything that changes what this shows (a card answered, a reply, a routine finishing) bumps `tick`;
   // a burst of them reloads once.
@@ -38,17 +50,26 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
   );
   const now = new Date();
   const waiting = data?.waiting.filter((i) => bot(i.bot_id)) ?? [];
+  const working = state.bots.filter((b) => b.running && !b.attention); // one that waits for you is listed above
   const share = data && data.spend.cap > 0 ? data.spend.today / data.spend.cap : 0;
 
   return (
     <main className="chat today">
       <header>
         <span className="spacer" />
-        <span className="title static"><Icon name="sun" size={18} /><span>Today</span></span>
+        <span className="switch" role="group" aria-label="View">
+          <button aria-pressed={view === "today"} onClick={() => setView("today")}>Today</button>
+          <button aria-pressed={view === "record"} onClick={() => setView("record")} title="Everything your Bots did, and every approval">Record</button>
+        </span>
         <span className="spacer right" />
       </header>
       <div className="transcript">
-        <div className="column today-col">
+        {view === "record" ? (
+          <div className="column today-col">
+            <div className="today-head"><h1>Record</h1><p className="muted">Everything your Bots did, and every approval you gave or refused.</p></div>
+            <Records state={state} tick={tick} openBot={openBot} openGroup={openGroup} onError={onError} />
+          </div>
+        ) : <div className="column today-col">
           <div className="today-head">
             <h1>{now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</h1>
             {data && (
@@ -70,6 +91,44 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
                   <ItemView item={i} bot={bot(i.bot_id)!} onError={onError} openPages={() => {}} />
                 </div>
               ))}
+            </section>
+          )}
+
+          {working.length > 0 && (
+            <section className="today-section">
+              <h2>Working now</h2>
+              <div className="today-list">
+                {working.map((b) => (
+                  <button className="today-row" key={b.id} onClick={() => openBot(b.id)}>
+                    <Avatar bot={b} size={28} />
+                    <span className="today-text">
+                      <span className="today-line"><strong dir="auto">{b.name.trim()}</strong><span className="now-dot" />
+                        {b.queued > 0 && <span className="today-time muted">{b.queued} waiting</span>}</span>
+                      <span className="muted clamp2" dir="auto">{b.preview || "Working"}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {data && data.next.length > 0 && (
+            <section className="today-section">
+              <h2>Coming up</h2>
+              <div className="today-list">
+                {data.next.filter((r) => bot(r.bot_id)).map((r) => {
+                  const b = bot(r.bot_id)!;
+                  return (
+                    <button className="today-row" key={r.id} onClick={() => openBot(r.bot_id)}>
+                      <Avatar bot={b} size={28} />
+                      <span className="today-text">
+                        <span className="today-line"><strong dir="auto">{r.name}</strong><span className="muted">· {b.name.trim()}</span><span className="today-time muted">{ahead(r.at)}</span></span>
+                        <span className="muted clamp1">{r.when.charAt(0).toUpperCase() + r.when.slice(1)}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </section>
           )}
 
@@ -140,10 +199,10 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
             </section>
           )}
 
-          {data && !waiting.length && !data.runs.length && !data.replies.length && !data.pages.length && (
+          {data && !waiting.length && !working.length && !data.next.length && !data.runs.length && !data.replies.length && !data.pages.length && (
             <p className="muted">A quiet day so far: no routine has run and no Bot has replied in the last 24 hours.</p>
           )}
-        </div>
+        </div>}
       </div>
     </main>
   );

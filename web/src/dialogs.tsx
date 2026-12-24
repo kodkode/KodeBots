@@ -210,7 +210,7 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
     const bots: Row[] = state.bots.filter((b) => !needle || b.name.toLowerCase().includes(needle) || b.job.toLowerCase().includes(needle))
       .map((b) => ({ key: b.id, label: b.name.trim(), hint: b.preview || b.job.split("\n")[0], bot: b, run: () => onPick(b.id) }));
     const actions: Row[] = [
-      { key: "today", label: "Today", hint: "What waits for you, routine runs, latest replies", run: () => onAction("today") },
+      { key: "today", label: "Today", hint: "What waits for you, what runs next, and the record", run: () => onAction("today") },
       { key: "new", label: "New Bot", hint: "Create a Bot", run: () => onAction("new") },
       { key: "new-group", label: "New group chat", hint: "Two to six Bots in one conversation", run: () => onAction("new-group") },
       { key: "shortcuts", label: "Keyboard shortcuts", hint: "Every shortcut in one list", run: () => onAction("shortcuts") },

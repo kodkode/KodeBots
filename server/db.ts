@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS group_members (
 `);
 for (const ddl of ["ALTER TABLE inbox ADD COLUMN group_id TEXT NOT NULL DEFAULT ''"]) { try { db.exec(ddl); } catch {} }
 db.exec("CREATE INDEX IF NOT EXISTS items_group ON items (group_id, ts)");
+db.exec("CREATE INDEX IF NOT EXISTS items_ts ON items (ts)"); // the Record reads all Bots together, back in time
 try { db.exec("ALTER TABLE rules ADD COLUMN kind TEXT NOT NULL DEFAULT 'command'"); } catch {}
 try { db.exec("ALTER TABLE bots ADD COLUMN browser INTEGER NOT NULL DEFAULT 0"); } catch {}
 // Where Apple reaches this phone with a notification ("" = it has not asked for any). See push.ts.

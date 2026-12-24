@@ -465,7 +465,34 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       return [{ id: last.id, bot_id: b.id, ts: last.ts, unread: last.ts > b.read_at, preview: snippet(text, "", 0, 220) }];
     }).sort((a, b) => b.ts - a.ts);
     const pages = all("SELECT id, bot_id, title, updated FROM pages WHERE updated > ? ORDER BY updated DESC LIMIT 8", Date.now() - 7 * 24 * 3600_000);
-    return { waiting: who.via === "phone" ? waiting.map(trimForPhone) : waiting, runs, replies, pages, spend: { today: spentToday(), cap: capDollars() } };
+    const next = all<any>("SELECT * FROM routines WHERE enabled = 1 AND next_run IS NOT NULL ORDER BY next_run LIMIT 5")
+      .map((r) => ({ id: r.id, name: r.name, bot_id: r.bot_id, at: r.next_run, when: describeSchedule(JSON.parse(r.schedule), zoneOf(r.bot_id)) }));
+    return { waiting: who.via === "phone" ? waiting.map(trimForPhone) : waiting, runs, next, replies, pages, spend: { today: spentToday(), cap: capDollars() } };
+  }],
+  // The Record: every step the Bots took, every approval and sign-in with how it was answered, and every routine run,
+  // newest first. `until` keeps the pages of one reading in step while new things happen.
+  ["record", "GET", /^\/api\/record$/, (_m, _req, url) => {
+    const p = url.searchParams, SIZE = 60;
+    const until = Number(p.get("until")) || Date.now(), skip = Math.max(0, Math.floor(Number(p.get("skip")) || 0));
+    const kind = p.get("kind") ?? "all", bot = p.get("bot") ?? "", like = containing((p.get("q") ?? "").trim().slice(0, 100));
+    const kinds = kind === "answers" ? "'approval', 'secure_form'" : kind === "steps" ? "'tool'" : "'approval', 'secure_form', 'tool'";
+    // Each half stops at the lines this page needs, walking back in time by an index: a chat history can hold tens of
+    // thousands of steps, and nothing else is served while this reads.
+    const need = skip + SIZE + 1;
+    const items = kind === "runs" ? [] : all<any>(`SELECT id, bot_id, group_id, ts, kind, rowid AS seq, data FROM items
+        WHERE kind IN (${kinds}) AND ts <= ? ${bot ? "AND bot_id = ?" : ""} AND json_extract(data, '$.status') NOT IN ('pending', 'running')
+        AND (COALESCE(json_extract(data, '$.title'), '') || ' ' || COALESCE(json_extract(data, '$.site'), '') || ' ' || COALESCE(json_extract(data, '$.summary'), '')) LIKE ? ESCAPE '\\'
+        ORDER BY ts DESC, rowid DESC LIMIT ?`, ...[until, ...(bot ? [bot] : []), like, need])
+      .map(({ data, ...r }) => {
+        const d = JSON.parse(data);
+        return { ...r, data: { status: d.status, tool: d.tool, title: d.title, site: d.site, reason: d.reason, edited: d.edited, summary: String(d.summary ?? "").slice(0, 300), draft: Array.isArray(d.draft) ? [] : undefined } };
+      });
+    const runs = kind === "answers" || kind === "steps" ? [] : all<any>(`SELECT rr.id, r.bot_id, rr.ts, rr.rowid AS seq, r.name, rr.status, rr.summary, rr.cost
+        FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id WHERE rr.ts <= ? AND (? = '' OR r.bot_id = ?) AND (r.name || ' ' || rr.summary) LIKE ? ESCAPE '\\'
+        ORDER BY rr.ts DESC, rr.rowid DESC LIMIT ?`, until, bot, bot, like, need)
+      .map(({ id, bot_id, ts, seq, ...data }) => ({ id, bot_id, group_id: "", ts, kind: "run", seq, data }));
+    const rows = [...items, ...runs].sort((a, b) => b.ts - a.ts || b.seq - a.seq).slice(skip, need);
+    return { until, more: rows.length > SIZE, entries: rows.slice(0, SIZE).map(({ seq, ...r }) => r) };
   }],
   ["usage", "GET", /^\/api\/usage$/, () => {
     const since = new Date(Date.now() - 6 * 86400_000);
