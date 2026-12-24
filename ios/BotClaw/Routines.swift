@@ -202,7 +202,6 @@ struct RoutineView: View {
 
     /// A routine that runs when a web page shows something new. The Mac reads the page on its own, on an interval.
     @ViewBuilder private var watching: some View {
-        let inner = RoundedRectangle(cornerRadius: 14, style: .continuous)
         if !watchesApp {
             FormField(label: "Address") {
                 TextField("https://example.com/prices", text: $url).font(.callout).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox(inCard: true)

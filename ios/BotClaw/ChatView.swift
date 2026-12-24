@@ -258,6 +258,10 @@ struct ChatView: View {
                 if note.userInfo?["botId"] as? String == botId { Task { await attachHandedOver() } }
             }
             .task { await attachHandedOver() }
+            if let bot, let why = model.noModel(bot) {
+                Text(why).font(.small).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 6)
+            }
             Composer(placeholder: "Ask \(bot?.name ?? "")", draft: $draft, running: bot?.running == true,
                      send: { text in
                          // Sending ends dictation there: words still on their way would land in the emptied field.

@@ -480,6 +480,15 @@ final class AppModel: ObservableObject {
         do { _ = try await client.send("POST", "/m/api/approvals/\(itemId)", body: ["decision": "save", "edits": edits]) } catch { report(error, lost: "Not saved") }
     }
 
+    /// What a chat says over its message field when the Bot has no real model to think with, as on the Mac.
+    /// Keys are only ever added on the Mac, so this says where; nil when there is nothing to say.
+    func noModel(_ bot: Bot) -> String? {
+        guard let p = providers.first(where: { $0.id == bot.providerId }) else { return nil }
+        if p.kind == "mock" { return "\(bot.name) has no model yet. What it says and does here is a scripted example. Add a model key on your Mac, then choose its model under Details." }
+        if ["anthropic", "openai", "xai", "openrouter"].contains(p.id), !p.hasKey { return "No key is saved for \(p.name), so \(bot.name) cannot answer. Add one on your Mac." }
+        return nil
+    }
+
     /// `lost` is what did not happen, for something you asked for: said at once, since the line at the top may already be there.
     private func report(_ error: Error, lost: String? = nil) {
         if error is CancellationError { return }   // a request the app dropped itself, for example when a screen closed
