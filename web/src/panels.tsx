@@ -368,7 +368,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
     );
   }
   const rename = () => void askText("Rename this Page", { value: open.title, yes: "Rename" }).then((title) => { if (title?.trim() && title.trim() !== open.title) api("PUT", `/api/pages/${open.id}`, { title: title.trim().slice(0, 200), content: open.content }).then(() => load(open.id)).then(refresh).catch((e) => onError(e.message)); });
-  const remove = () => void sure(`Delete “${open.title}”?`, { text: "The Page goes, with its earlier versions.", yes: "Delete", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/pages/${open.id}`).then(() => setOpen(null)).then(refresh).catch((e) => onError(e.message)); });
+  const remove = () => void sure(`Delete “${open.title}”?`, { text: "The Page is deleted for good.", yes: "Delete", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/pages/${open.id}`).then(() => setOpen(null)).then(refresh).catch((e) => onError(e.message)); });
   return (
     <div className="panel-body">
       {more && <Menu {...more} onClose={() => setMore(null)} items={[
