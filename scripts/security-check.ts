@@ -741,6 +741,11 @@ await server.connect(new StdioServerTransport());
         await wait(5000);
         const full = String((await items(c)).filter((i) => i.kind === "tool").pop()?.data.output ?? "");
         const onPhone = JSON.parse((await phone("GET", `/m/api/bots/${c}?limit=50`, token)).text).items.filter((i: any) => i.kind === "tool").pop();
+        const held = async () => JSON.parse((await phone("GET", "/m/api/state", token)).text).held;
+        const stopped = (await phone("POST", "/m/api/hold", token, { on: true })).status === 200 && (await held()) > 0;
+        check("a phone can stop everything, and resume; without a token it can do neither", stopped
+          && (await phone("POST", "/m/api/hold", "wrong", { on: false })).status === 401 && (await held()) > 0
+          && (await phone("POST", "/m/api/hold", token, { on: false })).status === 200 && (await held()) === 0);
         check("very long tool output is cut for a phone and whole on the Mac", full.length > 25_000 && onPhone?.data.output.length === 20_000 && onPhone.data.outputTruncated === true, `${full.length} ${onPhone?.data.output?.length}`);
 
         // The phone's live stream carries chat events only.

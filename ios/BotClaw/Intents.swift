@@ -168,6 +168,21 @@ struct StartDictationIntent: AudioRecordingIntent, LiveActivityIntent {
     }
 }
 
+/// "Stop everything" by voice or from a button on the Lock Screen: the quickest way to it when the phone is not in hand.
+/// It asks nothing first; Resume, in Today, undoes it.
+struct StopEverythingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Stop All Bots"
+    static let description = IntentDescription("Stops every Bot now and holds all routines until you press Resume in Today.")
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let client = try pairedClient()
+        defer { client.invalidate() }
+        do { _ = try await client.send("POST", "/m/api/hold", body: ["on": true]) }
+        catch { throw IntentProblem.unreachable(error.localizedDescription) }
+        return .result(dialog: "Your Bots are stopped. No routine starts until you press Resume in Today.")
+    }
+}
+
 struct KodeBotsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: StartDictationIntent(),
@@ -176,6 +191,9 @@ struct KodeBotsShortcuts: AppShortcutsProvider {
         AppShortcut(intent: SendMessageIntent(),
                     phrases: ["Send a message in \(.applicationName)", "Message \(\.$bot) in \(.applicationName)"],
                     shortTitle: "Send Message", systemImageName: "paperplane")
+        AppShortcut(intent: StopEverythingIntent(),
+                    phrases: ["Stop my Bots in \(.applicationName)", "Stop all Bots in \(.applicationName)", "Stop everything in \(.applicationName)"],
+                    shortTitle: "Stop All Bots", systemImageName: "stop.circle")
         AppShortcut(intent: ListBotsIntent(),
                     phrases: ["List my Bots in \(.applicationName)", "Which Bots do I have in \(.applicationName)"],
                     shortTitle: "List Bots", systemImageName: "person.2")

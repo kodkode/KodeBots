@@ -1241,7 +1241,7 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
 - Connect apps: Notion, Todoist, Linear and monday.com connect with one press and a sign-in, as apps do in ChatGPT and Grok;
   before, every app needed a form filled in. When you come back from signing in it finishes by itself (before, it said
   "Not connected yet" until you pressed again), and you choose there which Bots may use it. "@" finds these apps too.
-- **Stop everything**, on Today, in the search box and on the iPhone: every Bot stops now, and no routine, watch, webhook, email
+- **Stop everything**, on Today, in the search box, on the iPhone and through Siri ("Stop my Bots in KodeBots"): every Bot stops now, and no routine, watch, webhook, email
   or Slack trigger starts until you press Resume, also after a restart. What came due meanwhile is noted as skipped and waits for its
   next time; a one-time routine says in the chat that it did not run. You can still write to a Bot or run a routine by hand.
 - **"Stop" means stop.** Written to a Bot at work (or a group, or from Telegram, Slack or email) it now stops it at once. Before,
