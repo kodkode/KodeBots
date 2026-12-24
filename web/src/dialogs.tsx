@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, door, saveLocalLook, type Bot, type Settings, type State, type Template } from "./api.ts";
-import { Avatar, COLORS, Icon, Modal, SHAPES, dollars } from "./ui.tsx";
+import { Avatar, COLORS, Icon, Loading, Modal, SHAPES, dollars } from "./ui.tsx";
+import { useOverlay } from "./overlay.ts";
+import { sure } from "./ask-box.tsx";
 import { describeSchedule, type ScheduleShape } from "./schedule-words.ts";
 import { AvatarPicker, BotForm, type BotValues } from "./panels.tsx";
 
@@ -121,9 +123,11 @@ function ImportTemplate({ provider, onBack, onClose, onCreated }: {
 // Shown once when there are Bots but none is the primary one.
 export function PrimaryIntro({ state, onClose, onPick, onCreate }: { state: State; onClose: () => void; onPick: (id: string) => void; onCreate: () => void }) {
   const [choosing, setChoosing] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useOverlay(box, onClose);
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal intro" role="dialog" aria-label="Introducing Primary Bot">
+      <div className="modal intro" role="dialog" aria-modal="true" aria-label="Introducing Primary Bot" ref={box}>
         <span className="intro-avatar"><Avatar bot={{ id: "intro", name: "P", color: "var(--intro-face)", shape: "circle", avatar: 0 }} size={64} /><span className="intro-star"><Icon name="star" size={12} /></span></span>
         <h2>Introducing Primary Bot</h2>
         <p className="muted">Your primary Bot works proactively. It is your go-to for everyday tasks, hands work to your other Bots, and checks in when it needs your help.</p>
@@ -152,7 +156,7 @@ const NOTHING = { messages: [], pages: [], routines: [], files: [] };
 
 const SHORTCUTS: [string, [string, string][]][] = [
   ["Find your way", [["⌘K", "Search everything"], ["⌘⇧F", "Search Bots"], ["⌘F", "Find in this chat"], ["⌘1 – ⌘9", "Open a chat by its place in the sidebar"], ["⌥↑  ⌥↓", "Previous or next chat"], ["⌘[  ⌘]", "Back, forward"], ["⌃Tab", "The chat you were in before"], ["⌘B", "Show or hide the sidebar"]]],
-  ["Write", [["⌘I", "Go to the message box"], ["Enter", "Send"], ["⇧Enter", "New line"], ["⌘L", "Add the selected text to the message"], ["⌘D", "Start or stop dictation"], ["@", "Mention a Bot, skill, app or routine"]]],
+  ["Write", [["⌘I", "Go to the message box"], ["Enter", "Send"], ["⇧Enter", "New line"], ["⌘L", "Add the selected text to the message"], ["⌘D", "Start or stop dictation"], ["↑", "Your last message again, in an empty box"], ["@", "Mention a Bot, skill, app or routine"]]],
   ["Make and manage", [["⌘N", "New Bot"], ["⌘⇧N", "New group chat"], ["⌘⇧M", "Connect apps"], ["⌘⇧,", "This Bot's settings"], ["⌘⇧I", "Show or hide the side panel"], ["⌘,", "Settings"], ["⌘/", "This list"]]],
 ];
 /** Every keyboard shortcut, in one place (⌘/). */
@@ -242,13 +246,14 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
   useEffect(() => { document.querySelector(".palette-list .active")?.scrollIntoView({ block: "nearest" }); }, [index]);
   const needle = q.trim();
   const searching = needle.length >= 2 && found.q !== needle;
+  const box = useRef<HTMLDivElement>(null);
+  useOverlay(box, onClose);
   return (
     <div className="overlay top" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="palette" role="dialog" aria-label="Search">
+      <div className="palette" role="dialog" aria-modal="true" aria-label="Search" ref={box}>
         <input dir="auto" autoFocus value={q} placeholder="Search Bots, chats, Pages, routines and files" onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Escape") onClose();
-            else if (e.key === "ArrowDown") { e.preventDefault(); setIndex((i) => Math.min(i + 1, results.length - 1)); }
+            if (e.key === "ArrowDown") { e.preventDefault(); setIndex((i) => Math.min(i + 1, results.length - 1)); }
             else if (e.key === "ArrowUp") { e.preventDefault(); setIndex((i) => Math.max(i - 1, 0)); }
             else if (e.key === "Enter") results[index]?.run();
           }} />
@@ -276,10 +281,11 @@ type Pane = typeof PANES[number];
 // What another Mac can change through the phone door. The rest is set up on the Mac that runs KodeBots.
 const DOOR_PANES: Pane[] = ["General", "Auto Review", "Usage"];
 
-export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
+export function SettingsDialog({ state, refresh, onClose, onError, openBot, at = "General" }: {
+  at?: Pane;
   state: State; refresh: () => Promise<void>; onClose: () => void; onError: (m: string) => void; openBot: (id: string) => void;
 }) {
-  const [pane, setPane] = useState<Pane>("General");
+  const [pane, setPane] = useState<Pane>(at);
   const save = (patch: Partial<Settings>) => {
     // Through the door the theme and accent are this window's own; everything else is the Mac's.
     if (state.limited && (patch.theme !== undefined || patch.accent !== undefined)) {
@@ -292,7 +298,7 @@ export function SettingsDialog({ state, refresh, onClose, onError, openBot }: {
   };
   const panes = state.limited ? DOOR_PANES : PANES;
   return (
-    <Modal title="Settings" wide onClose={onClose}>
+    <Modal title="Settings" wide tall onClose={onClose}>
       <div className="settings">
         <nav>
           {panes.map((p) => <button key={p} className={pane === p ? "active" : ""} onClick={() => setPane(p)}>{p}</button>)}
@@ -396,16 +402,16 @@ function ReviewRules({ state, save }: { state: State; save: (p: Partial<Settings
 }
 
 function Computer({ onError, refresh }: { onError: (m: string) => void; refresh: () => Promise<void> }) {
-  const run = (url: string, question: string) => { if (confirm(question)) void api("POST", url, {}).then(refresh).catch((e) => onError(e.message)); };
+  const run = (url: string, title: string, text: string, yes: string) => void sure(title, { text, yes, danger: true }).then((ok) => { if (ok) void api("POST", url, {}).then(refresh).catch((e) => onError(e.message)); });
   return (
     <>
       <section>
         <h3>Bots' computer</h3>
         <p className="muted small">Your Bots share one workspace folder on this Mac and one browser with its own profile. Shell commands are sandboxed to the workspace and cannot read the rest of your Mac.</p>
         <div className="setting"><span>Reset the workspace<br /><span className="muted small">Deletes every file your Bots made or you attached. Conversations, memory and Pages stay.</span></span>
-          <button className="danger" onClick={() => run("/api/computer/reset", "Delete every file in the Bots' workspace? This can't be undone.")}>Reset</button></div>
+          <button className="danger" onClick={() => run("/api/computer/reset", "Reset the workspace?", "Every file your Bots made and every file you attached is deleted. This can't be undone.", "Delete every file")}>Reset</button></div>
         <div className="setting"><span>Sign the Bots' browser out everywhere<br /><span className="muted small">Removes its cookies and saved sessions. Your own Chrome is not affected.</span></span>
-          <button className="danger" onClick={() => run("/api/browser/signout", "Sign the Bots' browser out of every site?")}>Sign out</button></div>
+          <button className="danger" onClick={() => run("/api/browser/signout", "Sign out everywhere?", "Your Bots' browser forgets every site it is signed in to. They ask you again when they need one.", "Sign out")}>Sign out</button></div>
       </section>
     </>
   );
@@ -418,7 +424,7 @@ function Channels({ state, onError }: { state: State; onError: (m: string) => vo
   const [em, setEm] = useState<any>(null);
   const load = () => api("GET", "/api/channels").then((r) => { setSt(r); setEm((cur: any) => cur ?? { imapHost: r.email.imapHost, imapPort: r.email.imapPort, smtpHost: r.email.smtpHost, smtpPort: r.email.smtpPort, user: r.email.user, password: "", allowFrom: r.email.allowFrom, authServer: r.email.authServer }); }).catch((e) => onError(e.message));
   useEffect(() => { void load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, []); // eslint-disable-line
-  if (!st || !em) return <p className="muted small">Loading…</p>;
+  if (!st || !em) return <Loading rows={4} />;
   const put = (kind: string, body: unknown) => api("PUT", `/api/channels/${kind}`, body).then(setSt).catch((e) => onError(e.message));
   const botPick = (kind: string, value: string) => (
     <label className="field">Bot that answers
@@ -443,7 +449,7 @@ function Channels({ state, onError }: { state: State; onError: (m: string) => vo
   const controls = (kind: string, c: any) => c.configured && (
     <div className="row">
       <button onClick={() => put(kind, { enabled: !c.enabled })}>{c.enabled ? "Turn off" : "Turn on"}</button>
-      <button className="danger" onClick={() => { if (confirm("Remove this channel and its saved tokens?")) void api("DELETE", `/api/channels/${kind}`).then(setSt).catch((e) => onError(e.message)); }}>Remove</button>
+      <button className="danger" onClick={() => void sure("Remove this channel?", { text: "Its saved tokens or password are deleted too.", yes: "Remove", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/channels/${kind}`).then(setSt).catch((e) => onError(e.message)); })}>Remove</button>
     </div>
   );
   return (
@@ -529,7 +535,7 @@ function Phone({ onError }: { onError: (m: string) => void }) {
   // Once a new phone shows up in the list, the pairing code has been used.
   const count = st?.devices.length ?? 0;
   useEffect(() => { setPair(null); }, [count]);
-  if (!st) return <p className="muted small">Loading…</p>;
+  if (!st) return <Loading rows={4} />;
   return (
     <>
       <section>
@@ -586,7 +592,7 @@ function Phone({ onError }: { onError: (m: string) => void }) {
           {st.devices.map((d: any) => (
             <div className="line" key={d.id}>
               <span>{d.name} <span className="muted small">{d.kind === "mac" ? "· Mac " : ""}· last seen {new Date(d.last_seen).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}{d.notified ? " · notifications on" : ""}</span></span>
-              <button className="link" onClick={() => { if (confirm(`Remove ${d.name}? It will have to be paired again.`)) void api("DELETE", `/api/phone/devices/${d.id}`).then(setSt); }}>Remove</button>
+              <button className="link" onClick={() => void sure(`Remove ${d.name}?`, { text: "It stops working right away and would have to be paired again.", yes: "Remove", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/phone/devices/${d.id}`).then(setSt).catch((e) => onError(e.message)); })}>Remove</button>
             </div>
           ))}
           {pair ? (
@@ -641,7 +647,7 @@ function Vault({ onError }: { onError: (m: string) => void }) {
             <span className="catalog-text"><strong>{l.site}</strong><span className="muted small">{l.username}{l.hint ? ` · ${l.hint}` : ""}</span></span>
             <span className="row">
               <button onClick={() => setReplacing(replacing?.id === l.id ? null : { id: l.id, password: "" })}>Replace password</button>
-              <button className="danger" onClick={() => { if (confirm(`Remove the login for ${l.site}? Bots will no longer be able to sign in there with it.`)) void act(api("DELETE", `/api/vault/${l.id}`)); }}>Remove</button>
+              <button className="danger" onClick={() => void sure(`Remove the login for ${l.site}?`, { text: "Your Bots can no longer sign in there with it.", yes: "Remove", danger: true }).then((ok) => { if (ok) void act(api("DELETE", `/api/vault/${l.id}`)); })}>Remove</button>
             </span>
           </div>
           {replacing?.id === l.id && (

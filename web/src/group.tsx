@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, upload, type Bot, type GroupChat, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Menu, Modal, timeLabel, useAutoGrow, type MenuItem } from "./ui.tsx";
-import { FindBar, ItemView, StepGroup, prefilled, takeFiles, useAsked, useFocusItem, typedMention, useStickToBottom, withSteps, withoutTypedMention, type Prefill } from "./chat.tsx";
+import { askText, sure } from "./ask-box.tsx";
+import { AttachStrip, JumpDown, useDropFiles, useJump } from "./composer-parts.tsx";
+import { FindBar, uploadName, ItemView, StepGroup, prefilled, takeFiles, useAsked, useFocusItem, typedMention, useStickToBottom, withSteps, withoutTypedMention, type Prefill } from "./chat.tsx";
 
 export function NewGroup({ state, onClose, onCreated }: { state: State; onClose: () => void; onCreated: (id: string) => void }) {
   const [name, setName] = useState("");
@@ -98,9 +100,10 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted, fo
   useFocusItem(scroller, stick, focus, items.length, onFocused);
   useAsked("find", () => setFinding(true));
   useAsked("members", () => setEditing(true));
+  const jump = useJump(scroller, stick, items);
   const working = members.filter((b) => b.running);
-  const rename = () => { const name = prompt("Chat name", group.name); if (name?.trim()) void api("PATCH", `/api/groups/${group.id}`, { name: name.trim() }).then(refresh).catch((e) => onError(e.message)); };
-  const remove = () => { if (confirm(`Delete the group "${group.name}" and its conversation? The Bots themselves stay.`)) void api("DELETE", `/api/groups/${group.id}`).then(onDeleted).catch((e) => onError(e.message)); };
+  const rename = () => void askText("Rename this chat", { value: group.name, yes: "Rename" }).then((name) => { if (name?.trim() && name.trim() !== group.name) void api("PATCH", `/api/groups/${group.id}`, { name: name.trim().slice(0, 60) }).then(refresh).catch((e) => onError(e.message)); });
+  const remove = () => void sure(`Delete “${group.name}”?`, { text: "The group and its conversation go. The Bots themselves stay.", yes: "Delete", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/groups/${group.id}`).then(onDeleted).catch((e) => onError(e.message)); });
 
   return (
     <main className="chat">
@@ -116,7 +119,7 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted, fo
         </span>
       </header>
       {finding && <FindBar scroller={scroller} stick={stick} stamp={items} onClose={() => { setFinding(false); input.current?.focus(); }} />}
-      <div className="transcript" ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+      <div className="transcript" ref={scroller} onScroll={(e) => jump.moved(e.currentTarget)}>
         <div className="column">
           {items.length === 0 && (
             <div className="first">
@@ -129,6 +132,7 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted, fo
           {working.length > 0 && <div className="activity"><span className="stack">{working.map((b) => <span className="bob" key={b.id}><Avatar bot={b} size={20} /></span>)}</span><span>{working.map((b) => b.name.trim()).join(", ")} working</span></div>}
         </div>
       </div>
+      <JumpDown jump={jump} />
       <GroupComposer group={group} members={members} input={input} onError={onError} refresh={refresh} onSent={() => { stick.current = true; }} />
       {editing && <Members group={group} state={state} onClose={() => setEditing(false)} refresh={refresh} />}
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
@@ -153,6 +157,7 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
     if (p.chat && p.chat !== group.id) return;
     const next = prefilled(draft, p);
     if (next !== null) setDraft(next);
+    if (p.files?.length) setFiles((cur) => [...cur, ...p.files!.filter((f) => !cur.some((x) => x.path === f)).map((path) => ({ path, name: uploadName(path) }))].slice(0, MAX_FILES));
     requestAnimationFrame(() => { const el = input.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
   });
 
@@ -184,14 +189,7 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
   const takeWaiting = useCallback(() => { const files = takeFiles(group.id); if (files.length) void addFiles(files); }, [group.id, addFiles]);
   useAsked("attach", takeWaiting);
   useEffect(takeWaiting, [takeWaiting]);
-  useEffect(() => {
-    const main = input.current?.closest("main");
-    if (!main) return;
-    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
-    const drop = (e: DragEvent) => { if (e.dataTransfer?.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]); } };
-    main.addEventListener("dragover", over); main.addEventListener("drop", drop);
-    return () => { main.removeEventListener("dragover", over); main.removeEventListener("drop", drop); };
-  }, [addFiles, input]);
+  const dropping = useDropFiles(input, addFiles);
 
   const send = async () => {
     const text = draft.trim();
@@ -206,6 +204,7 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
 
   return (
     <footer>
+      {dropping && <div className="dropzone"><span><Icon name="file" size={18} />Drop to attach for the group</span></div>}
       <div className="composer-wrap">
         {mention && suggestions.length > 0 && (
           <div className="suggest" role="listbox">
@@ -216,12 +215,7 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
             ))}
           </div>
         )}
-        {(files.length > 0 || uploading > 0) && (
-          <div className="chips attach">
-            {files.map((f) => <span className="chip" key={f.path}><Icon name="file" size={12} />{f.name}<button className="chip-x" onClick={() => setFiles(files.filter((x) => x !== f))} aria-label={`Remove ${f.name}`}><Icon name="x" size={11} /></button></span>)}
-            {uploading > 0 && <span className="chip muted">Uploading…</span>}
-          </div>
-        )}
+        <AttachStrip files={files} uploading={uploading} onRemove={(f) => setFiles(files.filter((x) => x.path !== f.path))} />
         <div className="composer">
           <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />

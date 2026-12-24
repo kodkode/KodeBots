@@ -4,6 +4,7 @@ import type { ProviderAdapter, ToolResult, TurnRequest, TurnResult } from "./typ
 // It lists the workspace, writes a note with the shell, then reports. "remember ..." saves a memory.
 type Entry = { role: "user" | "assistant" | "tool"; text?: string; calls?: any[]; results?: ToolResult[] };
 
+const failedOnce = new Set<string>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function mockAdapter(): ProviderAdapter {
@@ -35,6 +36,13 @@ export function mockAdapter(): ProviderAdapter {
         return s;
       };
 
+      // "fail once" and "flaky <note>": the model gives an error the first time it is asked, or after a finished step.
+      const wanted = history.filter((h) => h.role === "user").pop()?.text ?? "";
+      if (last.role === "user" ? /fail once/.test(wanted) : /flaky /.test(wanted)) {
+        const key = last.role + wanted;
+        if (!failedOnce.has(key)) { failedOnce.add(key); throw new Error("The stand-in model failed, as asked."); }
+      }
+
       if (last.role === "user") {
         if ((last.text ?? "").includes("handover notes")) {
           const text = await say("Handover: the user likes short reports. Nothing is open.");
@@ -63,7 +71,7 @@ export function mockAdapter(): ProviderAdapter {
         }
         // Commands are read from the last line, so labels the app puts in front of a message do not hide them.
         const ask = (last.text ?? "").trim().split("\n").filter((l) => !l.startsWith("[")).pop() ?? "";
-        const m = /^tell /i.test(ask) ? null : /remember (.+)/i.exec(ask);
+        const m = /^tell /i.test(ask) ? null : /(?:remember|flaky) (.+)/i.exec(ask);
         if (m) {
           const text = await say("I'll save that to memory. ");
           const calls = [{ id: "m1-" + history.length, name: "remember", input: { note: m[1] } }];

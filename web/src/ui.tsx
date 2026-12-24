@@ -1,7 +1,10 @@
-import { createContext, memo, useContext, useState, useEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, memo, useContext, useState, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chartSvg, readChart } from "./chart.ts";
+import { CodeBlock, MathText } from "./code.tsx";
+import { isMath, markMath } from "./math.ts";
+import { useOverlay } from "./overlay.ts";
 import { callKey, readButton, readLive, type LiveValue, type PageButton } from "./page-button.ts";
 import type { Bot } from "./api.ts";
 
@@ -34,7 +37,7 @@ export function onColor(hex: string) {
 }
 
 /** True for a colour so dark it would vanish on the dark theme; such a Bot is drawn white with dark eyes there (see .avatar.inky). */
-const inky = (hex: string) => { const n = parseInt(hex.replace("#", ""), 16); return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 40; };
+export const inky = (hex: string) => { const n = parseInt(hex.replace("#", ""), 16); return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 40; };
 
 /** A Bot's face. It is alive: it breathes, blinks and glances about, each Bot in its own time (the timings come
  *  from its id, so they never move in step); a working Bot is livelier (see ".face.busy" in the styles).
@@ -93,6 +96,9 @@ const ICONS: Record<string, ReactNode> = {
   up: <path d="m6 15 6-6 6 6" />,
   down: <path d="m6 9 6 6 6-6" />,
   sidebar: <><rect x="3" y="4.500" width="18" height="15" rx="2.500" /><path d="M9 4.500v15" /></>,
+  speaker: <><path d="M4.500 9.500v5H8l4.500 4V5.500L8 9.500Z" /><path d="M15.500 9a4.300 4.300 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11" /></>,
+  pencil: <path d="M4.500 19.500l.9-3.900L16 5a1.900 1.900 0 0 1 2.700 0l.3.3a1.900 1.900 0 0 1 0 2.700L8.400 18.600ZM14 7l3 3" />,
+  retry: <path d="M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4" />,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4" /></>,
 };
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
@@ -124,15 +130,12 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, value: s
   }, [ref, value]);
 }
 
-export function Modal({ title, wide, onClose, children }: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+export function Modal({ title, wide, tall, onClose, children }: { title: string; wide?: boolean; tall?: boolean; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useOverlay(box, onClose);
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={"modal" + (wide ? " wide" : "")} role="dialog" aria-label={title}>
+      <div className={"modal" + (wide ? " wide" : "") + (tall ? " tall" : "")} role="dialog" aria-modal="true" aria-label={title} ref={box}>
         <div className="modal-head"><h2>{title}</h2><button className="round quiet" onClick={onClose} aria-label="Close"><Icon name="x" /></button></div>
         {children}
       </div>
@@ -140,19 +143,43 @@ export function Modal({ title, wide, onClose, children }: { title: string; wide?
   );
 }
 
+/** The outline of what is on its way. It shows only when the wait is long enough to notice. */
+export function Loading({ rows = 4, chat }: { rows?: number; chat?: boolean }) {
+  return <div className={"loading-lines" + (chat ? " chat-lines" : "")} role="status" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <i key={i} />)}</div>;
+}
+
 export type MenuItem = { label: string; onClick: () => void; danger?: boolean } | "-";
 export function Menu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose); close.current = onClose;
+  // Placed by its real size, so a long menu or a long name near an edge stays whole on screen.
+  const [at, setAt] = useState({ left: x, top: y });
+  useLayoutEffect(() => {
+    const r = ref.current!;
+    setAt({ left: Math.max(8, Math.min(x, window.innerWidth - r.offsetWidth - 8)), top: Math.max(8, Math.min(y, window.innerHeight - r.offsetHeight - 8)) });
+  }, [x, y, items.length]);
   useEffect(() => {
-    const close = (e: Event) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", onKey); };
-  }, [onClose]);
-  const left = Math.min(x, window.innerWidth - 220), top = Math.min(y, window.innerHeight - items.length * 32 - 16);
+    const before = document.activeElement as HTMLElement | null;
+    ref.current?.focus({ preventScroll: true });
+    const away = (e: Event) => { if (!ref.current?.contains(e.target as Node)) close.current(); };
+    // The arrows, Home, End and a first letter move through it, as in the Mac's own menus.
+    const onKey = (e: KeyboardEvent) => {
+      const list = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])], now = list.indexOf(document.activeElement as HTMLElement);
+      const to = e.key === "ArrowDown" ? (now + 1) % list.length : e.key === "ArrowUp" ? (now <= 0 ? list.length : now) - 1 : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1
+        : e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey ? [...list.keys()].map((i) => (now + 1 + i) % list.length).find((i) => list[i].textContent!.toLowerCase().startsWith(e.key.toLowerCase())) ?? -1 : -2;
+      if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); close.current(); }
+      else if (to > -2) { e.preventDefault(); e.stopPropagation(); list[to]?.focus(); }
+    };
+    window.addEventListener("mousedown", away);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", away);
+    return () => {
+      window.removeEventListener("mousedown", away); window.removeEventListener("keydown", onKey, true); window.removeEventListener("blur", away);
+      if (before?.isConnected && (document.activeElement === document.body || !document.activeElement)) before.focus({ preventScroll: true });
+    };
+  }, []);
   return (
-    <div className="menu" ref={ref} style={{ left, top }} role="menu">
+    <div className="menu" ref={ref} style={at} role="menu" tabIndex={-1}>
       {items.map((it, i) => it === "-" ? <hr key={i} /> : (
         <button key={i} role="menuitem" className={it.danger ? "danger-text" : ""} onClick={() => { onClose(); it.onClick(); }}>{it.label}</button>
       ))}
@@ -179,17 +206,24 @@ export const Md = memo(function Md({ children, filters, onButton }: {
   // The same components every time, so a table's filter keeps what was typed while the Page refreshes.
   const press = useRef(onButton); press.current = onButton;
   const components = useMemo(() => mdComponents(!!filters, onButton ? (b) => press.current?.(b) : undefined), [filters, !!onButton]);
-  return <Markdown remarkPlugins={PLUGINS} components={components}>{children}</Markdown>;
+  return <Markdown remarkPlugins={PLUGINS} components={components}>{markMath(children)}</Markdown>;
 });
 const PLUGINS = [remarkGfm];
+/** The words inside a piece of parsed Markdown. */
+const wordsIn = (node: any): string => node?.type === "text" ? node.value : (node?.children ?? []).map(wordsIn).join("");
+/** The side a text reads from, by its first letter that has one (as `dir="auto"` does, but for a whole list). */
+const sideOf = (text: string) => { const m = /[A-Za-z\u00C0-\u024F\u0370-\u052F]|[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.exec(text)?.[0]; return m && m >= "\u0590" ? "rtl" : "ltr"; };
 function mdComponents(filters: boolean, onButton?: (b: PageButton) => void): Components {
   // Each block starts from the side its own language reads from: Hebrew from the right, English from the left,
-  // also when one message holds both. A list takes its side from its first words, so its numbers and bullets
-  // sit there too. Code always reads from the left.
-  const auto = (Tag: "p" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote") =>
+  // also when one message holds both. Code always reads from the left.
+  const auto = (Tag: "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6") =>
     ({ node, ...props }: any) => <Tag dir="auto" {...props} />;
+  // A list takes its side from its first words, and its items follow it, so its numbers and bullets sit there too.
+  // (`dir="auto"` cannot do this: it skips any child that has a side of its own.)
+  const whole = (Tag: "ul" | "ol" | "blockquote") => ({ node, ...props }: any) => <Tag dir={sideOf(wordsIn(node))} {...props} />;
   return {
-        p: auto("p"), li: auto("li"), ul: auto("ul"), ol: auto("ol"), blockquote: auto("blockquote"),
+        p: auto("p"), ul: whole("ul"), ol: whole("ol"), blockquote: whole("blockquote"),
+        code: ({ node, children, ...props }: any) => typeof children === "string" && isMath(children) ? <MathText code={children} /> : <code {...props}>{children}</code>,
         h1: auto("h1"), h2: auto("h2"), h3: auto("h3"), h4: auto("h4"), h5: auto("h5"), h6: auto("h6"),
         // Tables, strikethrough and task lists come from GitHub-flavoured Markdown. A wide table scrolls
         // inside its own box rather than stretching the message.
@@ -209,7 +243,8 @@ function mdComponents(filters: boolean, onButton?: (b: PageButton) => void): Com
             const b = readButton(String(code.children?.[0]?.value ?? ""));
             if (b) return <p className="page-button"><button className="primary" onClick={() => onButton(b)}><Icon name="play" size={12} /> {b.label}</button></p>;
           }
-          return <pre dir="ltr">{children}</pre>;
+          const lang = String((code?.properties?.className as string[] | undefined)?.find?.((c) => c.startsWith("language-")) ?? "").slice(9);
+          return code?.tagName === "code" ? <CodeBlock text={wordsIn(code)} lang={lang} /> : <pre dir="ltr">{children}</pre>;
         },
         img: ({ src, alt }) => <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer noopener">[image: {alt || "open"}]</a>,
         a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
@@ -302,10 +337,11 @@ export function Viewer({ paths, start = 0, onClose }: { paths: string[]; start?:
   const [note, setNote] = useState("");
   const path = paths[Math.min(at, paths.length - 1)];
   const step = (by: number) => { setZoom(false); setAt((i) => (i + by + paths.length) % paths.length); };
+  const box = useRef<HTMLDivElement>(null);
+  useOverlay(box, onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.stopPropagation(); onClose(); }
-      else if (e.key === "ArrowRight" && paths.length > 1) step(1);
+      if (e.key === "ArrowRight" && paths.length > 1) step(1);
       else if (e.key === "ArrowLeft" && paths.length > 1) step(-1);
     };
     window.addEventListener("keydown", onKey, true);
@@ -324,7 +360,7 @@ export function Viewer({ paths, start = 0, onClose }: { paths: string[]; start?:
     navigator.clipboard.write([new ClipboardItem({ "image/png": png })]).then(() => say("Copied"), () => say("Could not copy"));
   };
   return (
-    <div className="overlay lightbox" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} role="dialog" aria-label={path}>
+    <div className="overlay lightbox" ref={box} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} role="dialog" aria-label={path}>
       <div className="viewer-bar">
         <span className="lightbox-name">{path}{paths.length > 1 ? `  ·  ${at + 1} of ${paths.length}` : ""}</span>
         <span className="viewer-note" role="status">{note}</span>
@@ -366,7 +402,7 @@ export function FilePreview({ path, onClose }: { path: string; onClose: () => vo
     <Modal title={name} wide onClose={onClose}>
       <p className="muted small crumbs">{path}{file ? ` · ${fileSize(file.size)}` : ""}</p>
       {err && <p className="error">{/ENOENT|no such/i.test(err) ? "This file is no longer in the workspace." : err}</p>}
-      {!file && !err && <p className="muted">Loading…</p>}
+      {!file && !err && <Loading rows={4} />}
       {file && (file.binary
         ? <p className="muted">This file is not text, so it cannot be shown here. It is in the Bots' workspace at <code>{path}</code>.</p>
         : /\.(md|markdown)$/i.test(name) ? <article className="page-view file-view"><Md>{file.content}</Md></article> : <pre className="file-view">{file.content}</pre>)}

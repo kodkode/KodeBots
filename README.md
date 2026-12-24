@@ -1186,3 +1186,19 @@ voice chat act as if that was heard.
 - `scripts/login-item.sh on` makes that released copy start when you log in and restart if it stops;
   `scripts/login-item.sh off` undoes it. Logs go to `data/logs/`.
 - Routines, channels and the nightly backup only work while the Mac is awake.
+
+Built (December 24): the chat and the windows around it, compared with Grok Bot, ChatGPT and Meta's Muse (DESIGN.md,
+seventeenth pass). Mac interface and server only; **the iPhone app does not have these yet**.
+- Try again after an error and Continue after a stop (`POST /api/items/:id/again`); Send now for a waiting message,
+  which the Bot takes in between two steps (`POST /api/items/:id/now`). Both are open to a paired phone.
+- Edit and send again, Read aloud, the up arrow for your last message, starters in an empty chat, a button back to
+  the newest message, drop a file anywhere, thumbnails of what is attached.
+- Code with its language, colours and Copy; formulas (KaTeX, as MathML, loaded only when one is seen), also on a
+  Page shared by link. Hebrew and Arabic lists, quotes and previews start on the right side.
+- The app asks in its own windows, never the browser's; menus work from the keyboard; Escape closes one window at a
+  time; the theme follows the Mac while the window is open; a lost connection is said.
+- Tested in Chromium on Linux with the stand-in model: each of the above by a script and by eye, in both themes and
+  at 620 points wide. The behaviour check passed in full, with new cases for Try again, Continue and Send now. The
+  security check passed 96 cases; the other 12 did not pass on that machine: most need macOS's sandbox, which Linux
+  does not have. **Run it on the Mac before a release.**
+- Not tested: the Mac app window (WebKit), the sound of Read aloud, and Try again or Send now with a real model.

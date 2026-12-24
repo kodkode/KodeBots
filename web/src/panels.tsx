@@ -1,10 +1,11 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type Routine, type State } from "./api.ts";
 import { ask } from "./chat.tsx";
+import { askText, sure } from "./ask-box.tsx";
 import { addComment, describePart, useComments } from "./comments.ts";
 import { DAYS } from "./schedule-words.ts";
 import { isCall, liveFingerprint, livesIn, type PageButton } from "./page-button.ts";
-import { Avatar, COLORS, FilePreview, Icon, LiveContext, Md, Modal, liveKey, type LiveShown, SHAPES, Toggle, Viewer, dollars, fileSize, imageUrl } from "./ui.tsx";
+import { Avatar, COLORS, FilePreview, Icon, LiveContext, Loading, Menu, Md, Modal, liveKey, type LiveShown, SHAPES, Toggle, Viewer, dollars, fileSize, imageUrl } from "./ui.tsx";
 
 export type PanelTab = "computer" | "pages" | "library" | "details";
 type Common = { bot: Bot; detail: Detail; state: State; refresh: () => Promise<void>; onError: (m: string) => void };
@@ -78,7 +79,7 @@ function LibraryTab({ bot, detail, onError, openPage }: Common & { openPage: (id
       <div className="chips pick lib-filter" role="tablist" aria-label="Show">
         {LIB_FILTERS.map(([id, name]) => <button key={id} role="tab" aria-selected={filter === id} className={"chip" + (filter === id ? " on" : "")} onClick={() => setFilter(id)}>{name}</button>)}
       </div>
-      {entries === null && <p className="muted small">Loading…</p>}
+      {entries === null && <Loading rows={3} />}
       {entries !== null && shown.length === 0 && (
         <p className="muted small">{entries.length === 0
           ? `Nothing yet. What ${bot.name.trim()} makes for you is kept here: Pages, pictures, files and the links in its answers.`
@@ -307,6 +308,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
   // Live values (server/live.ts). The Page is drawn at once with its saved values; its reader chooses once per Page
   // whether to read them live, and is asked again when a rewritten Page reads something else. The choice is only
   // about what to look at: the server reads a value only through a tool this Bot is always allowed to use.
+  const [more, setMore] = useState<{ x: number; y: number } | null>(null);
   const lives = useMemo(() => (open ? livesIn(open.content) : []), [open?.content]); // eslint-disable-line
   const livePrint = useMemo(() => liveFingerprint(lives), [lives]);
   const [liveChoice, setLiveChoice] = useState<"ask" | "on" | "off">("off");
@@ -365,10 +367,17 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
       </div>
     );
   }
+  const rename = () => void askText("Rename this Page", { value: open.title, yes: "Rename" }).then((title) => { if (title?.trim() && title.trim() !== open.title) api("PUT", `/api/pages/${open.id}`, { title: title.trim().slice(0, 200), content: open.content }).then(() => load(open.id)).then(refresh).catch((e) => onError(e.message)); });
+  const remove = () => void sure(`Delete “${open.title}”?`, { text: "The Page goes, with its earlier versions.", yes: "Delete", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/pages/${open.id}`).then(() => setOpen(null)).then(refresh).catch((e) => onError(e.message)); });
   return (
     <div className="panel-body">
+      {more && <Menu {...more} onClose={() => setMore(null)} items={[
+        { label: "Rename…", onClick: rename },
+        { label: "Print or save as PDF…", onClick: () => printPage(open.title) },
+        { label: "Delete Page…", danger: true, onClick: remove },
+      ]} />}
       <div className="row between">
-        <button className="link" onClick={() => setOpen(null)}>← All Pages</button>
+        <button className="link" onClick={() => setOpen(null)}>← Pages</button>
         <span className="row">
           {editing ? (
             <>
@@ -377,17 +386,16 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
             </>
           ) : (
             <>
-              <button onClick={() => { if (open.shared) setSharing(true); else if (confirm(`Share "${open.title}" by link? Anyone with the link can read this Page, including later edits, until you stop sharing it. It goes through your Cloudflare tunnel.`)) api("POST", `/api/pages/${open.id}/share`, {}).then(() => load(open.id)).then(() => setSharing(true)).then(refresh).catch((e) => onError(e.message)); }}>{open.shared ? "Shared" : "Share"}</button>
+              <button onClick={() => { if (open.shared) setSharing(true); else void sure(`Share “${open.title}” by link?`, { text: "Anyone with the link can read this Page, including later edits, until you stop sharing it. It goes through your Cloudflare tunnel.", yes: "Share by link" }).then((ok) => { if (ok) return api("POST", `/api/pages/${open.id}/share`, {}).then(() => load(open.id)).then(() => setSharing(true)).then(refresh).catch((e) => onError(e.message)); }); }}>{open.shared ? "Shared" : "Share"}</button>
               <button className={commenting ? "active" : ""} onClick={toggleCommenting} title="Click a part of the Page, or select a few words, and say what should change (Cmd+Shift+C)">{commenting ? "Done commenting" : "Comment"}</button>
               <button onClick={() => { setDraft({ title: open.title, content: open.content }); setEditing(true); }}>Edit</button>
-              <button onClick={() => printPage(open.title)} title="Print this Page, or save it as a PDF">PDF</button>
               {lives.length > 0 && liveChoice !== "ask" && (
                 <button className={liveChoice === "on" ? "active" : ""} aria-pressed={liveChoice === "on"} onClick={() => chooseLive(liveChoice === "on" ? "off" : "on")}
                   title={liveChoice === "on" ? "This Page shows values read from your apps just now. Click to show the saved ones." : "This Page shows the values saved with it. Click to read them from your apps."}>
                   {liveChoice === "on" ? "Live data: on" : "Live data: off"}
                 </button>
               )}
-              <button onClick={() => { if (confirm(`Delete the Page "${open.title}"?`)) void api("DELETE", `/api/pages/${open.id}`).then(() => setOpen(null)).then(refresh); }}>Delete</button>
+              <button className="round" aria-label="More for this Page" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMore({ x: r.left, y: r.bottom + 4 }); }}><Icon name="dots" /></button>
             </>
           )}
         </span>
@@ -409,7 +417,7 @@ function PagesTab({ bot, detail, refresh, onError, openId, onOpened }: Common & 
         </div>
       ) : (
         <>
-          <button className="page-title" title="Rename this Page" onClick={() => { const title = prompt("Page name", open.title); if (title?.trim() && title.trim() !== open.title) api("PUT", `/api/pages/${open.id}`, { title: title.trim().slice(0, 200), content: open.content }).then(() => load(open.id)).then(refresh).catch((e) => onError(e.message)); }}>{open.title}</button>
+          <button className="page-title" title="Rename this Page" onClick={rename}>{open.title}</button>
           {asking && (
             <Modal title={isCall(asking) ? `Call ${asking.connector}?` : "Run this routine?"} onClose={() => { if (!pressing) setAsking(null); }}>
               {isCall(asking) ? (
@@ -644,7 +652,7 @@ function RoutineView({ r, bot, apps, call, onBack }: { r: Routine | null; bot: B
         <div className="row between routine-top">
           <label className="row"><input type="checkbox" role="switch" checked={!!r.enabled} disabled={r.finished} onChange={() => void call("PATCH", `/api/routines/${r.id}`, { enabled: !r.enabled }).catch(() => {})} /><span>{r.enabled ? "Active" : r.finished ? "Finished" : "Paused"}</span></label>
           <span className="row">
-            <button onClick={() => { if (confirm(`Delete the routine "${r.name}"?`)) void call("DELETE", `/api/routines/${r.id}`).then(onBack).catch(() => {}); }}>Delete</button>
+            <button onClick={() => void sure(`Delete “${r.name}”?`, { text: "The routine stops for good. What it wrote stays.", yes: "Delete", danger: true }).then((ok) => { if (ok) void call("DELETE", `/api/routines/${r.id}`).then(onBack).catch(() => {}); })}>Delete</button>
             <button onClick={() => ask.prefill(`Edit your routine: ${r.name}\n`, { chat: bot.id })} title="Tell the Bot what to change, in the chat">Edit in chat</button>
             <button className="primary" onClick={() => void call("POST", `/api/routines/${r.id}/run`, {}).catch(() => {})}>Test run</button>
           </span>
@@ -870,7 +878,7 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
       <section className="row">
         <button onClick={() => quiet(call("POST", `/api/bots/${bot.id}/duplicate`, {}))}>Duplicate</button>
         <button onClick={() => patch({ hidden: !bot.hidden })}>{bot.hidden ? "Show in sidebar" : "Hide"}</button>
-        <button className="danger" onClick={() => { if (confirm(`Delete ${bot.name.trim()}, its conversation, memory, routines and Pages? Files in the workspace stay.`)) quiet(call("DELETE", `/api/bots/${bot.id}`)); }}>Delete Bot</button>
+        <button className="danger" onClick={() => void sure(`Delete ${bot.name.trim()}?`, { text: "Its conversation, memory, routines and Pages go with it. Files in the workspace stay.", yes: "Delete Bot", danger: true }).then((ok) => { if (ok) quiet(call("DELETE", `/api/bots/${bot.id}`)); })}>Delete Bot</button>
       </section>
     </div>
   );

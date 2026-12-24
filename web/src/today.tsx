@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Bot, type Item, type State } from "./api.ts";
-import { Avatar, Icon, dollars } from "./ui.tsx";
+import { Avatar, Icon, Loading, dollars } from "./ui.tsx";
 import { ItemView } from "./chat.tsx";
 
 type Run = { ts: number; status: string; summary: string; cost: number | null; routine_id: string; name: string; bot_id: string };
@@ -59,7 +59,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
               </p>
             )}
           </div>
-          {!data && <p className="muted">Loading…</p>}
+          {!data && <Loading rows={5} />}
 
           {waiting.length > 0 && (
             <section className="today-section">
@@ -84,11 +84,11 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
                       {b ? <Avatar bot={b} size={28} /> : <span className="palette-dot" />}
                       <span className="today-text">
                         <span className="today-line">
-                          <strong>{r.name}</strong><span className="muted">· {b?.name.trim() ?? "Deleted Bot"}</span>
+                          <strong dir="auto">{r.name}</strong><span className="muted">· {b?.name.trim() ?? "Deleted Bot"}</span>
                           <span className={"run-status " + r.status}>{RUN_STATUS[r.status] ?? r.status}</span>
                           <span className="today-time muted">{r.cost != null ? `${dollars(r.cost)} · ` : ""}{clock(r.ts)}</span>
                         </span>
-                        {r.summary && <span className="muted clamp2">{r.summary}</span>}
+                        {r.summary && <span className="muted clamp2" dir="auto">{r.summary}</span>}
                       </span>
                     </button>
                   );
@@ -108,11 +108,11 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
                       <Avatar bot={b} size={28} />
                       <span className="today-text">
                         <span className="today-line">
-                          <strong>{b.name.trim()}</strong>
+                          <strong dir="auto">{b.name.trim()}</strong>
                           {r.unread && <span className="dot unread" title="Unread" />}
                           <span className="today-time muted">{clock(r.ts)}</span>
                         </span>
-                        <span className="muted clamp2">{r.preview}</span>
+                        <span className="muted clamp2" dir="auto">{r.preview}</span>
                       </span>
                     </button>
                   );
@@ -131,7 +131,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
                     <button className="today-row" key={p.id} onClick={() => openPage(p.bot_id, p.id)}>
                       <span className="today-page"><Icon name="file" size={16} /></span>
                       <span className="today-text">
-                        <span className="today-line"><strong>{p.title}</strong><span className="muted">· {b.name.trim()}</span><span className="today-time muted">{clock(p.updated)}</span></span>
+                        <span className="today-line"><strong dir="auto">{p.title}</strong><span className="muted">· {b.name.trim()}</span><span className="today-time muted">{clock(p.updated)}</span></span>
                       </span>
                     </button>
                   );

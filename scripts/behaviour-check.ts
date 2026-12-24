@@ -95,6 +95,46 @@ const parts: Record<string, (a: string) => Promise<void>> = {
     const reply = list.find((i) => i.kind === "assistant");
     check("nor can anything else in the chat", (await call("DELETE", `/api/items/${reply.id}`)).status === 409);
   },
+  "a run that failed or was stopped": async (a) => {
+    const last = async () => { const l = await items(a); return l[l.length - 1]; };
+    const asked = async () => history(conv(a)).filter((h) => h.includes('"role":"user"')).length;
+    await say(a, `fail once ${a}`); await idle(a);
+    const err = await last();
+    check("an error can be tried again", err.kind === "error" && err.data.again === "resume", err);
+    check("trying again is taken", (await call("POST", `/api/items/${err.id}/again`)).status === 200);
+    await idle(a);
+    const p = (await items(a)).find((i) => i.kind === "approval" && i.data.status === "pending");
+    if (p) { await allow(a); await idle(a); }
+    check("the error goes, and your message is there once and told once", !(await items(a)).some((i) => i.id === err.id) && (await mine(a)).length === 1 && (await asked()) === 1, { mine: await mine(a), asked: await asked() });
+    check("the same error cannot be tried twice", (await call("POST", `/api/items/${err.id}/again`)).status === 409);
+    await say(a, `flaky ${a}`); await idle(a);
+    const saved = async () => (await items(a)).filter((i) => i.kind === "tool" && i.data.tool === "remember").length;
+    const before = await saved();
+    await call("POST", `/api/items/${(await last()).id}/again`); await idle(a);
+    check("a step that was finished is not done again", before === 1 && (await saved()) === 1 && (await last()).kind === "assistant", { before, now: await saved() });
+    await say(a, `fail once later ${a}`); await idle(a);
+    const old = await last();
+    await say(a, "remember something else"); await idle(a);
+    check("once the chat has moved on there is nothing to pick up", (await call("POST", `/api/items/${old.id}/again`)).status === 409);
+    await busy(a); await call("POST", `/api/bots/${a}/stop`); await idle(a);
+    const stop = await last();
+    check("a stopped run can be continued", stop.data.text === "Stopped." && stop.data.again === "resume" && (await call("POST", `/api/items/${stop.id}/again`)).status === 200, stop);
+    await idle(a);
+    check("and then ends with an answer", (await last()).kind === "assistant", await last());
+  },
+  "a waiting message sent now": async (a) => {
+    await busy(a);
+    await say(a, "remember later"); await say(a, "remember now");
+    const m = (await items(a)).find((i) => i.data.text === "remember now");
+    check("it is taken", (await call("POST", `/api/items/${m.id}/now`)).status === 200 && (await detail(a)).bot.queued === 2);
+    await allow(a); await idle(a);
+    const l = await items(a), pos = (t: string) => l.findIndex((i) => i.data.text === t);
+    check("it joins the work going on, ahead of the one before it", pos("remember now") < pos("remember later") && !(await mine(a)).some((t) => t.includes("(")), await mine(a));
+    const between = l.slice(l.findIndex((i) => i.kind === "tool" && i.data.tool === "shell"), pos("remember now"));
+    check("between two steps, not after the answer", !between.some((i) => i.kind === "assistant" && /Done/.test(i.data.text)), between.map((i) => i.kind));
+    check("the Bot is told it came while it worked", history(conv(a)).some((h) => h.includes("while you were working") && h.includes("remember now")));
+    check("a message already read cannot be sent now", (await call("POST", `/api/items/${m.id}/now`)).status === 409);
+  },
   "a group turn that never came": async (a) => {
     const b = await mk("Behaviour check 2"), g = (await call("POST", "/api/groups", { name: "Behaviour check", botIds: [a, b] })).json.id;
     try {
@@ -186,7 +226,7 @@ const parts: Record<string, (a: string) => Promise<void>> = {
 };
 await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
   const lines: string[] = [];
-  const a = await mk(n === 1 ? "Behaviour check group" : `Behaviour check ${n + 10}`);
+  const a = await mk(title === "a group turn that never came" ? "Behaviour check group" : `Behaviour check ${n + 10}`);
   try { await printTo.run(lines, () => part(a)); }
   catch (e) { failed++; lines.push(`FAIL  ${title} stopped: ${e instanceof Error ? e.stack : e}`); }
   finally { await call("DELETE", `/api/bots/${a}`); }

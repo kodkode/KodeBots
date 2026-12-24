@@ -389,3 +389,32 @@ grey line that says "Live" with a green dot, "Reading…", or "Saved" with the r
 an answer arriving moves nothing. The question is a bar that stays at the bottom of the Page, with the two
 choices in Grok Bot's words, the filled pill for "Allow live data". "Open" under the chat step that wrote a Page
 is the same outlined pill as other links on the iPhone, with a document mark.
+
+Seventeenth pass (2026-12-24): the chat itself, against other assistants
+
+Seen for this pass: search summaries of Grok Bot's chat page and changelog, Grok Build's changelog, OpenAI's release
+notes for ChatGPT and its pages about dots, and Meta's posts about Muse. The pages themselves and any screenshots
+were not seen, so the behaviour is theirs and every look is ours.
+
+- **A run that ended badly** (all of them have Retry): the last error card has "Try again", and a run you stopped
+  has "Continue" beside "Stopped." Only the last one in a chat has the button.
+- **A waiting message** (Grok Build and ChatGPT steer a running answer): "Send now" beside "Remove". It then says
+  "Next: <Bot> takes it in after this step". The step that is running is never cut off.
+- **The bar on a message**: reactions, then Edit and send again (yours) or Read aloud (the Bot's), Reply, Copy and
+  the time. Editing puts the words back in the box, as Grok Bot does; nothing in the chat is rewritten. The bar stays
+  while a message is being read aloud.
+- **Code**: its language and Copy above it, quiet colours, long lines scroll. Colours are the four `--c-` variables.
+- **Formulas** are drawn as MathML in the text colour. "$5 and $10" is money and stays as written.
+- **An empty chat** offers four starters. A starter fills the box with the part to replace selected; it never sends.
+- **Scrolled up**: a round arrow over the box goes back to the end, and becomes a filled "New message" pill.
+- **Files**: dropping works anywhere on the chat; what is attached shows as 56px tiles above the box, pictures as
+  themselves.
+- **Questions** ("Delete Pixel?") are the app's own window with a verb on the button, red when it destroys. The focus
+  starts on Cancel, so a stray Return deletes nothing. Escape closes only the window on top.
+- **Settings** keeps one size from pane to pane and its list stays in place. Shapes are two rows (7 + 6).
+- **A Page's bar** is Share, Comment, Edit and "…" (rename, print, delete).
+- **First run** says that a Bot needs a model key and opens the place to add one.
+- **Lost connection**: an amber pill at the top after 2.5 seconds, gone when it is back.
+- **Loading** is grey outlines, shown only after a quarter of a second. Windows and menus arrive in 0.1 to 0.16 s;
+  Reduce Motion turns that off.
+- **Right-to-left**: a list, a quote and a one-line preview each take the side of their own words.

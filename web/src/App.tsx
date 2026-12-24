@@ -1,6 +1,8 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, localLook, type Bot, type Detail, type Item, type State } from "./api.ts";
-import { Avatar, Icon, Menu, type MenuItem } from "./ui.tsx";
+import { Avatar, Icon, Loading, Menu, inky, onColor, type MenuItem } from "./ui.tsx";
+import { AskBox, askText, sure } from "./ask-box.tsx";
+import { stopReading } from "./speech.ts";
 import { Chat, ask, setLiveApps } from "./chat.tsx";
 import { RightPanel, type PanelTab } from "./panels.tsx";
 import { Connectors } from "./connectors.tsx";
@@ -9,7 +11,7 @@ import { Today } from "./today.tsx";
 import { GroupView, NewGroup } from "./group.tsx";
 import { stream } from "./stream.ts";
 
-type ModalName = "new" | "new-primary" | "new-group" | "settings" | "connectors" | "palette" | "primary" | "shortcuts" | null;
+type ModalName = "new" | "new-primary" | "new-group" | "settings" | "keys" | "connectors" | "palette" | "primary" | "shortcuts" | null;
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 // Sidebar time, as the reference shows it: a clock time today, then "Yesterday", then a short date.
@@ -53,6 +55,8 @@ function mergeDetail(prev: Detail | null, next: Detail): Detail {
   const newer = prev.items.filter((i) => !ids.has(i.id) && i.ts > lastTs && !unread(i));
   return { ...next, items: [...earlier, ...items, ...newer], more: earlier.length ? prev.more : next.more };
 }
+
+const FIRST_FACES = [["circle", "#1285ff"], ["cloud", "#8b5cf6"], ["splat", "#ff2d92"]].map(([shape, color], i) => ({ id: `first-${i}`, name: "", shape, color, avatar: 0 }));
 
 export function App() {
   const [state, setState] = useState<State | null>(null);
@@ -100,6 +104,7 @@ export function App() {
   const setError = useCallback((m: string) => addNote(m, true), [addNote]);
   const setNotice = useCallback((m: string) => addNote(m, false), [addNote]);
   const error = notes.find((n) => n.error)?.text ?? "";
+  const [offline, setOffline] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   // Chats you have been in, for Back and Forward, and the one before this for Ctrl+Tab.
   const trail = useRef<{ list: string[]; at: number; moving: boolean }>({ list: [], at: -1, moving: false });
@@ -197,15 +202,28 @@ export function App() {
   }, []);
 
   // Theme follows the setting; "system" defers to the Mac's appearance.
+  // It is followed as it changes: a Mac that turns dark in the evening takes the open window with it.
   useEffect(() => {
-    const theme = state?.settings.theme ?? "dark";
-    const dark = theme === "system" ? matchMedia("(prefers-color-scheme: dark)").matches : theme === "dark";
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-  }, [state?.settings.theme]);
+    if (!state) return;
+    const theme = state.settings.theme ?? "dark", mac = matchMedia("(prefers-color-scheme: dark)");
+    const paint = () => { document.documentElement.dataset.theme = (theme === "system" ? mac.matches : theme === "dark") ? "dark" : "light"; };
+    paint();
+    if (theme !== "system") return;
+    mac.addEventListener("change", paint);
+    return () => mac.removeEventListener("change", paint);
+  }, [state?.settings.theme]); // eslint-disable-line
+  // A file dropped beside a chat must not replace the app with that file.
+  useEffect(() => {
+    const keep = (e: DragEvent) => { if (e.dataTransfer?.types.includes("Files") && !e.defaultPrevented) { e.preventDefault(); e.dataTransfer.dropEffect = "none"; } };
+    window.addEventListener("dragover", keep); window.addEventListener("drop", keep);
+    return () => { window.removeEventListener("dragover", keep); window.removeEventListener("drop", keep); };
+  }, []);
+  // Reading aloud stops when you leave the chat it belongs to.
+  useEffect(() => () => stopReading(), [selected, groupId, today]);
 
   useEffect(() => {
     let es: EventSource, dropped = false, heard = Date.now();
-    let reload: number | undefined, again: number | undefined;
+    let reload: number | undefined, again: number | undefined, tell: number | undefined;
     const soon = () => { clearTimeout(reload); reload = window.setTimeout(() => loadState().catch(() => {}), 250); };
     // Nothing is sent twice, so what happened while the stream was down (a restart, a lost connection) is fetched.
     const catchUp = () => {
@@ -271,14 +289,15 @@ export function App() {
     const connect = () => {
       es = new EventSource("/api/events");
       es.onmessage = onMessage;
-      es.onopen = () => { if (dropped) catchUp(); dropped = false; };
+      es.onopen = () => { clearTimeout(tell); tell = undefined; setOffline(false); if (dropped) catchUp(); dropped = false; };
       // The browser tries again by itself, unless it was refused outright: then it gives up, and this does not.
-      es.onerror = () => { dropped = true; if (es.readyState === EventSource.CLOSED) { clearTimeout(again); again = window.setTimeout(connect, 3000); } };
+      // A drop of a moment is not worth a word; one that lasts is said at the top of the window until it is over.
+      es.onerror = () => { dropped = true; tell ??= window.setTimeout(() => setOffline(true), 2500); if (es.readyState === EventSource.CLOSED) { clearTimeout(again); again = window.setTimeout(connect, 3000); } };
     };
     connect();
     addEventListener("focus", back);
     document.addEventListener("visibilitychange", back);
-    return () => { es.close(); clearTimeout(reload); clearTimeout(again); removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+    return () => { es.close(); clearTimeout(reload); clearTimeout(again); clearTimeout(tell); removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
   }, [loadDetail, loadState, loadGroup, refresh, markSeen]);
 
   // Offer a primary Bot once, when there are Bots and none has the role.
@@ -388,7 +407,10 @@ export function App() {
     };
   }, [state?.bots]);
 
-  if (!state) return <div className="empty">{error || "Loading…"}</div>;
+  if (!state) return error
+    ? <div className="empty"><div className="welcome"><h1>KodeBots is not answering</h1><p>{error}</p><button className="primary" onClick={() => location.reload()}>Try again</button></div></div>
+    : <div className="app starting"><aside className="sidebar"><Loading rows={6} /></aside><main className="chat"><Loading chat rows={4} /></main></div>;
+  const keyed = state.providers.some((p) => p.hasKey);
   const group = today ? null : state.groups.find((g) => g.id === groupId) ?? null;
   const bot = group || today ? null : state.bots.find((b) => b.id === selected) ?? null;
   const openBot = (id: string, itemId?: string) => {
@@ -448,11 +470,11 @@ export function App() {
         { label: "Duplicate", onClick: () => act(api("POST", `/api/bots/${b.id}/duplicate`, {})) },
         "-" as const,
         ...sections.filter((s) => s !== b.section).map((s) => ({ label: `Move to ${s}`, onClick: () => patch(b, { section: s, pinned: false }) })),
-        { label: "Move to new section…", onClick: () => { const s = prompt("Section name"); if (s?.trim()) patch(b, { section: s.trim().slice(0, 40), pinned: false }); } },
+        { label: "Move to new section…", onClick: () => void askText("New section", { placeholder: "Work, Home, Clients…", yes: "Move here" }).then((s) => { if (s?.trim()) patch(b, { section: s.trim().slice(0, 40), pinned: false }); }) },
         ...(b.section ? [{ label: `Remove from ${b.section}`, onClick: () => patch(b, { section: "" }) }] : []),
         "-" as const,
         { label: b.hidden ? "Show in sidebar" : "Hide from sidebar", onClick: () => patch(b, { hidden: !b.hidden }) },
-        { label: "Delete Bot…", danger: true, onClick: () => { if (confirm(`Delete ${b.name.trim()}, its conversation, memory, routines and Pages? Files in the workspace stay.`)) act(api("DELETE", `/api/bots/${b.id}`)); } },
+        { label: "Delete Bot…", danger: true, onClick: () => void sure(`Delete ${b.name.trim()}?`, { text: "Its conversation, memory, routines and Pages go with it. Files in the workspace stay.", yes: "Delete Bot", danger: true }).then((ok) => { if (ok) act(api("DELETE", `/api/bots/${b.id}`)); }) },
       ],
     });
   };
@@ -462,10 +484,10 @@ export function App() {
     setMenu({
       x: e.clientX, y: e.clientY, items: [
         { label: g.unread ? "Mark as read" : "Mark as unread", onClick: () => act(api("POST", `/api/groups/${g.id}/${g.unread ? "read" : "unread"}`, {})) },
-        { label: "Rename chat", onClick: () => { const name = prompt("Chat name", g.name); if (name?.trim()) act(api("PATCH", `/api/groups/${g.id}`, { name: name.trim() })); } },
+        { label: "Rename chat", onClick: () => void askText("Rename this chat", { value: g.name, yes: "Rename" }).then((name) => { if (name?.trim() && name.trim() !== g.name) act(api("PATCH", `/api/groups/${g.id}`, { name: name.trim().slice(0, 60) })); }) },
         { label: "Members…", onClick: () => { setGroupId(g.id); setTimeout(() => ask.members(), 150); } },
         "-" as const,
-        { label: "Delete chat…", danger: true, onClick: () => { if (confirm(`Delete the group "${g.name}" and its conversation? The Bots themselves stay.`)) { if (groupId === g.id) setGroupId(null); act(api("DELETE", `/api/groups/${g.id}`)); } } },
+        { label: "Delete chat…", danger: true, onClick: () => void sure(`Delete “${g.name}”?`, { text: "The group and its conversation go. The Bots themselves stay.", yes: "Delete", danger: true }).then((ok) => { if (!ok) return; if (groupRef.current === g.id) setGroupId(null); act(api("DELETE", `/api/groups/${g.id}`)); }) },
       ],
     });
   };
@@ -489,18 +511,18 @@ export function App() {
       {face(b, 34)}
       <span className="bot-text">
         <span className="bot-line">
-          <span className="bot-name">{b.name.trim()}</span>
+          <span className="bot-name" dir="auto">{b.name.trim()}</span>
           {b.is_primary ? <span className="star" title="Primary Bot"><Icon name="star" size={11} /></span> : null}
           {b.label && <span className="label-chip">{b.label}</span>}
           <span className="bot-time">{mark(b) ?? shortTime(b.lastTs)}</span>
         </span>
-        <span className="bot-preview">{b.running ? "Working…" : b.preview || "No messages yet"}</span>
+        <span className="bot-preview" dir="auto">{b.running ? "Working…" : b.preview || "No messages yet"}</span>
       </span>
     </button>
   );
 
   return (
-    <div className={"app" + (panel && bot ? " with-panel" : "") + (compact ? " compact" : "")} style={{ ["--bot" as any]: bot?.color ?? "#8a8f98" }} data-accent={state.settings.accent}>
+    <div className={"app" + (panel && bot ? " with-panel" : "") + (compact ? " compact" : "") + (bot && inky(bot.color) ? " inky-bot" : "")} style={{ ["--bot" as any]: bot?.color ?? "#8a8f98", ["--on-bot" as any]: onColor(bot?.color ?? "#8a8f98") }} data-accent={state.settings.accent}>
       <aside className="sidebar">
         <div className="side-top">
           <button className="side-search" onClick={() => setModal("palette")} aria-label="Search" title="Search (⌘K)"><Icon name="search" size={14} /><span>Search</span></button>
@@ -518,7 +540,7 @@ export function App() {
               {groups.pinned.map((b) => (
                 <button key={b.id} className={"tile" + (b.id === selected && !group && !today ? " active" : "")} onClick={() => openBot(b.id)} onContextMenu={(e) => botMenu(b, e)}>
                   <span className="tile-avatar">{face(b, compact ? 34 : 54)}{mark(b)}</span>
-                  <span className="tile-name">{b.name.trim()}</span>
+                  <span className="tile-name" dir="auto">{b.name.trim()}</span>
                 </button>
               ))}
             </div>
@@ -528,10 +550,10 @@ export function App() {
               <div className="section-name">Groups</div>
               {state.groups.map((g) => (
                 <button key={g.id} className={"bot-row" + (g.id === groupId && !today ? " active" : "")} onClick={() => setGroupId(g.id)} onContextMenu={(e) => groupMenu(g, e)} title={compact ? g.name : undefined}>
-                  <span className="stack two">{g.memberIds.slice(0, 2).map((id) => { const b = state.bots.find((x) => x.id === id); return b ? <Avatar key={id} bot={b} size={24} /> : null; })}</span>
+                  <span className="stack two">{g.memberIds.slice(0, 2).map((id) => { const b = state.bots.find((x) => x.id === id); return b ? <Avatar key={id} bot={b} size={20} /> : null; })}</span>
                   <span className="bot-text">
-                    <span className="bot-line"><span className="bot-name">{g.name}</span><span className="bot-time">{g.unread && (g.id !== groupId || (g.read_at ?? 0) < 0) ? <span className="dot unread" /> : shortTime(g.lastTs)}</span></span>
-                    <span className="bot-preview">{g.running ? "Working…" : g.preview || `${g.memberIds.length} Bots`}</span>
+                    <span className="bot-line"><span className="bot-name" dir="auto">{g.name}</span><span className="bot-time">{g.unread && (g.id !== groupId || (g.read_at ?? 0) < 0) ? <span className="dot unread" /> : shortTime(g.lastTs)}</span></span>
+                    <span className="bot-preview" dir="auto">{g.running ? "Working…" : g.preview || `${g.memberIds.length} Bots`}</span>
                   </span>
                 </button>
               ))}
@@ -570,14 +592,19 @@ export function App() {
         <Chat key={bot.id} bot={bot} detail={detail} state={state} loadEarlier={loadEarlier} loadAll={() => loadDetail(bot.id, true)} panel={panel} setPanel={setPanel} onError={setError} refresh={refresh}
           focus={focus} onFocused={() => setFocus(null)} openPage={openPageHere} />
       ) : (
-        <main className="empty">
+        <main className={state.bots.length === 0 ? "empty" : "chat"}>
           {state.bots.length === 0 ? (
             <div className="welcome">
+              <div className="stack big welcome-faces">{FIRST_FACES.map((f) => <Avatar key={f.id} bot={f} size={64} />)}</div>
               <h1>Meet your first Bot</h1>
               <p>A Bot has a name, one job, a model you choose, and its own computer on this Mac to do the work with.</p>
-              <button className="primary" onClick={() => setModal("new")}>Create a Bot</button>
+              {/* Without a key a Bot has nothing to think with, so that comes first and is said here, not found out later. */}
+              {!keyed && !state.limited ? <>
+                <p>First add a key for the model it will use, such as Claude, OpenAI or Grok. It is kept encrypted on this Mac.</p>
+                <div className="row"><button className="primary" onClick={() => setModal("keys")}>Add a model key</button><button onClick={() => setModal("new")}>Create a Bot</button></div>
+              </> : <button className="primary" onClick={() => setModal("new")}>Create a Bot</button>}
             </div>
-          ) : "Loading…"}
+          ) : <Loading chat rows={4} />}
         </main>
       )}
 
@@ -598,11 +625,13 @@ export function App() {
           onCreate={() => { localStorage.setItem("botclaw.primaryIntro", "seen"); setModal("new-primary"); }} />
       )}
       {modal === "connectors" && <Connectors state={state} refresh={refresh} close={() => setModal(null)} />}
-      {modal === "settings" && <SettingsDialog state={state} refresh={refresh} onClose={() => setModal(null)} onError={setError} openBot={(id) => { openBot(id); setModal(null); }} />}
+      {(modal === "settings" || modal === "keys") && <SettingsDialog at={modal === "keys" ? "Models & keys" : "General"} state={state} refresh={refresh} onClose={() => setModal(null)} onError={setError} openBot={(id) => { openBot(id); setModal(null); }} />}
       {modal === "palette" && <Palette state={state} onClose={() => setModal(null)} onPick={(id) => { openBot(id); setModal(null); }}
         onAction={(m) => { if (m === "today") { setModal(null); setGroupId(null); setToday(true); } else setModal(m); }} onFound={onFound} />}
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
       {modal === "shortcuts" && <Shortcuts onClose={() => setModal(null)} />}
+      <AskBox />
+      {offline && <div className="offline" role="status"><i />{state.limited ? "Lost the connection to that Mac." : "KodeBots stopped answering."} Trying again…</div>}
       {notes.length > 0 && (
         <div className="toasts" aria-label="Notifications">
           {notes.length > 1 && <div className="toasts-head"><span>Notifications</span><button className="link" onClick={() => setNotes([])}>Clear all</button></div>}

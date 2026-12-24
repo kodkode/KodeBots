@@ -7,6 +7,8 @@ import remarkGfm from "remark-gfm";
 import { get, run } from "./db.ts";
 import { chartSvg, readChart } from "../web/src/chart.ts";
 import { readLive } from "../web/src/page-button.ts";
+import { isMath, markMath } from "../web/src/math.ts";
+import katex from "katex";
 
 // A Page shared by link (as in Grok Bot): anyone with the link can read it, through the Mac's tunnel, while the
 // person keeps sharing it. Only the person makes or stops a link; no Bot has a tool for it.
@@ -36,7 +38,7 @@ pre { padding: 12px; overflow-x: auto; } code { padding: 1px 4px; } pre code { p
 table { border-collapse: collapse; margin: 12px 0; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; } th { background: var(--code); }
 blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
-figure { margin: 14px 0; }
+figure { margin: 14px 0; } .math.wide { display: block; overflow-x: auto; text-align: center; padding: 6px 0; }
 .live { display: inline-flex; flex-direction: column; gap: 2px; min-width: 150px; max-width: 100%; padding: 10px 14px; margin: 4px 10px 10px 0; border: 1px solid var(--line); border-radius: 14px; vertical-align: top; }
 .live-label { color: var(--muted); font-size: 13px; } .live-value { font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
 footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
@@ -50,6 +52,13 @@ function render(title: string, content: string, updated: number): string {
       // Pictures are not loaded (the policy would block them anyway): their text is shown instead.
       img: ({ alt }: { alt?: string }) => h("span", null, `[image: ${alt || "picture"}]`),
       a: ({ href, children }: { href?: string; children?: unknown }) => h("a", { href, rel: "noopener noreferrer nofollow" }, children as any),
+      // A formula is drawn here as MathML, which needs no script and no fonts. `trust` is off: it can hold no link.
+      code: ({ className, children }: any) => {
+        const text = String(children ?? "");
+        if (!isMath(text)) return h("code", { className }, children);
+        try { return h("span", { className: text[1] === "D" ? "math wide" : "math", dangerouslySetInnerHTML: { __html: katex.renderToString(text.slice(2), { output: "mathml", displayMode: text[1] === "D", throwOnError: true, trust: false, maxExpand: 200 }) } }); }
+        catch { return h("code", null, text.slice(2)); }
+      },
       pre: ({ node, children }: any) => {
         const code = node?.children?.[0];
         if (code?.properties?.className?.includes?.("language-chart")) {
@@ -66,7 +75,7 @@ function render(title: string, content: string, updated: number): string {
         return h("pre", null, children);
       },
     } as any,
-  }, content));
+  }, markMath(content)));
   const heading = /^\s*# /.test(content) ? "" : `<h1>${escape(title)}</h1>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<meta name="robots" content="noindex, nofollow"><title>${escape(title)}</title><style>${CSS}</style></head>` +

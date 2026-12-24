@@ -3,6 +3,9 @@ import { api, door, upload, type Bot, type Detail, type Item, type State } from 
 import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
 import { useStream } from "./stream.ts";
+import { canSpeak, readAloud, stopReading, useReading } from "./speech.ts";
+import { askText, sure } from "./ask-box.tsx";
+import { AttachStrip, JumpDown, useDropFiles, useJump } from "./composer-parts.tsx";
 import { clearComments, commentsAsText, editComment, removeComment, restoreComments, useComments } from "./comments.ts";
 
 const TOOL_LABEL: Record<string, string> = {
@@ -75,9 +78,9 @@ function StepGroupView({ steps, bot, onError, openPages }: StepProps) {
 /** Things asked of the chat on screen from elsewhere in the app (a shortcut, a menu, a link). */
 export const ask = {
   find: () => window.dispatchEvent(new CustomEvent("botclaw-find")),
-  /** Put text in the message box of the open chat. `quote` adds it as a quotation to what is there; without it the
-   *  text goes in only if the box is empty. */
-  prefill: (text: string, o: { chat?: string; quote?: boolean } = {}) => window.dispatchEvent(new CustomEvent("botclaw-prefill", { detail: { text, ...o } })),
+  /** Put text in the message box of the open chat. `quote` adds it as a quotation to what is there, `add` as it is;
+   *  without either the text goes in only if the box is empty. */
+  prefill: (text: string, o: { chat?: string; quote?: boolean; add?: boolean; files?: string[] } = {}) => window.dispatchEvent(new CustomEvent("botclaw-prefill", { detail: { text, ...o } })),
   members: () => window.dispatchEvent(new CustomEvent("botclaw-members")),
   /** Open Connect apps (a connected app's card in a chat). */
   apps: () => window.dispatchEvent(new CustomEvent("botclaw-apps")),
@@ -104,10 +107,11 @@ export function useAsked<T = undefined>(name: "find" | "prefill" | "members" | "
     return () => window.removeEventListener("botclaw-" + name, on);
   }, [name]);
 }
-export type Prefill = { text: string; chat?: string; quote?: boolean };
+export type Prefill = { text: string; chat?: string; quote?: boolean; add?: boolean; /** Files already in the workspace. */ files?: string[] };
 /** What the message box holds after a prefill, or null to leave it alone. */
 export const prefilled = (draft: string, p: Prefill) =>
-  p.quote ? (draft.trim() ? draft.replace(/\s+$/, "") + "\n\n" : "") + p.text.trim().split("\n").map((l) => "> " + l).join("\n") + "\n\n" : draft.trim() ? null : p.text;
+  p.quote ? (draft.trim() ? draft.replace(/\s+$/, "") + "\n\n" : "") + p.text.trim().split("\n").map((l) => "> " + l).join("\n") + "\n\n"
+    : draft.trim() ? (p.add ? draft.replace(/\s+$/, "") + "\n\n" + p.text : null) : p.text;
 
 /** Find in the chat on screen (⌘F). Matches are marked where they are; Enter and the arrows step through them,
  *  starting from the newest. It reads what is drawn, so it finds what you can see. */
@@ -198,8 +202,12 @@ function Actions({ item, onReply, onError }: { item: Item; onReply?: (item: Item
     <>
       <span className="msg-actions" role="toolbar" aria-label="Message actions">
         {REACTIONS.map((r) => <button key={r} className={item.data.reaction === r ? "on" : ""} onClick={() => react(item.data.reaction === r ? null : r)} aria-label={`React ${r}`}>{r}</button>)}
+        {item.kind === "user"
+          ? <button onClick={() => ask.prefill(String(item.data.text ?? ""), { add: true, files: item.data.files })} aria-label="Edit and send again" title="Edit and send again (a new message; this one stays)"><Icon name="pencil" size={14} /></button>
+          : <ReadButton id={item.id} text={String(item.data.text ?? "")} />}
         {onReply && <button onClick={() => onReply(item)} aria-label="Reply" title="Reply"><Icon name="reply" size={14} /></button>}
         <CopyButton text={String(item.data.text ?? "")} />
+        <time className="msg-time" title={new Date(item.ts).toLocaleString()}>{new Date(item.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
       </span>
       {item.data.reaction && <button className="reaction" onClick={() => react(null)} title="Remove reaction">{item.data.reaction}</button>}
     </>
@@ -212,32 +220,24 @@ function CopyButton({ text }: { text: string }) {
   return <button onClick={() => { void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }); }} aria-label="Copy message" title={done ? "Copied" : "Copy"}><Icon name={done ? "check" : "copy"} size={14} /></button>;
 }
 
+/** Has this Mac's own voice read an answer to you. While it does, the button stays on the message to stop it. */
+function ReadButton({ id, text }: { id: string; text: string }) {
+  const on = useReading(id);
+  if (!canSpeak || !text) return null;
+  return <button className={on ? "on reading" : ""} onClick={() => readAloud(id, text)} aria-label={on ? "Stop reading" : "Read aloud"} title={on ? "Stop reading" : "Read aloud"}><Icon name={on ? "stop" : "speaker"} size={14} /></button>;
+}
+
 /** A voice memo from a Bot: its words, read aloud by this Mac's own voice when played. Nothing is recorded. */
-let playing: { stop: () => void } | null = null;
-function VoiceMemo({ text }: { text: string }) {
-  const [state, setState] = useState<"idle" | "playing">("idle");
-  const stopRef = useRef<() => void>(() => {});
-  useEffect(() => () => stopRef.current(), []);
-  const play = () => {
-    if (state !== "idle") { stopRef.current(); return; }
-    playing?.stop();
-    if (!("speechSynthesis" in window)) return;
-    const done = () => { setState("idle"); if (playing?.stop === stopRef.current) playing = null; };
-    const u = new SpeechSynthesisUtterance(text);
-    // Hebrew is read by a Hebrew voice; anything else by the Mac's usual one.
-    if ((text.match(/[\u0590-\u05FF]/g) ?? []).length > (text.match(/[A-Za-z]/g) ?? []).length) u.lang = "he-IL";
-    stopRef.current = () => { speechSynthesis.cancel(); done(); };
-    u.onend = done; u.onerror = done;
-    playing = { stop: stopRef.current };
-    speechSynthesis.speak(u);
-    setState("playing");
-  };
+function VoiceMemo({ id, text }: { id: string; text: string }) {
+  const state = useReading("memo-" + id) ? "playing" : "idle";
+  useEffect(() => () => stopReading("memo-" + id), [id]);
+  const play = () => readAloud("memo-" + id, text);
   const secs = Math.max(2, Math.round(text.split(/\s+/).length / 2.6));
   return (
     <button className="memo-play" onClick={play} aria-label={state === "idle" ? "Play voice memo" : "Stop voice memo"}>
       <span className="memo-icon"><Icon name={state === "idle" ? "play" : "stop"} size={13} /></span>
       <span className="memo-wave" aria-hidden="true">{Array.from({ length: 22 }, (_, i) => <i key={i} style={{ height: 4 + ((i * 7) % 11) }} className={state === "playing" ? "on" : ""} />)}</span>
-      <span className="muted small">{`Voice memo · 0:${String(secs).padStart(2, "0")}`}</span>
+      <span className="muted small">{`Voice memo · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`}</span>
     </button>
   );
 }
@@ -259,22 +259,31 @@ function NotRead({ item, bot, onError }: { item: Item; bot: Bot; onError: (m: st
   const act = (method: string, path: string) => { setBusy(true); api(method, path, method === "POST" ? {} : undefined).catch((e) => onError(e.message)).finally(() => setBusy(false)); };
   return (
     <div className="notread">
-      <span>{item.data.waiting ? `Waiting for ${bot.name.trim()} to finish` : "Not sent: stopped before its turn"}</span>
+      <span>{item.data.soon ? `Next: ${bot.name.trim()} takes it in after this step` : item.data.waiting ? `Waiting for ${bot.name.trim()} to finish` : "Not sent: stopped before its turn"}</span>
+      {item.data.waiting && !item.data.soon && <button className="link" disabled={busy} title="Hand it over after the step the Bot is on, instead of when all its work is done" onClick={() => act("POST", `/api/items/${item.id}/now`)}>Send now</button>}
       {item.data.unsent && <button className="link" disabled={busy} onClick={() => act("POST", `/api/items/${item.id}/send`)}>Send</button>}
       <button className="link" disabled={busy} onClick={() => act("DELETE", `/api/items/${item.id}`)}>Remove</button>
     </div>
   );
 }
 
+/** Under an error or a stop, while nothing has come after it: the Bot carries on from the last step it finished. */
+function Again({ item, word, onError }: { item: Item; word: string; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  return <button className="again" disabled={busy} title="Carries on from the last finished step. Nothing is sent or done twice."
+    onClick={() => { setBusy(true); api("POST", `/api/items/${item.id}/again`, {}).catch((e) => { onError(e.message); setBusy(false); }); }}><Icon name="retry" size={13} />{word}</button>;
+}
+
 type ItemProps = {
   item: Item; bot: Bot; onError: (m: string) => void; openPages: (title?: string) => void;
   /** Show the react bar (and Reply, with onReply) on chat messages. */
   actions?: boolean; onReply?: (item: Item) => void;
+  /** Nothing came after it, so a run that failed or was stopped here can be picked up. */ last?: boolean;
 };
 /** A message is drawn again only when it changed itself, not when another arrives or the Bot's status moves. */
-export const ItemView = memo(ItemViewInner, (a, b) => a.item === b.item && a.bot.id === b.bot.id && a.actions === b.actions
+export const ItemView = memo(ItemViewInner, (a, b) => a.item === b.item && a.bot.id === b.bot.id && a.actions === b.actions && a.last === b.last
   && a.onError === b.onError && a.openPages === b.openPages && a.onReply === b.onReply);
-function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: ItemProps) {
+function ItemViewInner({ item, bot, onError, openPages, actions, onReply, last }: ItemProps) {
   const d = item.data;
   const bar = actions ? <Actions item={item} onReply={onReply} onError={onError} /> : null;
   switch (item.kind) {
@@ -297,13 +306,13 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
           {d.via && <div className="tag via">via {d.via}</div>}
           <div dir="auto">{withMentions(d.text)}</div>
           {d.files?.some(isImageName) && <Pictures paths={d.files.filter(isImageName)} />}
-          {d.files?.some((f: string) => !isImageName(f)) && <div className="filecards">{d.files.filter((f: string) => !isImageName(f)).map((f: string) => <FileCard key={f} path={f} name={f.replace(/^uploads\/[a-z0-9]+-/, "")} />)}</div>}
+          {d.files?.some((f: string) => !isImageName(f)) && <div className="filecards">{d.files.filter((f: string) => !isImageName(f)).map((f: string) => <FileCard key={f} path={f} name={uploadName(f)} />)}</div>}
         </div>
         {(d.waiting || d.unsent) && <NotRead item={item} bot={bot} onError={onError} />}
         </>
       );
     case "assistant":
-      return <><div className={"msg bot" + (d.reaction ? " reacted" : "") + (d.voice ? " memo" : "")} data-item={item.id}>{bar}{d.voice && <VoiceMemo text={d.text} />}<Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}{d.links?.length > 0 && <LinkCards links={d.links} bot={item.bot_id} />}</>;
+      return <><div className={"msg bot" + (d.reaction ? " reacted" : "") + (d.voice ? " memo" : "")} data-item={item.id}>{bar}{d.voice && <VoiceMemo id={item.id} text={d.text} />}<Md>{d.text}</Md></div>{d.pics?.length > 0 && <Pictures paths={d.pics} />}{d.links?.length > 0 && <LinkCards links={d.links} bot={item.bot_id} />}</>;
     case "handoff":
       return (
         <div className={"msg bot handoff" + (d.reaction ? " reacted" : "")} data-item={item.id}>
@@ -371,9 +380,9 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply }: Item
     case "call":
       return <CallCard item={item} bot={bot} />;
     case "divider":
-      return <div className="divider">{d.text}</div>;
+      return d.again && last ? <div className="divider stopped">{d.text} <Again item={item} word="Continue" onError={onError} /></div> : <div className="divider">{d.text}</div>;
     case "error":
-      return <div className="msg bot error-msg">{d.text}</div>;
+      return <div className="msg bot error-msg" dir="auto" role={last ? "alert" : undefined}>{d.text}{d.again && last && <Again item={item} word={/^Stopped after/.test(d.text) ? "Continue" : "Try again"} onError={onError} />}</div>;
     default:
       return null;
   }
@@ -555,7 +564,7 @@ function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void
       {d.warning && <div className="card-warning">{d.warning}</div>}
       <div className="draft-foot">
         {d.rule && !door.limited && <button className="link" disabled={busy} title="Send this, and let this Bot use this tool without a draft from now on"
-          onClick={() => { if (confirm("Send this, and from now on let this Bot use this tool without showing you a draft first?")) decide("always"); }}>Stop drafting</button>}
+          onClick={() => void sure("Send this and stop drafting?", { text: "From now on this Bot uses this tool without showing you a draft first.", yes: "Send and stop drafting" }).then((ok) => { if (ok) decide("always"); })}>Stop drafting</button>}
         <span className="grow" />
         <button className="link" disabled={busy} onClick={() => decide("deny")}>Discard</button>
         <button className="link" disabled={busy} title="Keep it as a Page, with your changes. Nothing is sent." onClick={() => decide("save")}>Save Draft</button>
@@ -626,6 +635,7 @@ const Transcript = memo(function Transcript({ bot, items, onError, openPages, on
   bot: Bot; items: Item[]; onError: (m: string) => void; openPages: (title?: string) => void; onReply: (item: Item) => void;
 }) {
   const entries = useMemo(() => withSteps(items), [items]);
+  const lastId = items[items.length - 1]?.id;
   let lastTs = 0;
   return (
     <>
@@ -636,7 +646,7 @@ const Transcript = memo(function Transcript({ bot, items, onError, openPages, on
         const stamp = first.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + first.id}>{timeLabel(first.ts)}</div> : null;
         lastTs = "item" in e ? e.item.ts : e.steps[e.steps.length - 1].ts;
         return [stamp, "item" in e
-          ? <ItemView key={e.item.id} item={e.item} bot={bot} onError={onError} openPages={openPages} actions onReply={onReply} />
+          ? <ItemView key={e.item.id} item={e.item} bot={bot} onError={onError} openPages={openPages} actions onReply={onReply} last={e.item.id === lastId} />
           : <StepGroup key={"steps" + first.id} steps={e.steps} bot={bot} onError={onError} openPages={openPages} />];
       })}
     </>
@@ -666,9 +676,10 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
     const el = scroller.current, a = anchor.current;
     if (el && a) { el.scrollTop += el.scrollHeight - a.height; anchor.current = null; }
   }, [firstId]);
+  const jump = useJump(scroller, stick, detail.items);
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    jump.moved(el);
     if (el.scrollTop < 400 && detail.more && !anchor.current) {
       anchor.current = { height: el.scrollHeight, top: el.scrollTop };
       // The mark stays until the earlier messages are on screen (the effect above), or goes now if none are coming.
@@ -712,7 +723,8 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
             <div className="first">
               <Avatar bot={bot} size={64} />
               <h2>{bot.name.trim()}</h2>
-              <p className="muted">Give {bot.name.trim()} one job in your first message: what you want back, where to look, and when to check with you. Ask it to remember how you like the work done.</p>
+              <p className="muted">Give {bot.name.trim()} one job in your first message: what you want back, where to look, and when to check with you.</p>
+              <Starters bot={bot} />
             </div>
           )}
           {detail.more && <div className="divider earlier">Earlier messages…</div>}
@@ -723,9 +735,28 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
         </div>
       </div>
 
+      <JumpDown jump={jump} />
       <Composer bot={bot} detail={detail} state={state} input={input} replyTo={replyTo} setReplyTo={setReplyTo}
         onError={onError} refresh={refresh} onSent={() => { stick.current = true; }} />
     </main>
+  );
+}
+
+/** Ways to begin, in a chat with nothing in it. One goes into the message box to be finished; nothing is sent. */
+const STARTERS: { icon: string; name: string; text: string; needs?: (b: Bot) => boolean }[] = [
+  { icon: "sun", name: "Plan my day", text: "Help me plan today. Ask me what is on my plate, then give me a short plan in order." },
+  { icon: "search", name: "Look something up", text: "Find the best options for … Compare the top three in a table, with links, and say which one you would pick.", needs: (b) => !!b.browser },
+  { icon: "pencil", name: "Draft something", text: "Draft a message to … about … Keep it short and friendly, and show it to me first." },
+  { icon: "clock", name: "Do it every week", text: "Every Monday at 9:00, …" },
+  { icon: "file", name: "Work through a file", text: "I've attached a file. Sum it up in five points and list what needs doing, by when." },
+];
+function Starters({ bot }: { bot: Bot }) {
+  return (
+    <div className="starters">
+      {STARTERS.filter((s) => s.needs?.(bot) ?? true).slice(0, 4).map((s) => (
+        <button key={s.name} onClick={() => ask.prefill(s.text, { chat: bot.id })}><Icon name={s.icon} size={15} /><span><strong>{s.name}</strong><span className="muted small clamp">{s.text}</span></span></button>
+      ))}
+    </div>
   );
 }
 
@@ -749,7 +780,9 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
     if (p.chat && p.chat !== bot.id) return;
     const next = prefilled(draft, p);
     if (next !== null) setDraft(next);
-    requestAnimationFrame(() => { const el = input.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+    if (p.files?.length) setFiles((cur) => [...cur, ...p.files!.filter((f) => !cur.some((x) => x.path === f)).map((path) => ({ path, name: uploadName(path), image: isImageName(path) }))].slice(0, MAX_FILES));
+    // A starter has a gap to fill in: the caret goes there. Otherwise it goes to the end.
+    requestAnimationFrame(() => { const el = input.current; if (!el) return; el.focus(); const gap = next === p.text ? el.value.indexOf("…") : -1; if (gap >= 0) el.setSelectionRange(gap, gap + 1); else el.setSelectionRange(el.value.length, el.value.length); el.scrollTop = el.scrollHeight; });
   });
   useAutoGrow(input, draft);
   useEffect(() => () => recog.current?.stop(), []);
@@ -793,15 +826,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
   const takeWaiting = useCallback(() => { const files = takeFiles(bot.id); if (files.length) void addFiles(files); }, [bot.id, addFiles]);
   useAsked("attach", takeWaiting);
   useEffect(takeWaiting, [takeWaiting]);
-  // Files dropped anywhere on this chat are attached.
-  useEffect(() => {
-    const main = input.current?.closest("main");
-    if (!main) return;
-    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
-    const drop = (e: DragEvent) => { if (e.dataTransfer?.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]); } };
-    main.addEventListener("dragover", over); main.addEventListener("drop", drop);
-    return () => { main.removeEventListener("dragover", over); main.removeEventListener("drop", drop); };
-  }, [addFiles, input]);
+  const dropping = useDropFiles(input, addFiles); // anywhere on this chat
 
   const send = async () => {
     const text = draft.trim();
@@ -844,6 +869,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
   const hasText = !!draft.trim() || files.length > 0 || comments.length > 0;
   return (
     <footer>
+      {dropping && <div className="dropzone"><span><Icon name="file" size={18} />Drop to attach for {bot.name.trim()}</span></div>}
       <div className="composer-wrap">
         {mention && suggestions.length > 0 && (
           <div className="suggest" role="listbox">
@@ -854,18 +880,13 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
             ))}
           </div>
         )}
-        {(files.length > 0 || uploading > 0) && (
-          <div className="chips attach">
-            {files.map((f) => <span className="chip" key={f.path}><Icon name="file" size={12} />{f.name}<button className="chip-x" onClick={() => setFiles(files.filter((x) => x !== f))} aria-label={`Remove ${f.name}`}><Icon name="x" size={11} /></button></span>)}
-            {uploading > 0 && <span className="chip muted">Uploading…</span>}
-          </div>
-        )}
+        <AttachStrip files={files} uploading={uploading} onRemove={(f) => setFiles(files.filter((x) => x.path !== f.path))} />
         {comments.length > 0 && (
           <div className="page-comments">
             {comments.map((c) => (
               <div className="replying" key={c.id}>
                 <Icon name="reply" size={13} />
-                <button className="replying-text as-text" title="Change this comment" onClick={() => { const t = prompt(`Comment on ${c.part}`, c.text); if (t === null) return; if (t.trim()) editComment(bot.id, c.id, t.trim().slice(0, 500)); else removeComment(bot.id, c.id); }}>
+                <button className="replying-text as-text" title="Change this comment" onClick={() => void askText(`Comment on ${c.part}`, { value: c.text, long: true, mayBeEmpty: true, text: "Leave it empty to remove the comment." }).then((t) => { if (t === null) return; if (t.trim()) editComment(bot.id, c.id, t.trim().slice(0, 500)); else removeComment(bot.id, c.id); })}>
                   <strong>{c.text}</strong> on {c.part}, in {c.pageTitle}
                 </button>
                 <button className="chip-x" onClick={() => removeComment(bot.id, c.id)} aria-label="Remove this comment"><Icon name="x" size={11} /></button>
@@ -893,6 +914,11 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
                 if (e.key === "Escape") { setMention(null); return; }
               }
               if (e.key === "Escape" && replyTo) { setReplyTo(null); return; }
+              // Up in an empty box brings back your last message, to change and send again.
+              if (e.key === "ArrowUp" && !draft && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+                const mine = detail.items.findLast((i) => i.kind === "user" && i.data.origin === "chat" && i.data.text);
+                if (mine) { e.preventDefault(); ask.prefill(mine.data.text, { chat: bot.id }); return; }
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
             }} />
           {Speech && <button className={"round" + (listening ? " live" : "")} onClick={dictate} aria-label={listening ? "Stop voice input" : "Start voice input"} title="Voice input (⌘D)"><Icon name="mic" /></button>}
@@ -905,3 +931,4 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
   );
 }
 const MAX_FILES = 10;
+export const uploadName = (path: string) => path.replace(/^uploads\/[a-z0-9]+-/, "");

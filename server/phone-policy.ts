@@ -40,6 +40,7 @@ export const PHONE_ALLOW = new Set([
   "today",              // what waits for an OK, routine runs, latest replies and Pages, read-only
   "items.react",
   "items.send", "items.remove", // send again, or take out of the chat, a message of yours that no Bot has read yet
+  "items.now", "items.again",   // hand a waiting message over at the next step; pick up a failed or stopped run. Both only repeat what you asked for.
   "teams.create",
   "bots.template",      // a Bot's job, look and routines as a template to share; never memory, chats, logins or webhooks
   "bots.import",        // a Bot from a shared template: network and browser off, routines paused. The phone app asks for Face ID.       // a ready-made team: a few Bots and their group chat, like creating each Bot        // the person's reaction on a chat message

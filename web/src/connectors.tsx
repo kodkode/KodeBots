@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { api, type Connector, type State } from "./api.ts";
 import { AppTile, Modal } from "./ui.tsx";
+import { sure } from "./ask-box.tsx";
 
 type Pair = { name: string; value: string };
 const STATUS: Record<string, [string, string]> = {
@@ -53,7 +54,7 @@ function Row({ c, refresh }: { c: Connector; refresh: () => Promise<void> }) {
       )}
       <div className="row">
         <button disabled={busy} onClick={test}>{busy ? "Connecting…" : "Connect and list tools"}</button>
-        <button onClick={() => { if (confirm(`Remove ${c.name}? Its saved secrets and always-allow answers are deleted.`)) void api("DELETE", `/api/connectors/${c.id}`).then(refresh); }}>Remove</button>
+        <button onClick={() => void sure(`Remove ${c.name}?`, { text: "Its saved secrets and your always-allow answers for it are deleted.", yes: "Remove", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/connectors/${c.id}`).then(refresh); })}>Remove</button>
       </div>
     </div>
   );

@@ -9,7 +9,7 @@ import { DATA_DIR, WORKSPACE, all, db, get, getKey, getSetting, run, setKey, set
 import { libraryOf, pinInLibrary } from "./library.ts";
 import { capDollars, customPriced, spentToday } from "./costs.ts";
 import { TEAMS, TEMPLATES } from "./templates.ts";
-import { REACTIONS, addItem, answerPhoneRequest, anyRunning, bus, changeItem, claimPhoneRequest, openPhoneRequests, isRunning, macOnlyApproval, newConversation, queued, queuedOther, removeUnread, resolveApproval, resolveSecureForm, sendUnsent, setReaction, stopBot, submit } from "./agent.ts";
+import { REACTIONS, addItem, answerPhoneRequest, anyRunning, bus, changeItem, claimPhoneRequest, openPhoneRequests, isRunning, macOnlyApproval, newConversation, queued, queuedOther, removeUnread, resolveApproval, resolveSecureForm, sendSoon, sendUnsent, tryAgain, setReaction, stopBot, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, setMembers, type Group } from "./groups.ts";
 import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
 import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
@@ -154,7 +154,7 @@ function groupSummary(g: Group) {
   const who = last?.bot_id ? members.find((m) => m.id === last.bot_id)?.name.trim() : last ? "You" : "";
   return {
     ...g, memberIds: members.map((m) => m.id), running: members.some((m) => isRunning(m.id)),
-    preview: d ? `${who ? who + ": " : ""}${String(d.text ?? "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim().slice(0, 80)}` : "",
+    preview: d ? `${who ? who + ": " : ""}${plainLine(String(d.text ?? "")).slice(0, 80)}` : "",
     lastTs: last?.ts ?? g.created, unread: g.read_at < 0 || (!!last && last.ts > g.read_at && !!last.bot_id),
   };
 }
@@ -208,7 +208,7 @@ function botSummary(b: BotRow) {
   const attention = !!get("SELECT 1 FROM items WHERE bot_id = ? AND kind IN ('approval', 'secure_form') AND json_extract(data, '$.status') = 'pending'", b.id);
   return {
     ...b, running: isRunning(b.id), queued: queued(b.id), queuedOther: queuedOther(b.id), attention,
-    preview: d ? String(d.text ?? "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim().slice(0, 90) : "",
+    preview: d ? plainLine(String(d.text ?? "")).slice(0, 90) : "",
     lastTs: last?.ts ?? 0,
     // A negative read mark is "Mark as unread": it holds until the chat is opened again.
     unread: b.read_at < 0 || (!!last && last.ts > b.read_at && !(last.kind === "user" && d.origin === "chat")),
@@ -232,9 +232,19 @@ function closeQuestions(botId: string) {
   }
 }
 
+/** A message as one plain line, for previews: no Markdown signs, table rules or code, and links by their words. */
+export function plainLine(text: string): string {
+  return text.replace(/```[^]*?(```|$)/g, " ")
+    .replace(/\$\$[^$]+\$\$|\$[^$\n]*\\[a-z][^$\n]*\$/gi, " … ")   // a formula has no one-line form; "$5 and $10" is not one
+    .replace(/^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/gm, " ")   // the rule under a table's headings, or across a page
+    .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_m, row: string) => row.split("|").map((c) => c.trim()).filter(Boolean).join(" · ") + ";")
+    .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1").replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm, "").replace(/^[ \t]*>+[ \t]?/gm, "").replace(/^#{1,6}[ \t]+/gm, "")
+    .replace(/[*`|]+/g, "").replace(/(^|\s)_+|_+(?=\s|$)/g, "$1").replace(/\s+/g, " ").replace(/;$/, "").trim();
+}
+
 /** A short stretch of text around the first place `needle` occurs, for a search result. */
 function snippet(text: string, needle: string, before = 50, after = 130) {
-  const flat = text.replace(/```[^]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
+  const flat = plainLine(text);
   const at = flat.toLowerCase().indexOf(needle.toLowerCase());
   if (at < 0) return flat.slice(0, before + after) + (flat.length > before + after ? "…" : "");
   let start = Math.max(0, at - before);
@@ -498,7 +508,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     if (msg.replyTo) {
       const target = get("SELECT id, kind, data FROM items WHERE id = ? AND bot_id = ? AND group_id = '' AND kind IN ('user', 'assistant', 'handoff')", msg.replyTo, bot.id);
       if (!target) throw new HttpError(400, "That message is no longer in this chat.");
-      const t = String(JSON.parse(target.data).text ?? "").replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").trim();
+      const t = plainLine(String(JSON.parse(target.data).text ?? ""));
       replyTo = { id: target.id, who: target.kind === "user" ? "You" : bot.name.trim(), text: t.length > 140 ? t.slice(0, 139) + "…" : t };
     }
     // Attached files were saved by the upload route below. Small images among them are also shown to the model.
@@ -520,6 +530,17 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   // A message no Bot has read: one stopped before its turn came can be sent again, and it or one still waiting can be removed.
   ["items.send", "POST", /^\/api\/items\/([\w-]+)\/send$/, (m) => {
     if (!sendUnsent(m[1])) throw new HttpError(409, "That message was already sent or removed.");
+    return {};
+  }],
+  // A message that waits its turn: the Bot takes it in at its next step instead of at the end of its work.
+  ["items.now", "POST", /^\/api\/items\/([\w-]+)\/now$/, (m) => {
+    if (!sendSoon(m[1])) throw new HttpError(409, "The Bot already has that message.");
+    return {};
+  }],
+  // Under an error or a stop, while it is the last thing in the chat: carry on from the last finished step.
+  ["items.again", "POST", /^\/api\/items\/([\w-]+)\/again$/, (m) => {
+    const done = tryAgain(m[1]);
+    if (done !== "ok") throw new HttpError(409, done === "busy" ? "The Bot is working. Wait for it to finish, or stop it first." : "The chat has moved on since then. Send a new message instead.");
     return {};
   }],
   ["items.remove", "DELETE", /^\/api\/items\/([\w-]+)$/, (m) => {
