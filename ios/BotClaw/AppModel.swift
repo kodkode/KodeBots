@@ -124,6 +124,7 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "connection")
         BotShelf.clear()
         HomeShelf.clear()
+        FileCopy.sweep(before: .now)
         connection = nil
         bots = []; groups = []; items = [:]; groupItems = [:]; extras = [:]; fresh = []; online = false; route = nil
     }
@@ -301,6 +302,17 @@ final class AppModel: ObservableObject {
         return try? await client.bytes("/m/api/files/image?path=\(query)")
     }
 
+    /// A whole file of the workspace, copied to `place` on this phone. The caller says what went wrong, where the
+    /// file would have been; the Mac being out of reach is shown at the top of the screen as well.
+    func download(_ path: String, to place: URL, got: @escaping @Sendable (Int64) -> Void) async throws {
+        guard let client else { throw CancellationError() }
+        do { try await client.download("/m/api/files/raw?path=\(FolderList.query(path))", to: place, got: got) }
+        catch let error as ClientError {
+            if case .unreachable = error { report(error) }
+            throw error
+        }
+    }
+
     /// The latest picture of what a Bot's browser shows, or nil when there is none.
     /// The picture on a link card: a page a Bot's browser opened, as it looked then. Kept once loaded.
     func loadSeen(_ botId: String, _ name: String) async {
@@ -323,14 +335,14 @@ final class AppModel: ObservableObject {
 
     /// One request to the Mac that changes something, then the lists again. Returns nil, having shown the error, if it failed.
     @discardableResult
-    func call<T: Decodable & Sendable>(_ method: String, _ path: String, _ body: [String: Any]? = [:], as type: T.Type = EmptyResponse.self, detailsOf botId: String? = nil) async -> T? {
+    func call<T: Decodable & Sendable>(_ method: String, _ path: String, _ body: [String: Any]? = [:], as type: T.Type = EmptyResponse.self, detailsOf botId: String? = nil, lost: String = "Not saved") async -> T? {
         guard let client else { return nil }
         do {
             let answer = try await client.send(method, "/m/api" + path, body: method == "DELETE" || method == "GET" ? nil : body, as: type)
             await refresh()
             if let botId { await reloadDetails(botId) }
             return answer
-        } catch { report(error, lost: method == "GET" ? nil : "Not saved"); return nil }
+        } catch { report(error, lost: method == "GET" ? nil : lost); return nil }
     }
 
     /// One request that only reads, sent by itself (a Page's live values): no error is shown and nothing is reloaded.

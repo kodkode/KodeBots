@@ -3,6 +3,7 @@ import SwiftUI
 /// A Page: a document a Bot wrote for you. Read it, edit it (the Bot reads your edits before updating), or delete it.
 struct PageView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var nav: Nav
     @Environment(\.dismiss) private var dismiss
     let botId: String
     let pageId: String
@@ -100,6 +101,7 @@ struct PageView: View {
                         if !lives.isEmpty, liveChoice != "ask" {
                             Button(liveChoice == "on" ? "Show saved values" : "Read live data", systemImage: liveChoice == "on" ? "pause.circle" : "dot.radiowaves.left.and.right") { chooseLive(liveChoice == "on" ? "off" : "on") }
                         }
+                        Button("Earlier versions…", systemImage: "clock.arrow.circlepath") { nav.path.append(.pageVersions(bot: botId, page: pageId)) }
                         if page?.shared == true {
                             if let url = page?.shareUrl, !url.isEmpty {
                                 Button("Share link…", systemImage: "square.and.arrow.up") { sharing = SharedText(text: url) }
@@ -172,7 +174,7 @@ struct PageView: View {
         .alert("Delete the Page “\(page?.title ?? "")”?", isPresented: $confirmDelete) {
             Button("Delete Page", role: .destructive) { Task { await model.call("DELETE", "/pages/\(pageId)", detailsOf: botId); dismiss() } }
             Button("Cancel", role: .cancel) {}
-        }
+        } message: { Text("Its earlier versions go with it.") }
     }
 
     private var botName: String { model.bots.first { $0.id == botId }?.name.trimmingCharacters(in: .whitespaces) ?? "this Bot" }
@@ -229,6 +231,125 @@ struct PageView: View {
             try? await Task.sleep(for: .milliseconds(600))
             guard mine == liveSeq else { return }
         }
+    }
+}
+
+/// What a Page held before its last changes, newest first. The Mac keeps one each time the Page changes.
+struct PageVersionsView: View {
+    @EnvironmentObject private var model: AppModel
+    let botId: String
+    let pageId: String
+    @State private var versions: [PageVersion]?
+    @State private var failed = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let versions, !versions.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(versions.enumerated()), id: \.element.id) { index, version in
+                            if index > 0 { Hairline() }
+                            NavigationLink(value: Route.pageVersion(bot: botId, page: pageId, id: version.id)) {
+                                LinkRow(symbol: "clock", title: stampText(version.ts), detail: model.writer(version.by, bot: botId))
+                            }
+                            .buttonStyle(RowButtonStyle())
+                        }
+                    }
+                    .card(padding: 0)
+                } else if versions != nil {
+                    EmptyRow(symbol: "clock", text: "No earlier versions yet. One is kept each time this Page changes.")
+                } else if failed {
+                    EmptyRow(symbol: "clock", text: "The earlier versions could not be loaded.")
+                } else {
+                    LoadingNote().frame(maxWidth: .infinity).padding(.top, 40)
+                }
+            }
+            .padding(16).padding(.bottom, 24)
+        }
+        .background(Theme.bg)
+        .navigationTitle("Earlier versions")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Theme.bg, for: .navigationBar)
+        .refreshable { await load() }
+        .task { await load() }
+        // The Bot may write the Page again while this is open.
+        .onChange(of: model.extras[botId]?.pages.first { $0.id == pageId }?.updated) { Task { await load() } }
+    }
+
+    private func load() async {
+        let answer = await model.fetch("/pages/\(pageId)/versions", as: PageVersions.self)
+        if let answer { versions = answer.versions.values }
+        failed = answer == nil && !Task.isCancelled
+    }
+}
+
+/// One earlier version, to read. Its buttons are only names and its live values the ones saved with it: what they
+/// would do or read belongs to the Page as it is now.
+struct PageVersionView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var nav: Nav
+    let botId: String
+    let pageId: String
+    let versionId: String
+    @State private var version: PageVersion?
+    @State private var failed = false
+    @State private var restoring = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let version {
+                    let who = model.writer(version.by, bot: botId)
+                    Text(stampText(version.ts) + (who.isEmpty ? "" : " · " + who)).font(.tiny).foregroundStyle(Theme.muted)
+                    if version.content.range(of: #"^\s*# "#, options: .regularExpression) == nil {
+                        Text(version.title).font(.system(.title2, weight: .semibold)).foregroundStyle(Theme.text)
+                            .modifier(Reading(direction: version.title.readingDirection, fill: true))
+                    }
+                    MarkdownText(version.content, filters: true).foregroundStyle(Theme.text).textSelection(.enabled)
+                } else if failed {
+                    Text("This version could not be loaded. It may no longer be kept.").font(.reading).foregroundStyle(Theme.muted)
+                } else {
+                    LoadingNote().frame(maxWidth: .infinity).padding(.top, 60)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(18).padding(.bottom, 24)
+        }
+        .background(Theme.bg)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if version != nil {
+                Button(restoring ? "Restoring…" : "Restore this version") { restore() }
+                    .buttonStyle(PillButtonStyle(kind: .primary, wide: true)).disabled(restoring)
+                    .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 12).background(Theme.bg)
+            }
+        }
+        .navigationTitle("Earlier version")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Theme.bg, for: .navigationBar)
+        .task {
+            guard version == nil else { return }
+            version = await model.fetch("/pages/\(pageId)/versions/\(versionId)", as: PageVersion.self)
+            failed = version == nil && !Task.isCancelled
+        }
+    }
+
+    private func restore() {
+        restoring = true
+        Task {
+            defer { restoring = false }
+            guard await model.call("POST", "/pages/\(pageId)/versions/\(versionId)/restore", detailsOf: botId, lost: "Not restored") != nil else { return }
+            model.confirm("Version restored")
+            // Back to the Page, which now shows it, unless you have already gone elsewhere.
+            if nav.path.last == .pageVersion(bot: botId, page: pageId, id: versionId) {
+                nav.path.removeLast(nav.path.dropLast().last == .pageVersions(bot: botId, page: pageId) ? 2 : 1)
+            }
+        }
+    }
+}
+
+extension AppModel {
+    /// Who wrote a version of a Page, as it is shown: "You", the Bot's name, or nothing when that was not kept.
+    func writer(_ by: String, bot botId: String) -> String {
+        by == "you" ? "You" : by == "bot" ? bots.first { $0.id == botId }?.name ?? "The Bot" : ""
     }
 }
 

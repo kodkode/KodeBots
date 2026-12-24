@@ -300,7 +300,7 @@ export function SettingsDialog({ state, refresh, onClose, onError, openBot, at =
   return (
     <Modal title="Settings" wide tall onClose={onClose}>
       <div className="settings">
-        <nav>
+        <nav aria-label="Settings">
           {panes.map((p) => <button key={p} className={pane === p ? "active" : ""} onClick={() => setPane(p)}>{p}</button>)}
           {state.limited && <p className="muted small door-note">These are the Bots on another Mac. Keys, saved logins, channels, phones, backups and the Bots' computer are set up on that Mac.</p>}
         </nav>

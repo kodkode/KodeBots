@@ -70,6 +70,20 @@ extension Theme {
         let lum = 0.2126 * lin((value >> 16) & 0xff) + 0.7152 * lin((value >> 8) & 0xff) + 0.0722 * lin(value & 0xff)
         return 1.05 / (lum + 0.05) >= 3 ? .white : Color(hex: "#141414")
     }
+    /// A Bot's colour behind running text (your messages): where the words are white, just dark enough for a contrast
+    /// of 4.5:1. The same rule as the Mac's interface (behindText in web/src/ui.tsx).
+    static func behindText(hex: String) -> Color {
+        var value: UInt64 = 0
+        guard hex.count == 7, Scanner(string: String(hex.dropFirst())).scanHexInt64(&value) else { return Color(hex: hex) }
+        var rgb = [Double((value >> 16) & 0xff), Double((value >> 8) & 0xff), Double(value & 0xff)]
+        func onWhite() -> Double {
+            let lin = rgb.map { c -> Double in let v = c / 255; return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 1.05 / (0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] + 0.05)
+        }
+        guard onWhite() >= 3 else { return Color(hex: hex) } // the words are dark there
+        while onWhite() < 4.5 { rgb = rgb.map { ($0 * 0.98).rounded(.down) } }
+        return Color(.sRGB, red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255)
+    }
 }
 
 extension Theme {

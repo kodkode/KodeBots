@@ -37,7 +37,7 @@ export async function runRoutine(r: Routine, payload?: string) {
   } else run("UPDATE routines SET last_run = ? WHERE id = ?", now, r.id);
   const text = payload ? `${r.prompt}\n\nPayload:\n${payload}` : r.prompt;
   // Anything that arrived from outside (a webhook, an email, a Slack message) reaches the Bot framed as data.
-  const res = await submit(r.bot_id, { text, origin: payload ? "webhook" : "routine", label: r.name, task: r.prompt, fresh: r.fresh ? r.id : undefined, ...(r.kind === "watch" ? { started: "watch" } : {}) })
+  const res = await submit(r.bot_id, { text, origin: payload ? "webhook" : "routine", label: r.name, routineId: r.id, task: r.prompt, fresh: r.fresh ? r.id : undefined, ...(r.kind === "watch" ? { started: "watch" } : {}) })
     .catch((e) => ({ status: "error" as const, text: String(e) }));
   run("INSERT INTO routine_runs (id, routine_id, ts, status, summary, cost) VALUES (?, ?, ?, ?, ?, ?)", uid(), r.id, now, res.status, res.text.slice(0, 400), "cost" in res ? res.cost ?? null : null);
   // Keep the last 20 runs of each routine.

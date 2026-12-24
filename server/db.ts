@@ -14,6 +14,7 @@ export const WORKSPACE = path.join(DATA_DIR, "workspace");
 fs.mkdirSync(WORKSPACE, { recursive: true });
 
 export const db = new DatabaseSync(path.join(DATA_DIR, "botclaw.db"));
+db.exec("PRAGMA busy_timeout = 5000"); // another program writing at the same moment (a check script, a backup tool) is waited for
 db.exec(`
 PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS providers (
@@ -137,6 +138,12 @@ try { db.exec("ALTER TABLE routines ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0"
 db.exec("CREATE TABLE IF NOT EXISTS library_pins (bot_id TEXT NOT NULL, key TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (bot_id, key))");
 // The link a Page is shared by (see share.ts), or "" when it is not shared.
 try { db.exec("ALTER TABLE pages ADD COLUMN share TEXT NOT NULL DEFAULT ''"); } catch {}
+// Who wrote what a Page holds now ("you", "bot", or "" from before this was kept), and what it held earlier (pages.ts).
+try { db.exec("ALTER TABLE pages ADD COLUMN by TEXT NOT NULL DEFAULT ''"); } catch {}
+db.exec(`CREATE TABLE IF NOT EXISTS page_versions (
+  id TEXT PRIMARY KEY, page_id TEXT NOT NULL, ts INTEGER NOT NULL, by TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS page_versions_page ON page_versions (page_id);`);
 
 const seed: [string, string, string, string | null][] = [
   ["anthropic", "Claude (Anthropic)", "anthropic", null],

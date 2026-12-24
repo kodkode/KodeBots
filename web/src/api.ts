@@ -54,6 +54,9 @@ export type Detail = {
   connectorIds: string[]; pages: { id: string; title: string; updated: number; shared?: number }[];
 };
 
+/** An earlier version of a Page: when it was written, and by whom ("" when that is not known). */
+export type PageVersion = { id: string; ts: number; by: "you" | "bot" | ""; title: string; size: number };
+
 export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,

@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
-import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
+import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, behindText, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
 import { useStream } from "./stream.ts";
 import { canSpeak, readAloud, stopReading, useReading } from "./speech.ts";
@@ -12,7 +12,7 @@ const TOOL_LABEL: Record<string, string> = {
   phone_calendar: "Used the iPhone's calendar", phone_reminders: "Used the iPhone's reminders", phone_contacts: "Looked in the iPhone's contacts",
   phone_location: "Read where the iPhone is", phone_timer: "Used a timer on the iPhone", phone_home: "Used Apple Home", phone_health: "Read Apple Health",
   shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
-  remember: "Saved to memory", save_skill: "Saved a skill", list_skills: "Listed skills", read_skill: "Loaded a skill",
+  web_search: "Searched the web", remember: "Saved to memory", forget: "Removed from memory", save_skill: "Saved a skill", list_skills: "Listed skills", read_skill: "Loaded a skill",
   create_routine: "Created a routine", browser_open: "Opened a page", browser_read: "Read the page", browser_click: "Clicked",
   browser_type: "Typed", browser_sign_in: "Signed in", browser_key: "Pressed a key", browser_back: "Went back", connector_list_tools: "Checked a connector", connector_card: "Showed an app's card",
   connector_call: "Used a connector", message_bot: "Messaged a Bot", page_save: "Wrote a Page", page_read: "Read a Page",
@@ -82,6 +82,8 @@ export const ask = {
    *  without either the text goes in only if the box is empty. */
   prefill: (text: string, o: { chat?: string; quote?: boolean; add?: boolean; files?: string[] } = {}) => window.dispatchEvent(new CustomEvent("botclaw-prefill", { detail: { text, ...o } })),
   members: () => window.dispatchEvent(new CustomEvent("botclaw-members")),
+  /** Put one of your own messages back in the message box of its chat, to change it and send it again. */
+  edit: (item: Item) => window.dispatchEvent(new CustomEvent("botclaw-edit", { detail: item })),
   /** Open Connect apps (a connected app's card in a chat). */
   apps: () => window.dispatchEvent(new CustomEvent("botclaw-apps")),
   /** Attach files to the message being written in the open chat (a file opened with the Mac app). */
@@ -99,7 +101,12 @@ export function takeFiles(chat: string): File[] {
   waitingFiles = null;
   return Date.now() - w.at < 20_000 ? w.files : [];
 }
-export function useAsked<T = undefined>(name: "find" | "prefill" | "members" | "attach", then: (detail: T) => void) {
+// A message on its way back into a Bot's message box. One that had not been read yet is taken out of the chat first,
+// so its words wait here until a box takes them, also when you moved to another chat meanwhile. `over` is what the
+// box held when you agreed to replace it: anything that came into the box after that is kept.
+type Refill = { text: string; files: Attachment[]; replyTo: Item | null; over: { draft: string; files: Attachment[] } };
+const refills = new Map<string, Refill>();
+export function useAsked<T = undefined>(name: "find" | "prefill" | "members" | "attach" | "edit" | "refill", then: (detail: T) => void) {
   const ref = useRef(then); ref.current = then;
   useEffect(() => {
     const on = (e: Event) => ref.current((e as CustomEvent).detail);
@@ -195,6 +202,9 @@ function withMentions(text: string) {
 
 export const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏", "👎"];
 
+/** Your own message in a Bot's own chat: the only kind that can be edited and sent again. */
+const isEditable = (i: Item) => i.kind === "user" && i.data.origin === "chat" && !i.group_id;
+
 /** On hover: react to a message, and reply to it where replies are offered. The reaction shows under it. */
 function Actions({ item, onReply, onError }: { item: Item; onReply?: (item: Item) => void; onError: (m: string) => void }) {
   const react = (emoji: string | null) => api("POST", `/api/items/${item.id}/react`, { emoji }).catch((e) => onError(e.message));
@@ -203,7 +213,7 @@ function Actions({ item, onReply, onError }: { item: Item; onReply?: (item: Item
       <span className="msg-actions" role="toolbar" aria-label="Message actions">
         {REACTIONS.map((r) => <button key={r} className={item.data.reaction === r ? "on" : ""} onClick={() => react(item.data.reaction === r ? null : r)} aria-label={`React ${r}`}>{r}</button>)}
         {item.kind === "user"
-          ? <button onClick={() => ask.prefill(String(item.data.text ?? ""), { add: true, files: item.data.files })} aria-label="Edit and send again" title="Edit and send again (a new message; this one stays)"><Icon name="pencil" size={14} /></button>
+          ? <button onClick={() => (isEditable(item) ? ask.edit(item) : ask.prefill(String(item.data.text ?? ""), { add: true, files: item.data.files }) /* a group's message box */)} aria-label="Edit and send again" title="Edit and send again (a new message; this one stays)"><Icon name="pencil" size={14} /></button>
           : <ReadButton id={item.id} text={String(item.data.text ?? "")} />}
         {onReply && <button onClick={() => onReply(item)} aria-label="Reply" title="Reply"><Icon name="reply" size={14} /></button>}
         <CopyButton text={String(item.data.text ?? "")} />
@@ -262,28 +272,29 @@ function NotRead({ item, bot, onError }: { item: Item; bot: Bot; onError: (m: st
       <span>{item.data.soon ? `Next: ${bot.name.trim()} takes it in after this step` : item.data.waiting ? `Waiting for ${bot.name.trim()} to finish` : "Not sent: stopped before its turn"}</span>
       {item.data.waiting && !item.data.soon && <button className="link" disabled={busy} title="Hand it over after the step the Bot is on, instead of when all its work is done" onClick={() => act("POST", `/api/items/${item.id}/now`)}>Send now</button>}
       {item.data.unsent && <button className="link" disabled={busy} onClick={() => act("POST", `/api/items/${item.id}/send`)}>Send</button>}
+      {isEditable(item) && <button className="link" disabled={busy} onClick={() => ask.edit(item)} title="Take it out of the chat and back into the message box">Edit</button>}
       <button className="link" disabled={busy} onClick={() => act("DELETE", `/api/items/${item.id}`)}>Remove</button>
     </div>
   );
 }
 
-/** Under an error or a stop, while nothing has come after it: the Bot carries on from the last step it finished. */
-function Again({ item, word, onError }: { item: Item; word: string; onError: (m: string) => void }) {
+/** On a run that failed or that you stopped: the Bot carries on from the last step it finished. */
+function TryAgain({ item, word, onError }: { item: Item; word: string; onError: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   return <button className="again" disabled={busy} title="Carries on from the last finished step. Nothing is sent or done twice."
-    onClick={() => { setBusy(true); api("POST", `/api/items/${item.id}/again`, {}).catch((e) => { onError(e.message); setBusy(false); }); }}><Icon name="retry" size={13} />{word}</button>;
+    onClick={() => { setBusy(true); api("POST", `/api/items/${item.id}/retry`, {}).catch((e) => { onError(e.message); setBusy(false); }); }}><Icon name="retry" size={13} />{word}</button>;
 }
 
 type ItemProps = {
   item: Item; bot: Bot; onError: (m: string) => void; openPages: (title?: string) => void;
   /** Show the react bar (and Reply, with onReply) on chat messages. */
   actions?: boolean; onReply?: (item: Item) => void;
-  /** Nothing came after it, so a run that failed or was stopped here can be picked up. */ last?: boolean;
+  /** This is the error or the stop the chat ended at, and it can be tried again. */ retry?: boolean;
 };
 /** A message is drawn again only when it changed itself, not when another arrives or the Bot's status moves. */
-export const ItemView = memo(ItemViewInner, (a, b) => a.item === b.item && a.bot.id === b.bot.id && a.actions === b.actions && a.last === b.last
-  && a.onError === b.onError && a.openPages === b.openPages && a.onReply === b.onReply);
-function ItemViewInner({ item, bot, onError, openPages, actions, onReply, last }: ItemProps) {
+export const ItemView = memo(ItemViewInner, (a, b) => a.item === b.item && a.bot.id === b.bot.id && a.actions === b.actions
+  && a.onError === b.onError && a.openPages === b.openPages && a.onReply === b.onReply && a.retry === b.retry);
+function ItemViewInner({ item, bot, onError, openPages, actions, onReply, retry }: ItemProps) {
   const d = item.data;
   const bar = actions ? <Actions item={item} onReply={onReply} onError={onError} /> : null;
   switch (item.kind) {
@@ -297,7 +308,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply, last }
       );
       return (
         <>
-        <div className={"msg user" + (d.origin !== "chat" ? " auto" : "") + (d.reaction ? " reacted" : "") + (d.waiting || d.unsent ? " unread" : "")} data-item={item.id}>
+        <div className={"msg user" + (d.origin !== "chat" ? " auto" : "") + (d.reaction ? " reacted" : "") + (d.waiting || d.unsent ? " unread" : "")} data-item={item.id} tabIndex={bar && isEditable(item) && !d.waiting && !d.unsent ? 0 : undefined /* the way to its actions without a mouse */}>
           {d.origin === "chat" && !d.waiting && !d.unsent && bar}
           {d.replyTo && <Quote to={d.replyTo} />}
           {d.origin === "routine" && <div className="tag">Routine · {d.routineName}</div>}
@@ -358,7 +369,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply, last }
           {d.warning && <div className="card-warning">{d.warning}</div>}
           <div className="row">
             {!(d.macOnly && door.limited) && <button className="primary" onClick={() => decide("once")}>Allow once</button>}
-            {d.rule && !door.limited && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : d.rule.kind === "phone" ? "this on your iPhone" : d.rule.kind === "image" ? "creating pictures" : "on this site"}</button>}
+            {d.rule && !door.limited && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : d.rule.kind === "phone" ? "this on your iPhone" : d.rule.kind === "image" ? "creating pictures" : d.rule.kind === "search" ? "web searches" : "on this site"}</button>}
             <button onClick={() => decide("deny")}>Deny</button>
           </div>
           {d.macOnly && door.limited && <div className="muted small">To allow this, answer on the Mac.</div>}
@@ -380,9 +391,9 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply, last }
     case "call":
       return <CallCard item={item} bot={bot} />;
     case "divider":
-      return d.again && last ? <div className="divider stopped">{d.text} <Again item={item} word="Continue" onError={onError} /></div> : <div className="divider">{d.text}</div>;
+      return retry ? <div className="divider stopped">{d.text} <TryAgain item={item} word="Continue" onError={onError} /></div> : <div className="divider">{d.text}</div>;
     case "error":
-      return <div className="msg bot error-msg" dir="auto" role={last ? "alert" : undefined}>{d.text}{d.again && last && <Again item={item} word={/^Stopped after/.test(d.text) ? "Continue" : "Try again"} onError={onError} />}</div>;
+      return <div className="msg bot error-msg" data-item={item.id}><div dir="auto">{d.text}</div>{retry && <TryAgain item={item} word={/^Stopped after/.test(d.text) ? "Continue" : "Try again"} onError={onError} />}</div>;
     default:
       return null;
   }
@@ -631,11 +642,10 @@ function Writing({ bot, waiting }: { bot: Bot; waiting: boolean }) {
 }
 
 /** The messages of a Bot's own chat. Typing in the message box does not redraw it. */
-const Transcript = memo(function Transcript({ bot, items, onError, openPages, onReply }: {
-  bot: Bot; items: Item[]; onError: (m: string) => void; openPages: (title?: string) => void; onReply: (item: Item) => void;
+const Transcript = memo(function Transcript({ bot, items, retryId, onError, openPages, onReply }: {
+  bot: Bot; items: Item[]; /** The error that can be tried again now, if any. */ retryId: string | null; onError: (m: string) => void; openPages: (title?: string) => void; onReply: (item: Item) => void;
 }) {
   const entries = useMemo(() => withSteps(items), [items]);
-  const lastId = items[items.length - 1]?.id;
   let lastTs = 0;
   return (
     <>
@@ -646,12 +656,12 @@ const Transcript = memo(function Transcript({ bot, items, onError, openPages, on
         const stamp = first.ts - lastTs > 30 * 60_000 ? <div className="stamp" key={"t" + first.id}>{timeLabel(first.ts)}</div> : null;
         lastTs = "item" in e ? e.item.ts : e.steps[e.steps.length - 1].ts;
         return [stamp, "item" in e
-          ? <ItemView key={e.item.id} item={e.item} bot={bot} onError={onError} openPages={openPages} actions onReply={onReply} last={e.item.id === lastId} />
+          ? <ItemView key={e.item.id} item={e.item} bot={bot} onError={onError} openPages={openPages} actions onReply={onReply} retry={e.item.id === retryId} />
           : <StepGroup key={"steps" + first.id} steps={e.steps} bot={bot} onError={onError} openPages={openPages} />];
       })}
     </>
   );
-}, (a, b) => a.items === b.items && a.bot.id === b.bot.id && a.onError === b.onError && a.openPages === b.openPages && a.onReply === b.onReply);
+}, (a, b) => a.items === b.items && a.retryId === b.retryId && a.bot.id === b.bot.id && a.onError === b.onError && a.openPages === b.openPages && a.onReply === b.onReply);
 
 export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, focus, onFocused, loadEarlier, loadAll, openPage }: {
   bot: Bot; detail: Detail; state: State;
@@ -699,15 +709,19 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
   const read = useMemo(() => (detail.items.some((i) => i.data?.waiting) ? detail.items.filter((i) => !i.data?.waiting) : detail.items), [detail.items]);
   const inLine = useMemo(() => detail.items.filter((i) => i.data?.waiting), [detail.items]);
   const waiting = useMemo(() => detail.items.some((i) => (i.kind === "approval" || i.kind === "secure_form") && i.data.status === "pending"), [detail.items]);
+  // An error or a stop can be taken up again while it is the last thing in the chat and the Bot is free.
+  const newest = useMemo(() => { for (let n = detail.items.length - 1; n >= 0; n--) if (detail.items[n].kind !== "divider") return detail.items[n]; }, [detail.items]);
+  const end = read.filter((i) => !i.data?.unsent).at(-1);
+  const retryId = bot.running ? null : end?.kind === "divider" && end.data.retry === true ? end.id : newest?.kind === "error" && newest.data.retry === true ? newest.id : null;
 
   return (
     // In light mode your messages take this Bot's colour (see .chat.solo in the styles).
-    <main className="chat solo" style={{ ["--bubble-bot" as any]: bot.color, ["--on-bubble-bot" as any]: onColor(bot.color) }}>
+    <main className="chat solo" style={{ ["--bubble-bot" as any]: behindText(bot.color), ["--on-bubble-bot" as any]: onColor(bot.color) }}>
       <header>
         <span className="spacer" />
-        <button className="title" onClick={() => setPanel(panel === "details" ? null : "details")} title="Bot details">
+        <h1 className="title-line"><button className="title" onClick={() => setPanel(panel === "details" ? null : "details")} title="Bot details">
           <Avatar bot={bot} size={22} /><span>{bot.name.trim()}</span>
-        </button>
+        </button></h1>
         <span className="spacer right">
           <button className="pill" disabled={bot.running} onClick={() => api("POST", `/api/bots/${bot.id}/reset`, {}).then(refresh).catch((e) => onError(e.message))} title="Start a fresh conversation; memory carries over">New chat</button>
           <button className={"pill" + (panel === "pages" ? " on" : "")} onClick={() => setPanel(panel === "pages" ? null : "pages")}>Pages{detail.pages.length ? ` ${detail.pages.length}` : ""}</button>
@@ -728,7 +742,7 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
             </div>
           )}
           {detail.more && <div className="divider earlier">Earlier messages…</div>}
-          <Transcript bot={bot} items={read} onError={onError} openPages={openPages} onReply={onReply} />
+          <Transcript bot={bot} items={read} retryId={retryId} onError={onError} openPages={openPages} onReply={onReply} />
           <Writing bot={bot} waiting={waiting} />
           {inLine.map((i) => <ItemView key={i.id} item={i} bot={bot} onError={onError} openPages={openPages} />)}
           {bot.queuedOther > 0 && <div className="divider">{bot.queuedOther} other {bot.queuedOther === 1 ? "job is" : "jobs are"} waiting for {bot.name.trim()} to finish</div>}
@@ -784,6 +798,36 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
     // A starter has a gap to fill in: the caret goes there. Otherwise it goes to the end.
     requestAnimationFrame(() => { const el = input.current; if (!el) return; el.focus(); const gap = next === p.text ? el.value.indexOf("…") : -1; if (gap >= 0) el.setSelectionRange(gap, gap + 1); else el.setSelectionRange(el.value.length, el.value.length); el.scrollTop = el.scrollHeight; });
   });
+  // "Edit" on one of your messages: its words and files take the place of what is in the box, never without asking.
+  // One the Bot has not read leaves the chat first; if the Bot has it by now, nothing changes.
+  const takingBack = useRef(false);
+  useAsked<Item>("edit", async (it) => {
+    if (it.bot_id !== bot.id || takingBack.current) return;
+    const d = it.data, over = { draft, files };
+    if ((draft.trim() || files.length || uploading || replyTo) && !(await sure("Replace what you’re writing?", { text: "What you wrote, attached or were replying to in the message box will be lost.", yes: "Replace", danger: true }))) return;
+    if (d.waiting || d.unsent) {
+      takingBack.current = true;
+      try { await api("DELETE", `/api/items/${it.id}`); } catch (e: any) { onError(e.message); return; } finally { takingBack.current = false; }
+    }
+    refills.set(bot.id, {
+      text: String(d.text ?? ""), over,
+      files: ((d.files ?? []) as string[]).map((path) => ({ path, name: uploadName(path), image: isImageName(path) })),
+      replyTo: d.replyTo ? { id: d.replyTo.id, bot_id: bot.id, ts: 0, kind: d.replyTo.who === "You" ? "user" : "assistant", data: { text: d.replyTo.text }, group_id: "" } : null,
+    });
+    window.dispatchEvent(new CustomEvent("botclaw-refill"));
+  });
+  const takeRefill = useCallback(() => {
+    const r = refills.get(bot.id);
+    if (!r) return;
+    refills.delete(bot.id);
+    hush(); // words still being heard were for the message that was there before
+    setDraft((cur) => (cur.trim() && cur !== r.over.draft ? `${r.text}\n\n${cur}` : r.text));
+    setFiles((cur) => [...r.files, ...cur.filter((f) => ![...r.over.files, ...r.files].some((x) => x.path === f.path))]);
+    setReplyTo(r.replyTo); setMention(null);
+    requestAnimationFrame(() => { const el = input.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+  }, [bot.id]); // eslint-disable-line
+  useAsked("refill", takeRefill);
+  useEffect(takeRefill, [takeRefill]);
   useAutoGrow(input, draft);
   useEffect(() => () => recog.current?.stop(), []);
 
@@ -916,8 +960,8 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
               if (e.key === "Escape" && replyTo) { setReplyTo(null); return; }
               // Up in an empty box brings back your last message, to change and send again.
               if (e.key === "ArrowUp" && !draft && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
-                const mine = detail.items.findLast((i) => i.kind === "user" && i.data.origin === "chat" && i.data.text);
-                if (mine) { e.preventDefault(); ask.prefill(mine.data.text, { chat: bot.id }); return; }
+                const mine = detail.items.findLast((i) => isEditable(i) && i.data.text);
+                if (mine) { e.preventDefault(); ask.edit(mine); return; }
               }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
             }} />

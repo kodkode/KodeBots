@@ -72,6 +72,26 @@ private actor Way {
     }
 }
 
+/// Where a whole file from the Mac is put on this phone, and who is told how much of it has come.
+final class Landing: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let place: URL
+    private let got: @Sendable (Int64) -> Void
+    private var watch: NSKeyValueObservation?
+    private var told: Int64 = 0
+
+    init(place: URL, got: @escaping @Sendable (Int64) -> Void) { self.place = place; self.got = got }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        told = 0
+        watch = task.observe(\.countOfBytesReceived) { [weak self] task, _ in
+            // Told now and then, not for every packet: a large file comes in thousands of them.
+            guard let self, task.countOfBytesReceived - self.told > 150_000 else { return }
+            self.told = task.countOfBytesReceived
+            self.got(self.told)
+        }
+    }
+}
+
 /// Talks to the Mac's phone door. Every request carries this phone's token.
 ///
 /// At home the phone connects straight to the Mac and insists on the certificate it learned at pairing.
@@ -190,6 +210,12 @@ final class Client: @unchecked Sendable {
     /// Bytes from the Mac: a Bot's picture, or the picture of what its browser shows.
     func bytes(_ path: String) async throws -> Data { try await perform("GET", path) }
 
+    /// One whole file from the Mac, written to `place` as it comes in, so a large one is never held in memory.
+    /// Cancelling the task that waits for it stops the download.
+    func download(_ path: String, to place: URL, got: @escaping @Sendable (Int64) -> Void) async throws {
+        _ = try await perform("GET", path, landing: Landing(place: place, got: got))
+    }
+
     private func decode<T: Decodable>(_ data: Data, as type: T.Type) throws -> T {
         if T.self == EmptyResponse.self { return EmptyResponse() as! T }
         return try JSONDecoder().decode(T.self, from: data)
@@ -202,32 +228,43 @@ final class Client: @unchecked Sendable {
     /// If the way it went does not get through and there is another, it finds out which way works and
     /// tries again: always for a request that only reads, and for one that changes something only when
     /// the first attempt never reached the Mac, so nothing is ever sent twice.
-    private func perform(_ method: String, _ path: String, body: [String: Any]? = nil, sending data: Data? = nil) async throws -> Data {
+    private func perform(_ method: String, _ path: String, body: [String: Any]? = nil, sending data: Data? = nil, landing: Landing? = nil) async throws -> Data {
         let first = await route()
-        do { return try await attempt(first, method, path, body: body, sending: data) }
+        do { return try await attempt(first, method, path, body: body, sending: data, landing: landing) }
         catch let failed as Failed {
             guard failed.unreachable, await way.remote != nil else { throw failed.error }
             await way.forget()
             let second = await route()
             guard second != first, failed.unsent || method == "GET" else { throw failed.error }
-            do { return try await attempt(second, method, path, body: body, sending: data) }
+            do { return try await attempt(second, method, path, body: body, sending: data, landing: landing) }
             catch let again as Failed { throw again.error }
         }
     }
 
-    private func attempt(_ route: Reach, _ method: String, _ path: String, body: [String: Any]?, sending data: Data?) async throws -> Data {
+    private func attempt(_ route: Reach, _ method: String, _ path: String, body: [String: Any]?, sending data: Data?, landing: Landing?) async throws -> Data {
         var request = try await request(method, path, body: body, by: route)
+        if landing != nil { request.timeoutInterval = 120 }   // how long nothing may arrive; the whole file can take longer
         if data != nil { request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type") }
         let session = route == .home ? self.session : far
         let unreachable = await way.remote == nil
             ? "Could not reach your Mac. Check that it is awake, KodeBots is running, and this phone is on the same Wi-Fi."
             : "Could not reach your Mac. Check that it is awake and KodeBots is running there, and that this phone is online."
         let answer: Data, response: URLResponse
+        var landed: URL?
+        defer { if let landed { try? FileManager.default.removeItem(at: landed) } }   // nothing is there once it is moved
         do {
-            if let data { (answer, response) = try await session.upload(for: request, from: data) }
+            if let landing {
+                let (file, said) = try await session.download(for: request, delegate: landing)
+                (landed, response) = (file, said)
+                // A refusal is a few words where the file would have been.
+                answer = (said as? HTTPURLResponse)?.statusCode == 200 ? Data() : (try? Data(contentsOf: file)) ?? Data()
+            } else if let data { (answer, response) = try await session.upload(for: request, from: data) }
             else { (answer, response) = try await session.data(for: request) }
         } catch {
             let code = (error as? URLError)?.code
+            if landing != nil, let code, [.cannotCreateFile, .cannotWriteToFile, .cannotMoveFile, .cannotCloseFile].contains(code) {
+                throw Failed(error: ClientError.message(Self.noRoom), unsent: false, unreachable: false)
+            }
             if code == .cancelled {
                 // A refused certificate and a request the app itself gave up on (a screen closed) both arrive as
                 // "cancelled". Only the first is worth telling anyone about.
@@ -246,12 +283,19 @@ final class Client: @unchecked Sendable {
             if route == .away, [502, 503, 504, 521, 522, 523, 524, 530].contains(status) {
                 throw Failed(error: ClientError.unreachable(unreachable), unsent: status != 504 && status != 524, unreachable: true)
             }
+            if landing != nil, status == 413 { throw Failed(error: ClientError.message(Self.tooLarge), unsent: false, unreachable: false) }
             let message = (try? JSONDecoder().decode(ErrorResponse.self, from: answer))?.error
             if status == 401 { throw Failed(error: ClientError.message(message ?? "This phone is no longer paired."), unsent: false, unreachable: false) }
             throw Failed(error: ClientError.message(message ?? "The Mac answered with an error (\(status))."), unsent: false, unreachable: false)
         }
+        if let landing, let landed {
+            do { try FileManager.default.moveItem(at: landed, to: landing.place) }
+            catch { throw Failed(error: ClientError.message(Self.noRoom), unsent: false, unreachable: false) }
+        }
         return answer
     }
+    static let tooLarge = "This file is over 100 MB, so it can only be opened on the Mac."
+    private static let noRoom = "The file could not be kept on this iPhone. It may be out of space."
 
     /// The Mac's live stream of changes. Ends when the connection drops; the caller reconnects.
     func events() -> AsyncThrowingStream<LiveEvent, Error> {

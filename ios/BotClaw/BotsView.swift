@@ -157,6 +157,8 @@ struct BotsView: View {
                 case .details(let id): BotDetailsView(botId: id)
                 case .routine(let bot, let id): RoutineView(botId: bot, routineId: id)
                 case .page(let bot, let id): PageView(botId: bot, pageId: id)
+                case .pageVersions(let bot, let page): PageVersionsView(botId: bot, pageId: page)
+                case .pageVersion(let bot, let page, let id): PageVersionView(botId: bot, pageId: page, versionId: id)
                 case .group(let id): GroupChatView(groupId: id)
                 case .today: TodayView()
                 case .computer(let id): ComputerView(botId: id)

@@ -43,6 +43,13 @@ export function mockAdapter(): ProviderAdapter {
         if (!failedOnce.has(key)) { failedOnce.add(key); throw new Error("The stand-in model failed, as asked."); }
       }
 
+      // "fail": the call goes wrong. Tried again, it answers.
+      const told = history.filter((h) => h.role === "user").pop()?.text ?? "";
+      if (last.role === "user" && told.includes("they chose to try again")) {
+        const text = await say("Carried on from where it stopped.");
+        return { raw: [{ role: "assistant", text }], text, toolCalls: [], stop: "end", usage: { input: 60, output: 10, cached: 0 } };
+      }
+      if (told.trim().split("\n").pop() === "fail") throw new Error("The model did not answer (scripted).");
       if (last.role === "user") {
         if ((last.text ?? "").includes("handover notes")) {
           const text = await say("Handover: the user likes short reports. Nothing is open.");
@@ -71,7 +78,7 @@ export function mockAdapter(): ProviderAdapter {
         }
         // Commands are read from the last line, so labels the app puts in front of a message do not hide them.
         const ask = (last.text ?? "").trim().split("\n").filter((l) => !l.startsWith("[")).pop() ?? "";
-        const m = /^tell /i.test(ask) ? null : /(?:remember|flaky) (.+)/i.exec(ask);
+        const m = /^(tell|use) /i.test(ask) ? null : /(?:remember|flaky) (.+)/i.exec(ask);
         if (m) {
           const text = await say("I'll save that to memory. ");
           const calls = [{ id: "m1-" + history.length, name: "remember", input: { note: m[1] } }];
@@ -94,7 +101,7 @@ export function mockAdapter(): ProviderAdapter {
           : /^suggest$/i.test(ask) ? { name: "suggest_routine", input: { name: "Weekly pipeline digest", prompt: "Summarise the week's pipeline and save it as a Page.", schedule: { type: "daily", time: "08:00" }, why: "You ask for this every Monday." } }
           : /^send (\S+)/i.test(ask) ? { name: "send_file", input: { path: /^send (\S+)/i.exec(ask)![1], note: "The file you asked for." } }
           : /^write (\S+) (.+)/i.test(ask) ? { name: "write_file", input: { path: /^write (\S+) (.+)/i.exec(ask)![1], content: /^write (\S+) (.+)/i.exec(ask)![2] } }
-          : /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save)) ?(.*)/i.test(ask) ? { name: /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save))/i.exec(ask)![1], input: JSON.parse(/^use (?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save) ?(.*)/i.exec(ask)![1] || "{}") }
+          : /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save|web_search|remember|forget)) ?(.*)/i.test(ask) ? { name: /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save|web_search|remember|forget))/i.exec(ask)![1], input: JSON.parse(/^use (?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save|web_search|remember|forget) ?(.*)/i.exec(ask)![1] || "{}") }
           : /^card (.+)/i.test(ask) ? { name: "connector_card", input: { app: /^card (.+)/i.exec(ask)![1] } }
           : /^connectors$/i.test(ask) ? { name: "connector_list_tools", input: {} }
           : /^tools (.+)/i.test(ask) ? { name: "connector_list_tools", input: { connector: /^tools (.+)/i.exec(ask)![1] } }

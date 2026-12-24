@@ -12,6 +12,7 @@ private let toolLabels: [String: String] = [
     "connector_list_tools": "Checked a connector", "connector_call": "Used a connector", "message_bot": "Messaged a Bot",
     "page_save": "Wrote a Page", "page_read": "Read a Page",
     "ask_user": "Asked you", "suggest_routine": "Suggested a routine", "send_file": "Sent a file", "create_image": "Created a picture", "create_watch": "Set up a watch",
+    "web_search": "Searched the web", "forget": "Removed from memory",
     "list_routines": "Looked at routines", "update_routine": "Changed a routine", "set_notifications": "Changed notifications",
 ]
 private let decided: [String: String] = ["once": "Allowed", "always": "Always allowed", "deny": "Denied", "expired": "Expired", "stopped": "Stopped", "auto": "Auto-approved"]
@@ -76,6 +77,11 @@ struct ChatView: View {
     /// chat never shows the conversation rolling down to the end.
     @State private var placed = false
     @State private var attached: [Attachment] = []
+    /// Counts the times the message field was filled with another message, so a file still on its way to the Mac
+    /// for what was there before does not land in it.
+    @State private var filled = 0
+    /// A message to write again that waits for "Replace", because the message field already holds something.
+    @State private var replacing: ChatItem?
     /// The message the next one answers, chosen with Reply in a message's menu.
     @State private var replyTo: ChatItem?
     @State private var uploading = 0
@@ -154,7 +160,7 @@ struct ChatView: View {
                                 Text(stampText(ts)).font(.tiny).foregroundStyle(Theme.muted)
                                     .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 2)
                             case .entry(.item(let item)):
-                                VStack(alignment: .leading, spacing: 8) { ItemRow(item: item, bot: bot, last: item.id == items.last?.id) }
+                                VStack(alignment: .leading, spacing: 8) { ItemRow(item: item, bot: bot, last: item.id == items.last { !$0.unsent }?.id) }
                                     .modifier(Arriving(id: item.id, mine: item.kind == "user"))
                                     .id(item.id)
                             case .entry(.steps(let steps)):
@@ -276,13 +282,17 @@ struct ChatView: View {
                      }),
                      leading: AnyView(AttachButton(room: 10 - attached.count - uploading) { name, data, thumb in await attach(name, data, thumb) }),
                      hasAttachments: !attached.isEmpty, busy: uploading > 0,
-                     dictate: { toggleDictation() }, dictating: dictation.on)
+                     dictate: { toggleDictation() }, dictating: dictation.on, focusTurn: filled)
+                .alert("Replace what you're writing?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), presenting: replacing) { item in
+                    Button("Replace", role: .destructive) { fill(with: item) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in Text("The message field already holds something you have not sent.") }
         }
         .background(Theme.bg)
         .environment(\.mineTint, bot?.color)
         .environment(\.replyAction, { item in replyTo = item })
         .environment(\.selectAction, { item in selecting = item })
-        .environment(\.editAction, { item in Prefill.put(item.text ?? "", into: botId, add: true) })
+        .environment(\.editAction, { item in edit(item) })
         .sheet(item: $selecting) { item in SelectTextSheet(text: item.text ?? "", botId: botId) }
         // A shortcut opened this chat to dictate: start once the chat is on screen.
         .onReceive(Launch.shared.$action) { action in
@@ -350,6 +360,40 @@ extension ChatView {
         Task { await dictation.start() }
     }
 
+    /// "Edit and send again": your message goes back into the message field. What the field already holds is only
+    /// replaced if you say so, and that is asked before anything else happens.
+    fileprivate func edit(_ item: ChatItem) {
+        dictation.stop()   // words still on their way would land on top of it
+        if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty || uploading > 0 { replacing = item } else { fill(with: item) }
+    }
+
+    fileprivate func fill(with item: ChatItem) {
+        let before = draft, had = Set(attached.map(\.id))
+        let answered = item.replyTo.flatMap { quote in items.first { $0.id == quote.id } }
+        Task {
+            // One no Bot has read is taken back first, so it does not go out twice. If that fails, because the Bot
+            // has it by now or the Mac is out of reach, the field stays as it is.
+            if item.notRead { guard await model.call("DELETE", "/items/\(item.id)", lost: "Not changed") != nil else { return } }
+            // The Mac may take a moment: anything written or attached meanwhile is kept, after the message.
+            let typed = draft == before ? "" : draft, added = attached.filter { !had.contains($0.id) }
+            let words = [item.text ?? "", typed].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            draft = words
+            Drafts.save(Drafts.key(bot: botId), words)   // also when this chat was left in that moment
+            attached = Array((item.files.map { path in
+                let image = PictureStore.isImage(path)
+                return Attachment(file: Uploaded(path: path, name: FileView.name(path), image: image), thumb: image ? PictureStore.shared.cached(path).flatMap(Self.thumb) : nil)
+            } + added).prefix(10))
+            replyTo = answered
+            filled += 1
+            Haptics.tap()
+            for path in item.files where PictureStore.isImage(path) {
+                guard let at = attached.firstIndex(where: { $0.id == path && $0.thumb == nil }), let image = await PictureStore.shared.load(path, with: model) else { continue }
+                if attached.indices.contains(at), attached[at].id == path { attached[at].thumb = Self.thumb(image) }
+            }
+        }
+    }
+    private static func thumb(_ image: UIImage) -> UIImage? { image.preparingThumbnail(of: CGSize(width: 160, height: 160)) }
+
     private func attachHandedOver() async {
         for file in Handoffs.files(for: botId) {
             let thumb = UIImage(data: file.data)?.preparingThumbnail(of: CGSize(width: 160, height: 160))
@@ -362,7 +406,8 @@ extension ChatView {
         guard attached.count + uploading < 10 else { return }
         uploading += 1
         defer { uploading -= 1 }
-        if let file = await model.attach(botId, name: name, data: data) { attached.append(Attachment(file: file, thumb: thumb)) }
+        let round = filled
+        if let file = await model.attach(botId, name: name, data: data), round == filled { attached.append(Attachment(file: file, thumb: thumb)) }
     }
 }
 
@@ -429,6 +474,8 @@ struct Composer: View {
     /// Starts or stops dictation into the field.
     var dictate: (() -> Void)? = nil
     var dictating = false
+    /// Goes up when the field was filled with a message to write again: the keyboard comes up for it.
+    var focusTurn = 0
     @FocusState private var typing: Bool
     @Environment(\.layoutDirection) private var around
 
@@ -480,6 +527,7 @@ struct Composer: View {
         .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 8)
         .background(Theme.bg)
         .onChange(of: typing) { focused(typing) }
+        .onChange(of: focusTurn) { typing = true }
     }
 
     private func face(_ symbol: String) -> some View {
@@ -500,7 +548,7 @@ private struct SelectAction: EnvironmentKey { static let defaultValue: ((ChatIte
 extension EnvironmentValues {
     var selectAction: ((ChatItem) -> Void)? { get { self[SelectAction.self] } set { self[SelectAction.self] = newValue } }
 }
-/// Where "Edit and send again" in the menu of your own message puts its words: set in a Bot's own chat.
+/// Where "Edit and send again" in the menu of your own message sends it: set in a Bot's own chat.
 private struct EditAction: EnvironmentKey { static let defaultValue: ((ChatItem) -> Void)? = nil }
 extension EnvironmentValues {
     var editAction: ((ChatItem) -> Void)? { get { self[EditAction.self] } set { self[EditAction.self] = newValue } }
@@ -526,7 +574,7 @@ struct Bubble<Content: View>: View {
             .font(.reading)
             .foregroundStyle(colored.map { Theme.on(hex: $0) } ?? (mine ? Theme.onBubbleUser : Theme.text))
             .padding(.horizontal, 16).padding(.vertical, 11)
-            .background(colored.map { Color(hex: $0) } ?? (mine ? Theme.bubbleUser : Theme.bubble), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(colored.map { Theme.behindText(hex: $0) } ?? (mine ? Theme.bubbleUser : Theme.bubble), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 22, style: .continuous))
             .contextMenu {
                 if let item {
@@ -536,8 +584,10 @@ struct Bubble<Content: View>: View {
                         }
                     } label: { Label("React", systemImage: "face.smiling") } }
                     if let reply, !item.notRead { Button { reply(item) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") } }
+                    if let edit, item.kind == "user", item.origin == "chat", item.groupId.isEmpty {
+                        Button { edit(item) } label: { Label(item.notRead ? "Edit" : "Edit and send again", systemImage: "pencil") }
+                    }
                     if let text = item.text, !text.isEmpty {
-                        if mine, let edit { Button { edit(item) } label: { Label("Edit and send again", systemImage: "pencil") } }
                         if item.kind == "assistant" { Button { MemoAudio.shared.play(text, id: item.id) } label: { Label("Read aloud", systemImage: "speaker.wave.2") } }
                         Button { UIPasteboard.general.string = text; model.confirm("Copied") } label: { Label("Copy", systemImage: "doc.on.doc") }
                         if let select { Button { select(item) } label: { Label("Select text", systemImage: "text.cursor") } }
@@ -671,21 +721,16 @@ struct ItemRow: View {
             }
         case "divider":
             Text(item.text ?? "").font(.tiny).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 4)
-            if last, item.again { AgainButton(item: item, word: "Continue").frame(maxWidth: .infinity) }
+            if last, item.retry, bot?.running != true { AgainButton(item: item, word: "Continue").frame(maxWidth: .infinity) }
         case "error":
-            VStack(alignment: .leading, spacing: 10) {
-                Text(item.text ?? "").font(.reading).foregroundStyle(Theme.danger)
-                if last, item.again { AgainButton(item: item, word: "Try again") }
-            }
-                .padding(.horizontal, 16).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.danger.opacity(0.09), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            ErrorRow(item: item, running: bot?.running == true)
         default:
             EmptyView()
         }
     }
 }
 
-/// Under an error or a stop, while nothing has come after it: the Bot carries on from the last step it finished.
+/// "Try again" under an error, "Continue" after a stop: the Bot carries on from the last step it finished.
 struct AgainButton: View {
     @EnvironmentObject private var model: AppModel
     let item: ChatItem
@@ -695,7 +740,11 @@ struct AgainButton: View {
     var body: some View {
         Button {
             busy = true; Haptics.tap()
-            Task { await model.call("POST", "/items/\(item.id)/again"); busy = false }
+            Task {
+                // Refused: the chat has moved on, so show it as it is now, without this button.
+                if await model.call("POST", "/items/\(item.id)/retry", lost: "Not tried again") == nil, model.online { await model.open(item.botId, going: false) }
+                busy = false
+            }
         } label: { Label(word, systemImage: "arrow.clockwise") }
             .buttonStyle(PillButtonStyle()).disabled(busy)
             .accessibilityHint("Carries on from the last finished step. Nothing is sent or done twice.")
@@ -746,6 +795,29 @@ struct StopReading: View {
             Button { audio.stop() } label: { Label("Stop reading", systemImage: "stop.fill") }
                 .buttonStyle(PillButtonStyle(kind: .quiet)).transition(.opacity)
         }
+    }
+}
+
+/// What went wrong, with "Try again" while that still makes sense: it is the last thing in a Bot's own chat, the Mac
+/// says it can be taken up again, and the Bot is not working.
+struct ErrorRow: View {
+    @EnvironmentObject private var model: AppModel
+    let item: ChatItem
+    let running: Bool
+
+    private var canRetry: Bool {
+        item.retry && !running && item.groupId.isEmpty && model.items[item.botId]?.last { $0.kind != "divider" }?.id == item.id
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(item.text ?? "").font(.reading).foregroundStyle(Theme.danger)
+            if canRetry {
+                AgainButton(item: item, word: (item.text ?? "").hasPrefix("Stopped after") ? "Continue" : "Try again")
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.danger.opacity(0.09), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }
 

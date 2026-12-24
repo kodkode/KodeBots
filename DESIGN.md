@@ -401,7 +401,8 @@ were not seen, so the behaviour is theirs and every look is ours.
 - **A waiting message** (Grok Build and ChatGPT steer a running answer): "Send now" beside "Remove". It then says
   "Next: <Bot> takes it in after this step". The step that is running is never cut off.
 - **The bar on a message**: reactions, then Edit and send again (yours) or Read aloud (the Bot's), Reply, Copy and
-  the time. Editing puts the words back in the box, as Grok Bot does; nothing in the chat is rewritten. The bar stays
+  the time. Editing puts the words, files and reply back in the box, as Grok Bot does, and asks before it replaces
+  something half written; nothing in the chat is rewritten. The bar stays
   while a message is being read aloud.
 - **Code**: its language and Copy above it, quiet colours, long lines scroll. Colours are the four `--c-` variables.
 - **Formulas** are drawn as MathML in the text colour. "$5 and $10" is money and stays as written.
@@ -412,9 +413,11 @@ were not seen, so the behaviour is theirs and every look is ours.
 - **Questions** ("Delete Pixel?") are the app's own window with a verb on the button, red when it destroys. The focus
   starts on Cancel, so a stray Return deletes nothing. Escape closes only the window on top.
 - **Settings** keeps one size from pane to pane and its list stays in place. Shapes are two rows (7 + 6).
-- **A Page's bar** is Share, Comment, Edit and "…" (rename, print, delete).
+- **A Page's bar** is Share, Comment, Edit and "…" (rename, versions, print, delete).
 - **First run** says that a Bot needs a model key and opens the place to add one.
 - **Lost connection**: an amber pill at the top after 2.5 seconds, gone when it is back.
 - **Loading** is grey outlines, shown only after a quarter of a second. Windows and menus arrive in 0.1 to 0.16 s;
   Reduce Motion turns that off.
+- **Your bubble** in the light theme is the Bot's colour, darkened just enough for white words to reach 4.5:1 (blue
+  1285ff becomes 0c73e0). The face and the Send button keep the colour itself.
 - **Right-to-left**: a list, a quote and a one-line preview each take the side of their own words.

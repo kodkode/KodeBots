@@ -109,9 +109,9 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted, fo
     <main className="chat">
       <header>
         <span className="spacer" />
-        <button className="title" title="Rename this chat" onClick={rename}>
+        <h1 className="title-line"><button className="title" title="Rename this chat" onClick={rename}>
           <span className="stack">{members.slice(0, 4).map((b) => <Avatar key={b.id} bot={b} size={20} />)}</span><span>{group.name}</span>
-        </button>
+        </button></h1>
         <span className="spacer right">
           <button className="pill" onClick={() => setEditing(true)} title="Add or take out Bots">{members.length} Bots</button>
           <button className="round" aria-label="More" title="More" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 200, y: r.bottom + 6, items: [

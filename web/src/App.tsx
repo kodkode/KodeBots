@@ -279,7 +279,7 @@ export function App() {
           setDetail((d) => d && { ...d, items: placed(d.items, item) });
           if (item.kind === "tool" && item.data.status !== "running") {
             setTick((t) => t + 1);
-            if (/^page_|^remember|^create_|^save_/.test(item.data.tool)) refresh().catch(() => {});
+            if (/^page_|^remember|^forget|^create_|^save_/.test(item.data.tool)) refresh().catch(() => {});
           }
         }
         if (item.kind === "approval" && item.data.status === "pending") { soon(); if (bot) notify(bot, `Needs your OK to ${item.data.title}.`); }
@@ -523,13 +523,13 @@ export function App() {
 
   return (
     <div className={"app" + (panel && bot ? " with-panel" : "") + (compact ? " compact" : "") + (bot && inky(bot.color) ? " inky-bot" : "")} style={{ ["--bot" as any]: bot?.color ?? "#8a8f98", ["--on-bot" as any]: onColor(bot?.color ?? "#8a8f98") }} data-accent={state.settings.accent}>
-      <aside className="sidebar">
+      <aside className="sidebar" aria-label="Chats">
         <div className="side-top">
           <button className="side-search" onClick={() => setModal("palette")} aria-label="Search" title="Search (⌘K)"><Icon name="search" size={14} /><span>Search</span></button>
           <button className="round" aria-label="New Bot or group chat" title="New"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 6, items: [{ label: "New Bot", onClick: () => setModal("new") }, { label: "New group chat", onClick: () => setModal("new-group") }] }); }}><Icon name="plus" /></button>
         </div>
-        <nav>
+        <nav aria-label="Chats">
           <button className={"bot-row today-link" + (today ? " active" : "")} onClick={() => { setGroupId(null); setToday(true); }} title={compact ? "Today" : undefined}>
             <span className="face today-icon"><Icon name="sun" size={18} /></span>
             <span className="bot-text"><span className="bot-line"><span className="bot-name">Today</span>

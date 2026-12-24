@@ -63,7 +63,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
 
           {waiting.length > 0 && (
             <section className="today-section">
-              <h3>Needs your OK</h3>
+              <h2>Needs your OK</h2>
               {waiting.map((i) => (
                 <div className="today-card" key={i.id}>
                   {who(bot(i.bot_id), i.ts, () => (i.group_id ? openGroup(i.group_id) : openBot(i.bot_id)))}
@@ -75,7 +75,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
 
           {data && data.runs.length > 0 && (
             <section className="today-section">
-              <h3>Routines, last 24 hours</h3>
+              <h2>Routines, last 24 hours</h2>
               <div className="today-list">
                 {data.runs.map((r) => {
                   const b = bot(r.bot_id);
@@ -99,7 +99,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
 
           {data && data.replies.length > 0 && (
             <section className="today-section">
-              <h3>Latest replies</h3>
+              <h2>Latest replies</h2>
               <div className="today-list">
                 {data.replies.filter((r) => bot(r.bot_id)).map((r) => {
                   const b = bot(r.bot_id)!;
@@ -123,7 +123,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
 
           {data && data.pages.length > 0 && (
             <section className="today-section">
-              <h3>Pages this week</h3>
+              <h2>Pages this week</h2>
               <div className="today-list">
                 {data.pages.filter((p) => bot(p.bot_id)).map((p) => {
                   const b = bot(p.bot_id)!;
