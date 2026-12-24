@@ -577,7 +577,7 @@ export function App() {
           <button className={"bot-row today-link" + (today ? " active" : "")} onClick={() => { setGroupId(null); setToday(true); }} title={compact ? "Today" : undefined}>
             <span className="face today-icon"><Icon name="sun" size={18} /></span>
             <span className="bot-text"><span className="bot-line"><span className="bot-name">Today</span>
-              <span className="bot-time">{waitingCount > 0 ? <span className="badge" title="Waiting for your OK">{waitingCount}</span> : null}</span></span></span>
+              <span className="bot-time">{!!state.held && <span className="held-tag">Stopped</span>}{waitingCount > 0 ? <span className="badge" title="Waiting for your OK">{waitingCount}</span> : null}</span></span></span>
           </button>
           {groups.pinned.length === 0 && emptyZone("pinned", "Pin")}
           {groups.pinned.length > 0 && (

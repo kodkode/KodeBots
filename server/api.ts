@@ -9,7 +9,7 @@ import { DATA_DIR, WORKSPACE, all, db, get, getKey, getSetting, run, setKey, set
 import { libraryOf, pinInLibrary } from "./library.ts";
 import { capDollars, customPriced, spentToday } from "./costs.ts";
 import { TEAMS, TEMPLATES } from "./templates.ts";
-import { REACTIONS, addItem, answerPhoneRequest, anyRunning, bus, changeItem, claimPhoneRequest, openPhoneRequests, isRunning, macOnlyApproval, newConversation, queued, queuedOther, removeUnread, resolveApproval, resolveSecureForm, sendSoon, sendUnsent, setReaction, stopBot, submit } from "./agent.ts";
+import { REACTIONS, addItem, answerPhoneRequest, anyRunning, bus, changeItem, claimPhoneRequest, openPhoneRequests, isRunning, macOnlyApproval, newConversation, queued, queuedOther, removeUnread, resolveApproval, resolveSecureForm, sendSoon, sendUnsent, setReaction, stopBot, stopWord, submit } from "./agent.ts";
 import { createGroup, deleteGroup, membersOf, postToGroup, setMembers, type Group } from "./groups.ts";
 import { phoneStatus, remoteAddress, removeDevice, setPhoneAccess, setPhoneRemote, startPhonePairing } from "./mobile.ts";
 import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
@@ -22,7 +22,7 @@ import { callTool, connectorStatus, connectorsFor, listTools, removeConnector, s
 import { listDir, type BotRow } from "./tools.ts";
 import { resolveInWorkspace } from "./sandbox.ts";
 import { describeSchedule, firstRun, nextRun, scheduleSchema, validZone, type Schedule } from "./schedule.ts";
-import { isSpent, rescheduleBot, runRoutine, zoneOf, type Routine } from "./scheduler.ts";
+import { heldSince, isSpent, resumeEverything, rescheduleBot, runRoutine, stopEverything, zoneOf, type Routine } from "./scheduler.ts";
 import { buttonsIn, callKey, isCall } from "../web/src/page-button.ts";
 import { liveValues } from "./live.ts";
 import { triggerOf } from "./hooks.ts";
@@ -283,6 +283,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     templates: TEMPLATES,
     teams: TEAMS,
     settings: settingsOut(),
+    held: heldSince(), // since when everything is stopped; 0 when it is not
     providers: all("SELECT * FROM providers ORDER BY rowid").map((p) => ({ ...p, hasKey: !!getKey(p.id) })),
     skills: all("SELECT * FROM skills ORDER BY name"),
     // A phone learns that a connector exists, whether it is connected and which Bots may use it: not its command, address or sign-in link.
@@ -553,6 +554,15 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     badgeSoon();
     closeQuestions(bot.id);
     const wasBusy = isRunning(bot.id);
+    // "Stop" written to a Bot at work does what the Stop button does, instead of waiting in line behind that work.
+    const stop = msg.files.length ? null : stopWord(msg.text);
+    if (stop === "everything") {
+      stopEverything(); held();
+      const conv = get<{ id: string }>("SELECT id FROM conversations WHERE bot_id = ? AND group_id = '' ORDER BY created DESC, rowid DESC LIMIT 1", bot.id);
+      addItem(bot.id, conv?.id ?? null, "divider", { text: "Everything is stopped. No routine starts until you press Resume in Today." }, "");
+      return { stopped: true };
+    }
+    if (stop && wasBusy) { stopBot(bot.id); return { stopped: true }; }
     void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, replyTo, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
     return { queued: wasBusy };
   }],
@@ -694,6 +704,9 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       const p = resolveInWorkspace(f);
       if (!p.startsWith(path.join(fs.realpathSync(WORKSPACE), "uploads") + path.sep) || !fs.existsSync(p)) throw new HttpError(400, "unknown attachment");
     }
+    const stop = msg.files.length ? null : stopWord(msg.text), mates = membersOf(m[1]);
+    if (stop === "everything") { stopEverything(); held(); return { stopped: true }; }
+    if (stop && mates.some((b) => isRunning(b.id))) { for (const b of mates) stopBot(b.id); return { stopped: true }; }
     try { postToGroup(m[1], msg.text.trim() || "(see the attached files)", msg.files); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : "error"); }
     return {};
   }],
@@ -791,6 +804,13 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     return {};
   }],
   ["bots.stop", "POST", /^\/api\/bots\/([\w-]+)\/stop$/, (m) => { stopBot(m[1]); return {}; }],
+  // "Stop everything", and taking up again (see scheduler.ts).
+  ["hold", "POST", /^\/api\/hold$/, async (_m, req) => {
+    const { on } = parse(z.object({ on: z.boolean() }), await body(req));
+    if (on) stopEverything(); else resumeEverything();
+    held();
+    return { held: heldSince() };
+  }],
   ["bots.reset", "POST", /^\/api\/bots\/([\w-]+)\/reset$/, (m) => {
     const bot = botOr404(m[1]);
     if (isRunning(bot.id)) throw new HttpError(409, "Stop the Bot first.");
@@ -1126,6 +1146,7 @@ const SETUP = new Set(["bots.create", "bots.import", "teams.create", "bots.patch
   "bots.memory.create", "memory.patch", "memory.delete", "rules.delete", "skills.delete", "bots.connectors.put", "connectors.create", "connectors.delete",
   "providers.create", "providers.key.put"]);
 let setupSoon: NodeJS.Timeout | undefined;
+function held() { bus.emit("event", { botId: "*", type: "setup" }); }
 /** Runs a route. What it changed is told to every open app, so that a Bot made or renamed on the phone shows on the Mac at once. */
 export async function runRoute(route: NonNullable<ReturnType<typeof findRoute>>, req: http.IncomingMessage, url: URL, who: Caller) {
   const out = await route.handler(route.match, req, url, who);

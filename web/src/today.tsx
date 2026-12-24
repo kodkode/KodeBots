@@ -51,6 +51,8 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
   const who = (b: Bot | undefined, ts: number, onClick: () => void) => (
     <button className="today-who" onClick={onClick}>{b && <Avatar bot={b} size={20} />}<span>{b?.name.trim() ?? "Deleted Bot"}</span><span className="muted">{clock(ts)}</span></button>
   );
+  const [holding, setHolding] = useState(false);
+  const hold = (on: boolean) => { setHolding(true); api("POST", "/api/hold", { on }).catch((e) => onError(e.message)).finally(() => setHolding(false)); };
   const now = new Date();
   const waiting = data?.waiting.filter((i) => bot(i.bot_id)) ?? [];
   const signIns = state.connectors.filter((c) => c.status.state === "needs-sign-in" && c.bots?.length !== 0); // one no Bot uses can wait
@@ -66,7 +68,9 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
           <button aria-pressed={view === "record"} onClick={() => setView("record")} title="Everything your Bots did, and every approval">Record</button>
           <button aria-pressed={view === "allowed"} onClick={() => setView("allowed")} title="What your Bots may do without asking you">Allowed</button>
         </span>
-        <span className="spacer right" />
+        <span className="spacer right">
+          {!state.held && state.bots.length > 0 && <button className="pill stop-all" aria-label="Stop everything" disabled={holding} onClick={() => hold(true)} title="Stops every Bot now and holds all routines until you resume"><Icon name="stop" size={14} /><span>Stop everything</span></button>}
+        </span>
       </header>
       <div className="transcript">
         {view === "record" ? (
@@ -102,6 +106,13 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
                 </div>
               ))}
             </section>
+          )}
+
+          {!!state.held && (
+            <div className="held" role="status">
+              <span><strong>Everything is stopped</strong><span className="muted">Since {clock(state.held)}. No routine, watch or outside trigger starts until you resume. You can still write to a Bot.</span></span>
+              <button className="primary" disabled={holding} onClick={() => hold(false)}>Resume</button>
+            </div>
           )}
 
           {signIns.length > 0 && (
@@ -143,7 +154,7 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
 
           {data && data.next.length > 0 && (
             <section className="today-section">
-              <h2>Coming up</h2>
+              <h2>{state.held ? "Coming up, once you resume" : "Coming up"}</h2>
               <div className="today-list">
                 {data.next.filter((r) => bot(r.bot_id)).map((r) => {
                   const b = bot(r.bot_id)!;

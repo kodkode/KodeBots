@@ -4,7 +4,8 @@ import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { readMail } from "./mail-text.ts";
 import { all, get, getKey, setKey } from "./db.ts";
-import { bus, submit } from "./agent.ts";
+import { bus, isRunning, stopBot, stopWord, submit } from "./agent.ts";
+import { heldSince, resumeEverything, stopEverything } from "./scheduler.ts";
 import type { BotRow } from "./tool-types.ts";
 import { authenticated } from "./mail-auth.ts";
 
@@ -102,11 +103,17 @@ const recent: number[] = [];
 async function deliver(via: string, raw: string, fallbackBot: string | undefined, reply: (text: string) => Promise<unknown>) {
   const now = Date.now();
   while (recent.length && recent[0] < now - 3600_000) recent.shift();
-  if (recent.length >= 60) { await reply("Too many messages in the last hour. Try again later, or use the app."); return; }
+  if (recent.length >= 60 && !stopWord(raw.trim().replace(/^@\S+[\s,:]+/, ""))) { // a call to stop always gets through
+    await reply("Too many messages in the last hour. Try again later, or use the app."); return; }
   recent.push(now);
   const { bot, text } = pickBot(raw, fallbackBot);
   if (!bot) { await reply("There are no Bots yet. Create one in the KodeBots app first."); return; }
   if (!text) return;
+  // "Stop" stops, at once, also from far away: it must not wait in line behind the work it is about.
+  const stop = stopWord(text), changed = () => bus.emit("event", { botId: "*", type: "setup" });
+  if (stop === "everything") { stopEverything(); changed(); await reply("Everything is stopped. No routine starts until you send “resume”, or press Resume in the app."); return; }
+  if (stop && isRunning(bot.id)) { stopBot(bot.id); await reply(`${bot.name.trim()} is stopped. To stop all your Bots and their routines, send “stop everything”.`); return; }
+  if (heldSince() && /^\/?resume[.!]*$/i.test(text.trim())) { resumeEverything(); changed(); await reply("Resumed. Routines run again from their next time on."); return; }
   waiting.set(bot.id, reply);
   try {
     const res = await submit(bot.id, { text, origin: "chat", via });

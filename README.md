@@ -1241,6 +1241,13 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
 - Connect apps: Notion, Todoist, Linear and monday.com connect with one press and a sign-in, as apps do in ChatGPT and Grok;
   before, every app needed a form filled in. When you come back from signing in it finishes by itself (before, it said
   "Not connected yet" until you pressed again), and you choose there which Bots may use it. "@" finds these apps too.
+- **Stop everything**, on Today, in the search box and on the iPhone: every Bot stops now, and no routine, watch, webhook, email
+  or Slack trigger starts until you press Resume, also after a restart. What came due meanwhile is noted as skipped and waits for its
+  next time; a one-time routine says in the chat that it did not run. You can still write to a Bot or run a routine by hand.
+- **"Stop" means stop.** Written to a Bot at work (or a group, or from Telegram, Slack or email) it now stops it at once. Before,
+  it waited in line behind the very work it was about. "Stop everything" does the above, "resume" from a channel undoes it, and
+  a message that only begins with "stop" is still a message. Reviews tell of an agent that went on deleting mail while its
+  owner wrote to it to stop. Telegram was tried against a stand-in; Slack and email share that code and were not.
 - When an app's sign-in runs out, a new one is asked for. Before, a service that refused to renew the old one left the
   app stuck on an empty error until it was removed and added again. The chat of a Bot that uses the app now shows "Sign in
   to Notion" over the message box, then "Tell it to go on"; Today lists it, for a routine that met it overnight. The

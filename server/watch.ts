@@ -23,7 +23,7 @@ import { resolvePublic } from "./browser.ts";
 import { callTool, connectorsFor, readsOnly } from "./connectors.ts";
 import { addItem, isRunning } from "./agent.ts";
 import { overCap } from "./costs.ts";
-import { runRoutine, type Routine } from "./scheduler.ts";
+import { heldSince, runRoutine, type Routine } from "./scheduler.ts";
 
 export type Watch = {
   target: "page" | "app"; url: string; connector: string; tool: string; args: Record<string, unknown>;
@@ -248,8 +248,9 @@ const cut = (lines: string[]) => { const text = lines.join("\n"); return text.le
 const UNIT = TEST ? 1000 : 60_000, TICK = TEST ? 2000 : 30_000;
 const looking = new Set<string>();
 type Row = Routine & { watch_state: string };
-/** The routine as it is now, if it is still switched on and still watches the same thing. */
-const current = (id: string, w: Watch) => { const cur = get<Row>("SELECT * FROM routines WHERE id = ?", id); return cur && cur.enabled && sameTarget(watchOf(cur), w) ? cur : null; };
+/** The routine as it is now, if it is still switched on and still watches the same thing. Stopped meanwhile with everything
+ *  else: nothing counts as seen, so what is new is found after you resume. */
+const current = (id: string, w: Watch) => { const cur = get<Row>("SELECT * FROM routines WHERE id = ?", id); return cur && cur.enabled && !heldSince() && sameTarget(watchOf(cur), w) ? cur : null; };
 /** A watch switched back on starts with a clean slate: no old failure shown, and the count of restless checks at zero. */
 export function resumed(r: { id: string; watch_state?: string }) {
   const { error: _error, churn: _churn, ...rest } = stateOf(r);
@@ -313,7 +314,7 @@ export async function testRun(r: Routine) {
 export function startWatching() {
   setInterval(() => {
     const now = Date.now();
-    if (overCap()) return;
+    if (overCap() || heldSince()) return;
     for (const r of all<Row>("SELECT * FROM routines WHERE kind = 'watch' AND enabled = 1")) {
       if (looking.has(r.id) || isRunning(r.bot_id)) continue;
       if (now - (stateOf(r).checked ?? 0) < watchOf(r).minutes * UNIT) continue;

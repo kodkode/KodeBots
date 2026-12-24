@@ -11,6 +11,9 @@ final class AppModel: ObservableObject {
     @Published var providers: [Provider] = []
     @Published var skills: [Skill] = []
     @Published var connectors: [Connector] = []
+    /// Since when everything is stopped; nil when it is not. `canHold` is false with a Mac too old to know about it.
+    @Published var held: Date?
+    @Published var canHold = false
     @Published var templates: [Template] = []
     @Published var teams: [Team] = []
     @Published var claudeModels: [String] = []
@@ -186,6 +189,8 @@ final class AppModel: ObservableObject {
             providers = state.providers?.values ?? []
             skills = state.skills?.values ?? []
             connectors = state.connectors?.values ?? []
+            canHold = state.held != nil
+            held = (state.held ?? 0) > 0 ? Date(timeIntervalSince1970: state.held! / 1000) : nil
             templates = state.templates?.values ?? []
             teams = state.teams?.values ?? []
             claudeModels = state.claudeModels ?? []
@@ -462,6 +467,13 @@ final class AppModel: ObservableObject {
     func stop(_ botId: String) async {
         guard let client else { return }
         do { _ = try await client.send("POST", "/m/api/bots/\(botId)/stop", body: [:]) } catch { report(error, lost: "Not stopped") }
+    }
+
+    /// "Stop everything": every Bot stops now and no routine starts, until you resume.
+    func hold(_ on: Bool) async {
+        guard let client else { return }
+        do { _ = try await client.send("POST", "/m/api/hold", body: ["on": on]); await refresh() }
+        catch { report(error, lost: on ? "Not stopped" : "Not resumed") }
     }
 
     /// `edits` are your changes to a draft's editable fields; they are sent only with "allow".

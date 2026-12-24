@@ -11,6 +11,7 @@ export const PHONE_ALLOW = new Set([
   "bots.read",
   "bots.messages",    // marked "via iPhone"
   "bots.stop",
+  "hold",             // stop every Bot and hold all routines, and resume: the phone can already stop each Bot and pause each routine
   "bots.reset",       // start a new conversation
   "bots.patch",       // a Bot's details, and what it may do. The phone app asks for Face ID before the risky ones.
   "bots.primary",

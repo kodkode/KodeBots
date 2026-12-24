@@ -558,6 +558,8 @@ struct StateResponse: Decodable {
     let teams: LenientList<Team>?
     let claudeModels: [String]?
     let settings: MacSettings?
+    /// Since when everything is stopped, in milliseconds; 0 when it is not, absent from an older Mac.
+    let held: Double?
     /// The Mac's tunnel address, "" if it has none, absent from a Mac that does not know about tunnels.
     let remote: String?
 }

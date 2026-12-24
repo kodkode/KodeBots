@@ -101,7 +101,7 @@ struct BotsView: View {
                         }
                     } else {
                         if !model.bots.isEmpty {
-                            NavigationLink(value: Route.today) { TodayRow(waiting: model.bots.filter(\.attention).count) }.buttonStyle(RowButtonStyle())
+                            NavigationLink(value: Route.today) { TodayRow(waiting: model.bots.filter(\.attention).count, stopped: model.held != nil) }.buttonStyle(RowButtonStyle())
                         }
                         if !pinned.isEmpty { tiles }
                         ForEach(model.groups) { group in

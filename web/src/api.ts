@@ -36,6 +36,7 @@ export type State = {
   groups: GroupChat[];
   bots: Bot[]; providers: Provider[]; skills: Skill[]; connectors: Connector[]; templates: Template[]; teams: Team[];
   settings: Settings; claudeModels: string[];
+  /** Since when everything is stopped ("Stop everything"); 0 when it is not. */ held?: number;
   /** Set when this interface is opened from another Mac through the phone door (see server/mobile.ts). */
   limited?: boolean;
 };

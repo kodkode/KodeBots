@@ -15,10 +15,11 @@ private func ahead(_ ts: Double) -> String {
 struct TodayView: View {
     @EnvironmentObject private var model: AppModel
     @State private var report: TodayReport?
+    @State private var stopping = false
 
     private func bot(_ id: String) -> Bot? { model.bots.first { $0.id == id } }
     /// Changes whenever a card appears or is answered, a Bot replies or starts or stops: then this reloads.
-    private var signature: String { model.bots.map { "\($0.id)\($0.attention)\($0.running)\($0.lastTs)" }.joined(separator: "|") }
+    private var signature: String { model.bots.map { "\($0.id)\($0.attention)\($0.running)\($0.lastTs)" }.joined(separator: "|") + "\(model.held != nil)" }
     private var waiting: [ChatItem] { (report?.waiting ?? []).filter { bot($0.botId) != nil } }
     /// Connected apps whose sign-in ran out, for the Bots that use them.
     private var signIns: [Connector] { model.connectors.filter { app in app.state == "needs-sign-in" && app.bots.contains { bot($0) != nil } } }
@@ -40,6 +41,18 @@ struct TodayView: View {
                     }
                 }
                 .padding(.horizontal, 6)
+
+                if let since = model.held {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Everything is stopped").font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text("Since \(since.formatted(date: Calendar.current.isDateInToday(since) ? .omitted : .abbreviated, time: .shortened)). No routine, watch or outside trigger starts until you resume. You can still write to a Bot.")
+                            .font(.small).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                        Button("Resume") { Task { await model.hold(false) } }.font(.system(.callout, weight: .semibold)).foregroundStyle(Theme.text)
+                            .padding(.horizontal, 16).padding(.vertical, 8).background(Theme.raised, in: Capsule()).buttonStyle(.plain)
+                    }
+                    .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.warn.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                }
 
                 if !waiting.isEmpty {
                     DetailSection(title: "Needs your OK") {
@@ -91,7 +104,7 @@ struct TodayView: View {
                 }
 
                 if let next = report?.next.filter({ bot($0.botId) != nil }), !next.isEmpty {
-                    DetailSection(title: "Coming up") {
+                    DetailSection(title: model.held == nil ? "Coming up" : "Coming up, once you resume") {
                         group {
                             ForEach(next) { routine in
                                 NavigationLink(value: Route.routine(bot: routine.botId, id: routine.id)) {
@@ -161,6 +174,17 @@ struct TodayView: View {
         .background(Theme.bg)
         .navigationTitle("Today")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if model.canHold, model.held == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // Asked, as it is one tap from a page you only read; stopping one Bot from its chat is not.
+                    Button { stopping = true } label: { Image(systemName: "stop.circle") }.accessibilityLabel("Stop everything")
+                }
+            }
+        }
+        .confirmationDialog("Stop every Bot now and hold all routines until you resume?", isPresented: $stopping, titleVisibility: .visible) {
+            Button("Stop everything", role: .destructive) { Task { await model.hold(true) } }
+        }
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .refreshable { await load() }
         .task { await load() }
@@ -242,6 +266,7 @@ struct TodayView: View {
 /// The entry for Today at the top of home: a sun where a face would be, and how many cards wait for you.
 struct TodayRow: View {
     let waiting: Int
+    var stopped = false
     var body: some View {
         HStack(spacing: 17) {
             Image(systemName: "sun.max").font(.system(size: 21, weight: .medium)).foregroundStyle(Theme.text)
@@ -249,7 +274,7 @@ struct TodayRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Today").font(.system(.title3, weight: .medium)).foregroundStyle(Theme.text)
                 HStack(spacing: 10) {
-                    Text(waiting > 0 ? "\(waiting) waiting for your OK" : "Routines, replies and Pages")
+                    Text(stopped ? "Everything is stopped" : waiting > 0 ? "\(waiting) waiting for your OK" : "Routines, replies and Pages")
                         .font(.body).foregroundStyle(Theme.muted).lineLimit(1)
                     Spacer(minLength: 0)
                     if waiting > 0 {

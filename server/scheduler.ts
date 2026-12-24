@@ -1,5 +1,5 @@
-import { all, get, run, uid, zoneFor } from "./db.ts";
-import { isRunning, submit } from "./agent.ts";
+import { all, get, getSetting, run, setSetting, uid, zoneFor } from "./db.ts";
+import { addItem, isRunning, stopAllBots, submit } from "./agent.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 
 export type Routine = {
@@ -44,9 +44,35 @@ export async function runRoutine(r: Routine, payload?: string) {
   run("DELETE FROM routine_runs WHERE routine_id = ? AND id NOT IN (SELECT id FROM routine_runs WHERE routine_id = ? ORDER BY ts DESC LIMIT 500)", r.id, r.id);
 }
 
+// "Stop everything": all work ends now, and nothing starts by itself until you resume: no routine, no watch, nothing
+// from outside. Kept in the settings, so restarting the app does not undo it. You can still write to a Bot, or run a
+// routine by hand: that is you asking.
+export const heldSince = (): number => Number(getSetting("held_since")) || 0;
+export function stopEverything() {
+  if (!heldSince()) setSetting("held_since", String(Date.now()));
+  stopAllBots();
+}
+export function resumeEverything() {
+  const since = heldSince();
+  if (!since) return;
+  setSetting("held_since", "");
+  // What came due meanwhile does not all start at once: it is noted as skipped, and waits for its next time.
+  const now = Date.now();
+  for (const r of all<Routine>("SELECT * FROM routines WHERE kind = 'schedule' AND enabled = 1 AND next_run IS NOT NULL AND next_run <= ?", now)) {
+    const next = nextRun(JSON.parse(r.schedule) as Schedule, now, zoneOf(r.bot_id));
+    run("UPDATE routines SET next_run = ?, enabled = ? WHERE id = ?", next, next === null ? 0 : 1, r.id);
+    run("INSERT INTO routine_runs (id, routine_id, ts, status, summary, cost) VALUES (?, ?, ?, 'skipped', ?, NULL)", uid(), r.id, r.next_run, "Everything was stopped at that time.");
+    if (next !== null) continue;
+    // A one-time routine has no next time, so it would vanish without a word.
+    const conv = get<{ id: string }>("SELECT id FROM conversations WHERE bot_id = ? AND group_id = '' ORDER BY created DESC, rowid DESC LIMIT 1", r.bot_id);
+    addItem(r.bot_id, conv?.id ?? null, "divider", { text: `“${r.name}” did not run: its time came while everything was stopped. Open the routine to give it a new time.` }, "");
+  }
+}
+
 // Checks twice a minute. A routine whose Bot is busy waits for the next check instead of queueing up.
 export function startScheduler() {
   setInterval(() => {
+    if (heldSince()) return;
     const due = all<Routine>("SELECT * FROM routines WHERE kind = 'schedule' AND enabled = 1 AND next_run IS NOT NULL AND next_run <= ?", Date.now());
     for (const r of due) if (!isRunning(r.bot_id)) void runRoutine(r);
   }, 30_000);

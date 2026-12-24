@@ -429,5 +429,39 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
   finally { await call("DELETE", `/api/bots/${a}`); }
   console.log([`-- ${title}`, ...lines].join("\n"));
 }));
+// Alone and last: this one stops every Bot there is.
+{
+  console.log("-- stopping everything");
+  const [a, b] = [await mk("Behaviour check stop A"), await mk("Behaviour check stop B")], state = async () => (await call("GET", "/api/state")).json;
+  try {
+    await busy(a); await say(a, "run echo waits"); await say(a, "Stop.");
+    check("\"Stop\" written to a Bot at work stops it at once, and is not put in line", await idle(a) && (await mine(a)).join() === "run echo hi > busy.txt,run echo waits (unsent)", await mine(a));
+    await call("DELETE", `/api/items/${(await items(a)).find((i) => i.data.unsent)?.id}`);
+    await say(a, "stop the newsletter from going out twice"); await until(async () => (await items(a)).some((i) => i.kind === "approval" && i.data.status === "pending"));
+    check("a message that only begins with it is a message", (await mine(a)).pop() === "stop the newsletter from going out twice" && (await detail(a)).bot.running);
+    await busy(b);
+    const add = async (name: string, more: any) => (await call("POST", `/api/bots/${b}/routines`, { name, prompt: "check in", ...more })).json;
+    await add("Every day", { schedule: { type: "daily", time: "08:00" } }); await add("Once", { schedule: { type: "daily", time: "08:00" } });
+    const hook = await add("Hook", { kind: "webhook" });
+    const { held } = (await call("POST", "/api/hold", { on: true })).json;
+    check("every Bot stops", await idle(a) && await idle(b) && held > 0 && (await state()).held === held);
+    const row = (name: string) => get<any>("SELECT * FROM routines WHERE bot_id = ? AND name = ?", b, name);
+    const key = row("Hook")?.hook_key, ring = () => fetch(`${origin}/hooks/${row("Hook").id}`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: "hello" });
+    check("a call from outside starts nothing", (await ring()).status === 409 && !(await detail(b)).bot.running, hook);
+    const ago = Date.now() - 60_000;
+    run("UPDATE routines SET next_run = ? WHERE bot_id = ? AND name = 'Every day'", ago, b);
+    run("UPDATE routines SET next_run = ?, schedule = ? WHERE bot_id = ? AND name = 'Once'", ago, JSON.stringify({ type: "once", date: "2026-01-05", time: "09:00" }), b);
+    await wait(31_000);
+    check("a routine that comes due does not start", !(await detail(b)).bot.running && !row("Every day").last_run && row("Every day").next_run === ago);
+    await say(a, "tools nothing"); await idle(a);
+    check("you can still write to a Bot", (await mine(a)).pop() === "tools nothing");
+    await call("POST", "/api/hold", { on: false });
+    check("after resuming it waits for its next time, and the missed one is noted", row("Every day").next_run > Date.now() && row("Every day").enabled === 1 && !(await detail(b)).bot.running
+      && get<any>("SELECT status FROM routine_runs WHERE routine_id = ?", row("Every day").id)?.status === "skipped", row("Every day"));
+    check("a one-time routine that was missed says so in the chat", row("Once").enabled === 0 && (await items(b)).some((i) => i.kind === "divider" && /“Once” did not run/.test(i.data.text)), row("Once"));
+    check("and a call from outside is taken again", (await ring()).status === 200 && (await state()).held === 0);
+  } catch (e) { failed++; console.log(`FAIL  stopping everything broke off: ${e instanceof Error ? e.stack : e}`); }
+  finally { await call("POST", "/api/hold", { on: false }); for (const id of [a, b]) { await call("POST", `/api/bots/${id}/stop`); await call("DELETE", `/api/bots/${id}`); } }
+}
 console.log(failed ? `\n${failed} FAILED` : "\nAll passed");
 process.exit(failed ? 1 : 0);

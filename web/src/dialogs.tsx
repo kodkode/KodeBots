@@ -217,6 +217,8 @@ export function Palette({ state, onClose, onPick, onAction, onFound }: {
       { key: "new-group", label: "New group chat", hint: "Two to six Bots in one conversation", run: () => onAction("new-group") },
       { key: "shortcuts", label: "Keyboard shortcuts", hint: "Every shortcut in one list", run: () => onAction("shortcuts") },
       ...(state.limited ? [] : [{ key: "apps", label: "Connect apps", hint: "Add or manage connectors", run: () => onAction("connectors") }]),
+      state.held ? { key: "hold", label: "Resume everything", hint: "Routines may start again", run: () => { void api("POST", "/api/hold", { on: false }); onAction("today"); } }
+        : { key: "hold", label: "Stop everything", hint: "Stops every Bot now and holds all routines", run: () => { void api("POST", "/api/hold", { on: true }); onAction("today"); } },
       { key: "settings", label: "Settings", hint: "Appearance, Auto Review, keys, usage", run: () => onAction("settings") },
     ].filter((a) => !needle || a.label.toLowerCase().includes(needle));
     const live = found.q.toLowerCase() === needle;

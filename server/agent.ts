@@ -409,6 +409,14 @@ export function stopBot(botId: string) {
   }
   running.get(botId)?.abort();
 }
+export function stopAllBots() { for (const id of new Set([...queues.keys(), ...running.keys()])) stopBot(id); }
+
+/** A message that is nothing but a call to stop. It must never wait in line behind the very work it is about. */
+export function stopWord(text: string): "bot" | "everything" | null {
+  const t = text.trim().toLowerCase().replace(/^\//, "").replace(/[\s.!]+$/, "");
+  if (/^(please )?stop (everything|all|all bots|all of it)( now| please)?$/.test(t) || /^(עצור|עצרי|עצרו|תעצור|תעצרי|תפסיק|תפסיקי) (הכל|הכול)$/.test(t)) return "everything";
+  return /^(please )?(stop|halt|stop it|stop that|stop this)( now| please| right now)?$/.test(t) || /^(עצור|עצרי|תעצור|תעצרי|תפסיק|תפסיקי)( עכשיו| בבקשה)?$/.test(t) ? "bot" : null;
+}
 
 // A chat message sent while the Bot works is put in the chat at once, marked `waiting`, so it is never only in
 // memory. When its turn comes it moves to the end of the chat and the mark goes; if the Bot is stopped first it is

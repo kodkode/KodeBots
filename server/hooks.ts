@@ -1,7 +1,7 @@
 import http from "node:http";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { all, get } from "./db.ts";
-import { runRoutine, type Routine } from "./scheduler.ts";
+import { heldSince, runRoutine, type Routine } from "./scheduler.ts";
 
 // Routines started from outside (as in Grok Bot): a webhook, a GitHub or Linear event, an email to the Bots'
 // mailbox, or a Slack message in a channel. Whatever arrives is passed to the Bot as data from outside, never
@@ -32,7 +32,7 @@ export function mayStart(routineId: string): boolean {
 
 /** Starts a routine from outside with what arrived, if it is on and has not hit its hourly limit. */
 export function startFromOutside(r: Routine, payload: string): "started" | "paused" | "limited" {
-  if (!r.enabled) return "paused";
+  if (!r.enabled || heldSince()) return "paused";
   if (!mayStart(r.id)) return "limited";
   void runRoutine(r, payload.length > MAX_PAYLOAD ? payload.slice(0, MAX_PAYLOAD) + "\n[cut]" : payload);
   return "started";
