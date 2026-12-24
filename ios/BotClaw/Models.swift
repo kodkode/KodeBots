@@ -349,6 +349,9 @@ struct Routine: Decodable, Identifiable, Hashable {
     let runs: [Run]
     /// "checkin" for the Primary Bot's daily check-in, which the app keeps; "" for the person's own routines.
     var builtin = ""
+    /// For the check-in: what the person asked of it in their own words, which stand at the end of its instruction
+    /// (after CHECKIN_WISHES in server/api.ts).
+    var wishes: String { prompt.range(of: "which goes before the above where they differ:\n").map { String(prompt[$0.upperBound...]) } ?? "" }
     /// What starts it from outside: a webhook's source, an email's or a Slack message's filters.
     var trigger = Trigger()
     /// Whether its webhook address goes through the Mac's tunnel, so GitHub and Linear can reach it.

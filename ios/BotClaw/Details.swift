@@ -273,6 +273,9 @@ struct BotDetailsView: View {
                         set: { date in Task { await model.call("PUT", "/bots/\(bot.id)/checkin", ["enabled": true, "time": Self.clock.string(from: date)], detailsOf: bot.id) } }
                     ), displayedComponents: .hourAndMinute)
                     .font(.reading).foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 8)
+                    CheckinWishes(saved: checkin?.wishes ?? "") { text in
+                        await model.call("PUT", "/bots/\(bot.id)/checkin", ["enabled": true, "time": time, "wishes": text], detailsOf: bot.id) != nil
+                    }
                 }
                 Hairline()
             }
@@ -706,4 +709,31 @@ struct ActivityView: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// What the daily check-in should mention or skip, in your own words. Saved when you leave the field, as on the Mac.
+private struct CheckinWishes: View {
+    let saved: String
+    let save: (String) async -> Bool
+    @State private var text = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        FormField(label: "What to mention, skip, and how to sound") {
+            TextField("Start with what needs me. Skip the newsletters.", text: $text, axis: .vertical)
+                .lineLimit(2...6).font(.callout).fieldBox(inCard: true).focused($typing)
+        }
+        .padding(.horizontal, 16).padding(.bottom, 12)
+        .onAppear { text = saved }
+        // Changed on the Mac meanwhile: shown here, unless you are writing.
+        .onChange(of: saved) { if !typing { text = saved } }
+        // Not when the field goes away: it does so when the check-in is switched off, and saving switches it on.
+        .onChange(of: typing) { if !typing { keep() } }
+    }
+
+    private func keep() {
+        let wanted = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
+        // Not saved: your words stay in the field, to try again.
+        if wanted != saved { Task { _ = await save(wanted) } }
+    }
 }

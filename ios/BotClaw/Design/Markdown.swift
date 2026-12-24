@@ -167,6 +167,7 @@ struct MarkdownText: View {
         var direction: LayoutDirection?
         /// For code: what was written after its opening marks ("swift").
         var language = ""
+        var isItem: Bool { if case .listItem = kind { true } else { false } }
     }
 
     static func parse(_ source: String) -> [Block] {
@@ -256,6 +257,18 @@ struct MarkdownText: View {
             case .table, .rule: break
             default: blocks[i].direction = String(blocks[i].text.characters).readingDirection
             }
+        }
+        // A list keeps to one side, the one most of its items begin on: a Hebrew list whose first item opens with
+        // an English word keeps its numbers on the right, as in the Mac's window.
+        var i = 0
+        while i < blocks.count {
+            var end = i
+            while end < blocks.count, blocks[end].isItem { end += 1 }
+            if end > i {
+                let sides = blocks[i..<end].compactMap(\.direction), right = sides.filter { $0 == .rightToLeft }.count
+                if !sides.isEmpty { for k in i..<end { blocks[k].direction = right * 2 >= sides.count ? .rightToLeft : .leftToRight } }
+            }
+            i = max(end, i + 1)
         }
         return blocks
     }

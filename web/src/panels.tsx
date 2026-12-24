@@ -16,6 +16,7 @@ export function RightPanel({ tab, setTab, tick, pageId, onPageOpened, ...p }: Co
   const [picked, setPicked] = useState<string | null>(null);
   return (
     <aside className="panel" aria-label="This Bot">
+      <h2 className="heard-only">{TAB_NAMES[tab]}</h2>
       <div className="tabs">
         {(["computer", "pages", "library", "details"] as const).map((t) => (
           <button key={t} aria-pressed={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{TAB_NAMES[t]}</button>

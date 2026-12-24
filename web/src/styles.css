@@ -957,3 +957,5 @@ textarea::placeholder { text-overflow: ellipsis; } .composer textarea:placeholde
 @media (max-width: 520px) { .chat header { padding: 10px 8px; gap: 4px; } .chat header .pill { padding: 5px 8px; font-size: 12px; } .chat header .spacer.right { gap: 3px; } }
 .first { overflow-wrap: anywhere; } .first > * { max-width: 100%; min-width: 0; } .first { grid-template-columns: minmax(0, 1fr); }
 .modal { overflow-wrap: anywhere; } .modal label > input:is([type="checkbox"], [type="radio"]) { flex: none; } .modal label > span:not(.label-chip) { min-width: 0; }
+/* A heading that is read out but not drawn, where the screen says it another way. */
+.heard-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
