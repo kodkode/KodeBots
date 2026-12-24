@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FEATURED, SignInAgain } from "./connectors.tsx";
+import { FilesTouched } from "./kept.tsx";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, behindText, messageHint, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
@@ -60,6 +61,8 @@ function StepGroupView({ steps, bot, onError, openPages }: StepProps) {
   const pages = open ? [] : steps.filter((st, i) => st.kind === "tool" && st.data.tool === "page_save" && st.data.status === "done"
     && !steps.slice(i + 1).some((later) => later.kind === "tool" && later.data.tool === "page_save" && later.data.summary === st.data.summary)); // a Page written twice: one link
   const pics: string[] = open ? [] : steps.flatMap((st) => (st.kind === "tool" ? st.data.pics ?? [] : []));
+  // Files that were there before and are gone are said even with the steps folded away; the rest waits inside.
+  const lost = open ? [] : steps.filter((st) => st.kind === "tool" && st.data.lost > 0 && !loose.includes(st));
   return (
     <>
       <div className={"stepfold" + (open ? " open" : "")} data-steps={steps.map((s) => s.id).join(" ")}>
@@ -72,6 +75,7 @@ function StepGroupView({ steps, bot, onError, openPages }: StepProps) {
         {open && <div className="stepfold-body">{steps.map((st) => <ItemView key={st.id} item={st} bot={bot} onError={onError} openPages={openPages} />)}</div>}
       </div>
       {loose.map((st) => <ItemView key={st.id} item={st} bot={bot} onError={onError} openPages={openPages} />)}
+      {lost.map((st) => <FilesTouched key={st.id} did={st.data} onlyLost onError={onError} />)}
       {pics.length > 0 && <Pictures paths={pics} />}
     </>
   );
@@ -357,6 +361,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply, retry 
           </summary>
           {d.output && <pre>{d.output}</pre>}
         </details>
+        {d.touched?.length > 0 && <FilesTouched did={d} onError={onError} />}
         {d.pics?.length > 0 && <Pictures paths={d.pics} />}
         </>
       );

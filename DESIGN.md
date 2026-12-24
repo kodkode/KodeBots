@@ -434,6 +434,8 @@ were not seen, so the behaviour is theirs and every look is ours.
 - **Connect apps** starts with the apps, not with a form. "Connect" where signing in is enough, "Set up…" where a client ID
   is needed first. A connected app is a card: its state, one main action ("Sign in to Notion"), the Bots that may use it as
   chips, and what it can do folded away. The form for anything else comes last.
+- **Putting files back** is one quiet line under the step that did it, never a warning: most deletions are meant. A file the Bot itself
+  made within the hour is not mentioned, or tidying up would read as an accident.
 - **Headings a Bot writes** keep their size on screen, but VoiceOver is told how they really nest: a reply that opens with "###"
   no longer skips two levels.
 - **Stop everything** sits quietly at the top right of Today and does not ask first: it is for a moment of alarm, and Resume

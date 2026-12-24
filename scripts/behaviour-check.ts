@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { WORKSPACE, all, get, run } from "../server/db.ts";
+import { DATA_DIR, WORKSPACE, all, get, run } from "../server/db.ts";
 import { readMail } from "../server/mail-text.ts";
 import { writePage } from "../server/pages.ts";
 import { PHONE_ALLOW, PHONE_EVENTS } from "../server/phone-policy.ts";
@@ -429,6 +429,32 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
   finally { await call("DELETE", `/api/bots/${a}`); }
   console.log([`-- ${title}`, ...lines].join("\n"));
 }));
+{
+  console.log("-- taking back what happened to files");
+  const a = await mk("Behaviour check files"), root = fs.realpathSync(WORKSPACE), at = (n: string) => path.join(root, n), read = (n: string) => (fs.existsSync(at(n)) ? fs.readFileSync(at(n), "utf8") : null);
+  const step = async () => (await items(a)).filter((i) => i.kind === "tool").pop()?.data, kept = async (p: string) => (await call("GET", `/api/files/kept?path=${encodeURIComponent(p)}`)).json.files;
+  try {
+    fs.writeFileSync(at("check-kept.md"), "what I wrote\n"); fs.symlinkSync(path.join(root, "..", "botclaw.db"), at("check-link.md"));
+    await say(a, "write check-kept.md something else"); await until(async () => (await step())?.status === "done"); await idle(a);
+    const first = (await step())?.touched?.[0];
+    check("a file a Bot writes over is kept, and its step says so", first?.path === "check-kept.md" && first.what === "changed" && read("check-kept.md") === "something else", await step());
+    check("you can read what it held", (await call("GET", `/api/files/kept/${first?.id}`)).json.content === "what I wrote\n");
+    await call("POST", "/api/files/kept/restore", { ids: [first?.id] });
+    check("it can be put back", read("check-kept.md") === "what I wrote\n");
+    const mineNow = (await kept("check-kept.md"))[0];
+    check("and what was there until then is kept too", mineNow?.bot_id === "you" && (await call("GET", `/api/files/kept/${mineNow.id}`)).json.content === "something else", mineNow);
+    check("a link out of the workspace is never followed", (await kept("check-link.md")).length === 0 && fs.readdirSync(path.join(DATA_DIR, "kept", "now")).length > 0
+      && fs.readdirSync(path.join(DATA_DIR, "kept", "now")).every((f) => !fs.readFileSync(path.join(DATA_DIR, "kept", "now", f)).subarray(0, 15).toString().startsWith("SQLite format")));
+    check("one that is not kept is refused", (await call("POST", "/api/files/kept/restore", { ids: ["made-up"] })).status === 409);
+    if (fs.existsSync("/usr/bin/sandbox-exec")) {
+      await say(a, "run rm check-kept.md"); await until(async () => (await items(a)).some((i) => i.kind === "approval" && i.data.status === "pending"));
+      await call("POST", `/api/approvals/${(await items(a)).find((i) => i.kind === "approval" && i.data.status === "pending")!.id}`, { decision: "once" }); await wait(300); await idle(a);
+      const did = await step();
+      check("a file a command deletes comes back", did.lost === 1 && read("check-kept.md") === null && (await call("POST", "/api/files/kept/restore", { ids: [did.touched[0].id] })).status === 200 && read("check-kept.md") === "what I wrote\n", did);
+    }
+  } catch (e) { failed++; console.log(`FAIL  taking back broke off: ${e instanceof Error ? e.stack : e}`); }
+  finally { for (const n of ["check-kept.md", "check-link.md"]) fs.rmSync(at(n), { force: true }); await call("DELETE", `/api/bots/${a}`); }
+}
 // Alone and last: this one stops every Bot there is.
 {
   console.log("-- stopping everything");

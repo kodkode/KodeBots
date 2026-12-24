@@ -7,7 +7,8 @@ import { HttpError, body, botOr404, parse } from "./api.ts";
 import { WORKSPACE, get, run, uid } from "./db.ts";
 import { submit, takeRetry } from "./agent.ts";
 import { deletePage, restoreVersion, versionOf, versionsOf, writePage } from "./pages.ts";
-import { privatePath } from "./pictures.ts";
+import { AT_ONCE, forgetKept, keptFile, keptFiles, putBack } from "./kept.ts";
+import { privatePath, sniffImage } from "./pictures.ts";
 import { resolveInWorkspace } from "./sandbox.ts";
 import { runRoutine, type Routine } from "./scheduler.ts";
 
@@ -61,6 +62,24 @@ export const workRoutes: typeof routes = [
 
   // Any file from the workspace, whole, to open or keep elsewhere. Always sent as a download of no particular type, so a
   // web page or a script a Bot wrote is never run by the interface.
+  // What the files held before a Bot changed or deleted them (kept.ts): the list, one of them, putting some back, and
+  // deleting them all for good.
+  ["files.kept", "GET", /^\/api\/files\/kept$/, (_m, _req, url) => ({ files: keptFiles(url.searchParams.get("path") || undefined) })],
+  ["files.kept.get", "GET", /^\/api\/files\/kept\/([\w-]+)$/, (m) => {
+    const k = keptFile(m[1]);
+    if (!k) throw goneVersion();
+    const buf = Buffer.alloc(Math.min(k.size, 100_000)), fd = fs.openSync(k.file, "r");
+    try { fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
+    const binary = buf.includes(0);
+    return { size: k.size, binary, truncated: k.size > buf.length, content: binary ? "" : buf.toString("utf8"), image: !!sniffImage(buf) };
+  }],
+  ["files.kept.restore", "POST", /^\/api\/files\/kept\/restore$/, async (_m, req) => {
+    const { ids } = parse(z.object({ ids: z.array(z.string().max(64)).min(1).max(AT_ONCE) }), await body(req));
+    const { back, problems } = putBack(ids);
+    if (!back.length) throw new HttpError(409, problems[0]);
+    return { back, problems };
+  }],
+  ["files.kept.delete", "DELETE", /^\/api\/files\/kept$/, () => { forgetKept(); return {}; }],
   ["files.raw", "GET", /^\/api\/files\/raw$/, async (_m, _req, url, who): Promise<Raw> => {
     const rel = url.searchParams.get("path") ?? "";
     let p: string, st: fs.Stats;

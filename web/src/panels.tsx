@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, door, upload, type Bot, type Detail, type PageVersion, type Routine, type State } from "./api.ts";
 import { ask } from "./chat.tsx";
 import { askText, sure } from "./ask-box.tsx";
+import { KeptFiles } from "./kept.tsx";
 import { addComment, describePart, useComments } from "./comments.ts";
 import { DAYS } from "./schedule-words.ts";
 import { buttonsIn, isCall, liveFingerprint, livesIn, type PageButton } from "./page-button.ts";
@@ -151,12 +152,13 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
       .then(refresh).catch((e) => onError(e.message)).finally(() => setBusy(false));
   };
   const [path, setPath] = useState(".");
+  const [kept, setKept] = useState(false); // looking at what files held before
   const [data, setData] = useState<any>(null);
   const status = detail.browser;
   const anyRunning = state.bots.some((b) => b.running);
   useEffect(() => {
     api("GET", `/api/files?path=${encodeURIComponent(path)}`).then(setData).catch(() => { if (path !== ".") setPath("."); });
-  }, [path, tick]);
+  }, [path, tick, kept]);
   const mode = (headed: boolean) => {
     setBusy(true);
     api("POST", "/api/browser/mode", { headed }).then(refresh).catch((e) => onError(e.message)).finally(() => setBusy(false));
@@ -203,10 +205,12 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
       <section>
         <h3>Files</h3>
         <p className="muted small">The workspace all your Bots share. Shell commands are sandboxed to it; network is {bot.network ? "on" : "off"} for {bot.name.trim()}.</p>
-        <div className="crumbs">
+        {kept && <KeptFiles path={path === "." || !data || data.dir ? undefined : path} bots={state.bots} onBack={() => setKept(false)} onError={onError} />}
+        {!kept && <><div className="crumbs">
           <button className="link" onClick={() => setPath(".")}>workspace</button>
           {parts.map((p, i) => <span key={i}> / <button className="link" onClick={() => setPath(parts.slice(0, i + 1).join("/"))}>{p}</button></span>)}
         </div>
+        {!door.limited && data && (path === "." || !data.dir) && <button className="link small kept-link" onClick={() => setKept(true)}>{data.dir ? "Changed and deleted files" : "Earlier versions"}</button>}
         {data?.dir && (
           <div className="files">
             {data.entries.length === 0 && <p className="muted small">Empty.</p>}
@@ -222,7 +226,7 @@ function ComputerTab({ bot, detail, state, refresh, onError, tick }: Common & { 
         {data && !data.dir && !door.limited && <div><ShowInFinder path={path} onError={onError} /></div>}
         {data && !data.dir && (data.image ? <img className="file-picture" src={`/api/files/image?path=${encodeURIComponent(path)}`} alt={path} />
           : data.binary ? <p className="muted small">This file is not text, so it cannot be shown here. {fileSize(data.size)}.</p>
-          : <><pre className="filebody">{data.content}</pre>{data.truncated && <p className="muted small">Showing the first 100 KB.</p>}</>)}
+          : <><pre className="filebody">{data.content}</pre>{data.truncated && <p className="muted small">Showing the first 100 KB.</p>}</>)}</>}
       </section>
     </div>
   );

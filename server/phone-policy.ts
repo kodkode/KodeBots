@@ -80,6 +80,7 @@ const MAC_ONLY: Record<string, string> = {
 
 /** Routes the phone app does not use yet. Each moves to PHONE_ALLOW with the screen that needs it. */
 const NOT_YET = [
+  "files.kept", "files.kept.get", "files.kept.restore", "files.kept.delete", // earlier versions of files: the iPhone app has no screen for them yet
   "importMemory", // pasting another assistant's memory in is a desktop job; nothing on the phone uses it
 ];
 
@@ -93,6 +94,7 @@ export function trimForPhone<T extends { data: any }>(item: T): T {
   const d = item.data;
   if (!d || typeof d !== "object") return item;
   const data = { ...d };
+  delete data.touched; // files to put back: the iPhone app has no button for it yet
   if (typeof data.output === "string" && data.output.length > 20_000) { data.output = data.output.slice(0, 20_000); data.outputTruncated = true; }
   if (typeof data.text === "string" && data.text.length > 50_000) data.text = data.text.slice(0, 50_000);
   return { ...item, data };

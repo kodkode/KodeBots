@@ -31,6 +31,7 @@ import { shareToken, stopSharing } from "./share.ts";
 import { PHONE_ALLOW, trimForPhone } from "./phone-policy.ts";
 import { privatePath, readPicture, sniffImage } from "./pictures.ts";
 import { backupNow, backupStatus, revealBackup } from "./backup.ts";
+import { forgetKept } from "./kept.ts";
 import { workRoutes } from "./work-routes.ts";
 
 // What the app can be asked to do. Two doors lead here: the web server on this Mac (index.ts), which serves
@@ -792,6 +793,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     if (anyRunning()) throw new HttpError(409, "Wait until no Bot is working, or stop it first.");
     const root = fs.realpathSync(WORKSPACE);
     for (const e of fs.readdirSync(root)) fs.rmSync(path.join(root, e), { recursive: true, force: true });
+    forgetKept(); // "every file" means the earlier versions too
     fs.mkdirSync(path.join(root, ".tmp"), { recursive: true });
     return {};
   }],

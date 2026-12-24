@@ -1241,6 +1241,13 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
 - Connect apps: Notion, Todoist, Linear and monday.com connect with one press and a sign-in, as apps do in ChatGPT and Grok;
   before, every app needed a form filled in. When you come back from signing in it finishes by itself (before, it said
   "Not connected yet" until you pressed again), and you choose there which Bots may use it. "@" finds these apps too.
+- **Files can be put back** (`server/kept.ts`). What a file held before a Bot wrote over it, or before a command changed or deleted
+  it, is kept for 30 days: up to 20 versions of a file and 1 GB in all. When files that were there before are gone, the chat
+  says so under the step, with one button that puts them all back; what a step changed is inside it. In the computer panel,
+  "Changed and deleted files" lists everything, to read, put back or delete for good, and an open file has "Earlier versions".
+  Putting back keeps what was there, so it can be undone. The copies share the files' space on the disk and are outside the
+  workspace, where no Bot can read them. Not kept: hidden files, Library, node_modules, files over 100 MB, and files past the
+  first 10,000. What a Bot did in an app or on a website is not a file and cannot be taken back this way. Mac only so far.
 - **Stop everything**, on Today, in the search box, on the iPhone and through Siri ("Stop my Bots in KodeBots"): every Bot stops now, and no routine, watch, webhook, email
   or Slack trigger starts until you press Resume, also after a restart. What came due meanwhile is noted as skipped and waits for its
   next time; a one-time routine says in the chat that it did not run. You can still write to a Bot or run a routine by hand.

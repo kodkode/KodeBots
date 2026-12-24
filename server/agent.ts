@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { all, db, get, getKey, getSetting, hasRule, run, uid, zoneFor } from "./db.ts";
 import { nowInWords } from "./schedule.ts";
 import { savePage } from "./pages.ts";
+import { startStep } from "./kept.ts";
 import { imagesIn } from "./uploads.ts";
 import { charge, endRunCost, overCap as capReached, startRunCost } from "./costs.ts";
 import { DENIED, EXPIRED, SAVED, type ApprovalRequest, type Ctx, type Decision } from "./tool-types.ts";
@@ -789,6 +790,14 @@ async function runTool(bot: BotRow, convId: string, call: ToolCall, origin: Orig
   emit(bot.id, { type: "activity", text: ACTIVITY[call.name.split("_")[0]] ?? "Working" });
   const item = addItem(bot.id, convId, "tool", { tool: call.name, summary, status: "running" });
   const began = Date.now() - 1500; // file times are coarse on some disks
+  // What a step did to files that were there already is kept, so it can be taken back (kept.ts).
+  const step = call.name === "shell" || call.name === "write_file" ? startStep(bot.id) : null;
+  let ended: Record<string, unknown> | undefined;
+  const files = () => {
+    if (ended) return ended;
+    const did = step?.end();
+    return ended = did?.changes.length ? { touched: did.changes, lost: did.lost } : {};
+  };
   try {
     // Whatever a tool returns passes through the vault scrubber: a page that echoes a password back, or a
     // "show password" toggle, must not put it in front of a model.
@@ -798,13 +807,13 @@ async function runTool(bot: BotRow, convId: string, call: ToolCall, origin: Orig
     }));
     // An image this step just saved or downloaded into the workspace is shown under it.
     const pics = picturesIn(`${summary}\n${JSON.stringify(input)}\n${output}`, { since: began, skip: shown });
-    item.data = { ...item.data, status: "done", output, ...(pics.length ? { pics } : {}) };
+    item.data = { ...item.data, status: "done", output, ...files(), ...(pics.length ? { pics } : {}) };
     updateItem(item);
     if (call.name.startsWith("browser_")) emit(bot.id, { type: "browser" });
     return { id: call.id, name: call.name, content: output };
   } catch (err) {
     const message = scrubSecrets(err instanceof Error ? err.message : String(err));
-    item.data = { ...item.data, status: "error", output: message };
+    item.data = { ...item.data, status: "error", output: message, ...files() };
     updateItem(item);
     if (call.name.startsWith("browser_")) emit(bot.id, { type: "browser" });
     return fail(message);
