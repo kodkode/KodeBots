@@ -275,6 +275,21 @@ const parts: Record<string, (a: string) => Promise<void>> = {
     await call("POST", `/api/items/${late.id}/retry`, {}); await wait(150); await idle(a);
     check("a routine that failed runs again as itself", (await routine(a, r)).runs.length === 2, (await routine(a, r)).runs);
   },
+  "the check-in's wishes": async (a) => {
+    const before = (await call("GET", "/api/state")).json.bots.find((b: any) => b.is_primary)?.id;
+    await call("POST", `/api/bots/${a}/primary`, {});
+    const prompt = async () => (await call("GET", `/api/bots/${a}`)).json.routines.find((r: any) => r.builtin === "checkin")?.prompt ?? "";
+    const put = (o: object) => call("PUT", `/api/bots/${a}/checkin`, { enabled: true, time: "09:00", ...o });
+    await put({ wishes: "" }); const plain = await prompt();
+    await put({ wishes: " Skip the newsletters. " });
+    check("your own words stand at its end", (await prompt()).startsWith(plain) && (await prompt()).endsWith("\nSkip the newsletters."), await prompt());
+    await put({ time: "08:15" });
+    check("a new time alone leaves them", (await prompt()).endsWith("\nSkip the newsletters."));
+    await put({ wishes: "" });
+    check("they can be taken out again", (await prompt()) === plain && plain.length > 100);
+    check("no more than 1000 characters", (await put({ wishes: "x".repeat(1001) })).status === 400);
+    await put({ enabled: false }); if (before) await call("POST", `/api/bots/${before}/primary`, {});
+  },
   "long emails": async () => {
     const html = (body: string) => readMail(`From: Dana <dana@example.com>\r\nSubject: x\r\nContent-Type: text/html; charset=utf-8\r\n\r\n${body}`);
     check("a short one is read whole", (await html("<p>Hello <b>you</b></p><p>Two</p>")).text === "Hello you\n\nTwo");

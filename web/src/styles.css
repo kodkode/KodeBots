@@ -542,7 +542,7 @@ button.filecard:hover:not(:disabled) { background: color-mix(in srgb, currentCol
 .lib-row:hover .lib-pin, .lib-pin.on, .lib-pin:focus-visible { opacity: 1; }
 .lib-pin.on { color: var(--text); }
 .lib-more { align-self: flex-start; margin: 2px 0 0 52px; }
-.chips.pick.lib-filter { margin: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.chips.pick.lib-filter { margin: 0; }
 .chips.pick.lib-filter .chip { cursor: pointer; flex: none; }
 .file-picture { max-width: 100%; border-radius: 12px; display: block; }
 

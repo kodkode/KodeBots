@@ -1232,6 +1232,8 @@ starters and Copy on code; **its code is written but has not been built or run y
   comes next; the Record itself is on the Mac only for now (`GET /api/record`, closed to a phone).
 - Drag a Bot in the sidebar to pin it, move it to a section, or hide it (Grok Bot 1.10 hides by dragging). The same
   choices stay in its menu. A very long email is read from its start only, so one mail cannot hold up the server.
+- The daily check-in takes your own words on what to mention, what to skip and how to sound (Grok Bot 1.10 has this).
+  You write them on the Mac, under the Primary Bot's Details; the iPhone keeps them when it changes the time.
 - Settings pages say what they are for in a line or two; the rest is under "How it works". Usage shows all seven days,
   and Ollama no longer looks as if it needs a key.
 - For everyone who needs it: your messages sit on a shade of the Bot's colour dark enough for white words (4.5:1), and

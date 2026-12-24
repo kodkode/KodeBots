@@ -163,6 +163,8 @@ const CHECKIN_PROMPT = "Check in with me. Use team_overview to see what my other
   "for my OK, and look at anything of your own that is open. Then write me a short note: what got done, what needs me (and where), " +
   "and one or two things you or another Bot could take on next, with whom. If nothing happened and nothing waits, say so in one line. " +
   "Do not start new work in this run; offer it.";
+/** Before what the person asked of the check-in in their own words. They stand at the end of the routine's prompt. */
+const CHECKIN_WISHES = "\n\nWhat I want from this note, which goes before the above where they differ:\n";
 
 /** Page buttons whose call is running now: a second press of the same one waits its turn. */
 const pressing = new Set<string>();
@@ -631,12 +633,15 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   ["bots.checkin", "PUT", /^\/api\/bots\/([\w-]+)\/checkin$/, async (m, req) => {
     const b = botOr404(m[1]);
     if (!b.is_primary) throw new HttpError(400, "Only the Primary Bot checks in.");
-    const c = parse(z.object({ enabled: z.boolean(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("09:00") }), await body(req));
+    const c = parse(z.object({ enabled: z.boolean(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("09:00"), wishes: z.string().max(1000).optional() }), await body(req));
     const schedule = { type: "daily" as const, time: c.time };
     const cur = get<Routine>("SELECT * FROM routines WHERE builtin = 'checkin'");
     const next = c.enabled ? nextRun(schedule, Date.now(), zoneOf(b.id)) : null;
-    if (cur) run("UPDATE routines SET bot_id = ?, schedule = ?, enabled = ?, next_run = ? WHERE id = ?", b.id, JSON.stringify(schedule), c.enabled ? 1 : 0, next, cur.id);
-    else if (c.enabled) run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, builtin) VALUES (?, ?, 'Check-in', ?, ?, 1, ?, 'schedule', 'checkin')", uid(), b.id, CHECKIN_PROMPT, JSON.stringify(schedule), next);
+    // Not sent (the phone, or only the time changed): what was asked before stays.
+    const wishes = (c.wishes ?? cur?.prompt.split(CHECKIN_WISHES).slice(1).join(CHECKIN_WISHES) ?? "").trim();
+    const prompt = CHECKIN_PROMPT + (wishes ? CHECKIN_WISHES + wishes : "");
+    if (cur) run("UPDATE routines SET bot_id = ?, prompt = ?, schedule = ?, enabled = ?, next_run = ? WHERE id = ?", b.id, prompt, JSON.stringify(schedule), c.enabled ? 1 : 0, next, cur.id);
+    else if (c.enabled) run("INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run, kind, builtin) VALUES (?, ?, 'Check-in', ?, ?, 1, ?, 'schedule', 'checkin')", uid(), b.id, prompt, JSON.stringify(schedule), next);
     return {};
   }],
   ["bots.duplicate", "POST", /^\/api\/bots\/([\w-]+)\/duplicate$/, (m) => {

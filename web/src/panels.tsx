@@ -904,10 +904,13 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
         {!!bot.is_primary && (() => {
           const ci = detail.routines.find((r) => r.builtin === "checkin");
           const time = ci?.schedule?.time ?? "09:00";
-          const set = (enabled: boolean, t = time) => quiet(call("PUT", `/api/bots/${bot.id}/checkin`, { enabled, time: t }));
+          const set = (enabled: boolean, t = time, wishes?: string) => quiet(call("PUT", `/api/bots/${bot.id}/checkin`, { enabled, time: t, wishes }));
+          const wishes = ci?.prompt.split("which goes before the above where they differ:\n")[1] ?? "";
           return <>
             <Toggle checked={!!ci?.enabled} onChange={(on) => set(on)} label="Daily check-in" hint={`${bot.name.trim()} looks over what your other Bots did and what waits for you, and sends you a short note. It runs as a routine, so it counts toward your daily cap.`} />
             {!!ci?.enabled && <label className="field inline">Check in at<input type="time" value={time} onChange={(e) => { if (e.target.value) set(true, e.target.value); }} /></label>}
+            {!!ci?.enabled && <label className="field">What to mention, skip, and how to sound
+              <textarea dir="auto" rows={3} maxLength={1000} key={wishes} defaultValue={wishes} placeholder="Start with what needs me. Skip the newsletters. Three lines at most." onBlur={(e) => { if (e.target.value.trim() !== wishes) set(true, time, e.target.value.trim()); }} /></label>}
           </>;
         })()}
         <Toggle checked={!!bot.notifications} onChange={(notifications) => { if (notifications && typeof Notification !== "undefined") void Notification.requestPermission(); patch({ notifications }); }} label="Notifications" hint="Tell me when this Bot finishes or needs my OK: here while I'm in another window, and on phones with Notifications on." />
