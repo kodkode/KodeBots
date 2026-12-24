@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Bot, type Item, type State } from "./api.ts";
+import { api, untilLoaded, type Bot, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Loading, dollars } from "./ui.tsx";
 import { ItemView } from "./chat.tsx";
 import { Record as Records } from "./record.tsx";
@@ -40,9 +40,10 @@ export function Today({ state, tick, openBot, openGroup, openPage, onError }: {
   // Anything that changes what this shows (a card answered, a reply, a routine finishing) bumps `tick`;
   // a burst of them reloads once.
   useEffect(() => {
-    const t = setTimeout(() => api<TodayData>("GET", "/api/today").then(setData).catch((e) => onError(e.message)), first.current ? 0 : 400);
+    let stop = () => {};
+    const t = setTimeout(() => { stop = untilLoaded(() => api<TodayData>("GET", "/api/today").then(setData), (e) => onError(e.message)); }, first.current ? 0 : 400);
     first.current = false;
-    return () => clearTimeout(t);
+    return () => { clearTimeout(t); stop(); };
   }, [tick]); // eslint-disable-line
   const bot = (id: string) => state.bots.find((b) => b.id === id);
   const who = (b: Bot | undefined, ts: number, onClick: () => void) => (

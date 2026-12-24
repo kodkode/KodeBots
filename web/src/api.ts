@@ -57,19 +57,33 @@ export type Detail = {
 /** An earlier version of a Page: when it was written, and by whom ("" when that is not known). */
 export type PageVersion = { id: string; ts: number; by: "you" | "bot" | ""; title: string; size: number };
 
+/** A request that was refused (`status`) or that nothing answered (no status). */
+export class ApiError extends Error { status?: number; constructor(message: string, status?: number) { super(message); this.status = status; } }
+/** `fetch`, with words for a person when nothing answers: a browser says "Failed to fetch" or "Load failed". */
+const reach = (url: string, init: RequestInit) => fetch(url, init).catch(() => {
+  throw new ApiError(door.limited ? "That Mac did not answer. Check that it is awake, then try again." : "KodeBots did not answer. It may be starting again; try once more in a moment.");
+});
 export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
+  const res = await reach(url, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
   return data;
 }
 export async function upload(url: string, file: Blob, method = "POST"): Promise<any> {
-  const res = await fetch(url, { method, body: file });
+  const res = await reach(url, { method, body: file });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+  if (!res.ok) throw new ApiError(data.error || `Upload failed (${res.status})`, res.status);
   return data;
+}
+/** Loads something the window cannot do without. A refusal goes to `failed`; when nothing answers it asks again every few
+ *  seconds, so a chat opened while the connection is down fills in by itself. Answers how to stop asking. */
+export function untilLoaded(load: () => Promise<unknown>, failed: (e: ApiError) => void) {
+  let left = false, timer: number | undefined;
+  const go = () => load().catch((e) => { if (left) return; if (e instanceof ApiError && e.status === undefined) timer = window.setTimeout(go, 2500); else failed(e); });
+  void go();
+  return () => { left = true; clearTimeout(timer); };
 }

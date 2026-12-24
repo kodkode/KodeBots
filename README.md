@@ -1234,6 +1234,9 @@ starters and Copy on code; **its code is written but has not been built or run y
   choices stay in its menu. A very long email is read from its start only, so one mail cannot hold up the server.
 - The daily check-in takes your own words on what to mention, what to skip and how to sound (Grok Bot 1.10 has this).
   You write them on the Mac, under the Primary Bot's Details; the iPhone keeps them when it changes the time.
+- When KodeBots stops answering for a moment (an update, a restart), a chat or Today opened meanwhile fills in by itself,
+  a group stays open, and a message says so in plain words instead of the browser's "Failed to fetch".
+- A dark KodeBots on a light Mac no longer flashes white at every start.
 - "@" in a message also finds an app this Bot cannot use yet, as in Grok Bot: one that is added is switched on for the Bot
   after a question, one that is not opens Connect apps with its form filled in. Names that begin with what you typed come first.
 - An app added while the Keychain is locked is no longer left behind half added, with its name taken.

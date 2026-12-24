@@ -1,5 +1,5 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, door, localLook, type Bot, type Detail, type Item, type State } from "./api.ts";
+import { api, door, localLook, untilLoaded, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { Avatar, Icon, Loading, Menu, inky, onColor, type MenuItem } from "./ui.tsx";
 import { AskBox, askText, sure } from "./ask-box.tsx";
 import { stopReading } from "./speech.ts";
@@ -85,7 +85,8 @@ export function App() {
   useEffect(() => {
     setGroupItems([]);
     if (!groupId) return;
-    loadGroup(groupId).catch(() => setGroupId(null));
+    // Gone: back to the Bots. Nothing answered: it stays open and is asked for again.
+    return untilLoaded(() => loadGroup(groupId), (e) => { if (e.status === 404) setGroupId(null); else setError(e.message); });
   }, [groupId, loadGroup]); // eslint-disable-line
   const [modal, setModal] = useState<ModalName>(null);
   const [appToAdd, setAppToAdd] = useState<string | null>(null); // Connect apps opened for this one, from "@" in a chat
@@ -163,7 +164,7 @@ export function App() {
     stream.reset();
     if (!selected) return;
     localStorage.setItem("botclaw.selected", selected);
-    loadDetail(selected).catch((e) => setError(e.message));
+    return untilLoaded(() => loadDetail(selected), (e) => setError(e.message));
   }, [selected, loadDetail, loadState]);
 
   // A chat counts as read when it is really in front of you: on screen (not behind Today or a group), in a window that
@@ -212,6 +213,7 @@ export function App() {
     const theme = state.settings.theme ?? "dark", mac = matchMedia("(prefers-color-scheme: dark)");
     const paint = () => { document.documentElement.dataset.theme = (theme === "system" ? mac.matches : theme === "dark") ? "dark" : "light"; };
     paint();
+    try { localStorage.setItem("botclaw.theme", theme); } catch { /* the next start begins in the Mac's own appearance */ } // read in index.html
     if (theme !== "system") return;
     mac.addEventListener("change", paint);
     return () => mac.removeEventListener("change", paint);
