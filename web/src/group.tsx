@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, upload, type Bot, type GroupChat, type Item, type State } from "./api.ts";
-import { Avatar, Icon, Menu, Modal, timeLabel, useAutoGrow, type MenuItem } from "./ui.tsx";
+import { Avatar, Icon, Menu, Modal, messageHint, timeLabel, useAutoGrow, type MenuItem } from "./ui.tsx";
 import { askText, sure } from "./ask-box.tsx";
 import { AttachStrip, JumpDown, useDropFiles, useJump } from "./composer-parts.tsx";
 import { FindBar, uploadName, ItemView, StepGroup, prefilled, takeFiles, useAsked, useFocusItem, typedMention, useStickToBottom, withSteps, withoutTypedMention, type Prefill } from "./chat.tsx";
@@ -110,7 +110,7 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted, fo
       <header>
         <span className="spacer" />
         <h1 className="title-line"><button className="title" title="Rename this chat" onClick={rename}>
-          <span className="stack">{members.slice(0, 4).map((b) => <Avatar key={b.id} bot={b} size={20} />)}</span><span>{group.name}</span>
+          <span className="stack">{members.slice(0, 4).map((b) => <Avatar key={b.id} bot={b} size={20} />)}</span><span dir="auto">{group.name}</span>
         </button></h1>
         <span className="spacer right">
           <button className="pill" onClick={() => setEditing(true)} title="Add or take out Bots">{members.length} Bots</button>
@@ -219,7 +219,7 @@ function GroupComposer({ group, members, input, onError, refresh, onSent }: {
         <div className="composer">
           <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
-          <textarea ref={input} dir="auto" value={draft} rows={1} placeholder={`Message ${group.name}`} spellCheck={document.documentElement.dataset.spell !== "off"}
+          <textarea ref={input} dir="auto" value={draft} rows={1} placeholder={messageHint(group.name)} spellCheck={document.documentElement.dataset.spell !== "off"}
             onChange={(e) => { setDraft(e.target.value); const typed = typedMention(e.target.value.slice(0, e.target.selectionStart)); setMention(typed !== undefined ? { query: typed, index: 0 } : null); }}
             onPaste={(e) => { const pasted = [...e.clipboardData.files]; if (pasted.length) { e.preventDefault(); void addFiles(pasted); } }}
             onKeyDown={(e) => {

@@ -218,6 +218,8 @@ export const Md = memo(function Md({ children, filters, onButton }: {
   return <Markdown remarkPlugins={PLUGINS} components={components}>{markMath(children)}</Markdown>;
 });
 const PLUGINS = [remarkGfm];
+/** The hint in a message box. A long name is cut here, by its own words: the box would cut a Hebrew one at its beginning. */
+export const messageHint = (name: string) => { const c = [...name.trim()]; return `Message \u2068${c.length > 24 ? c.slice(0, 23).join("").trim() + "…" : c.join("")}\u2069`; };
 /** The words inside a piece of parsed Markdown. */
 const wordsIn = (node: any): string => node?.type === "text" ? node.value : (node?.children ?? []).map(wordsIn).join("");
 /** The side a text reads from, by its first letter that has one (as `dir="auto"` does, but for a whole list). */
@@ -229,7 +231,12 @@ function mdComponents(filters: boolean, onButton?: (b: PageButton) => void): Com
     ({ node, ...props }: any) => <Tag dir="auto" {...props} />;
   // A list takes its side from its first words, and its items follow it, so its numbers and bullets sit there too.
   // (`dir="auto"` cannot do this: it skips any child that has a side of its own.)
-  const whole = (Tag: "ul" | "ol" | "blockquote") => ({ node, ...props }: any) => <Tag dir={sideOf(wordsIn(node))} {...props} />;
+  // The side is the one most of its items begin on: a Hebrew list whose first item opens with a file's name stays Hebrew.
+  const side = (node: any) => {
+    const items = (node?.children ?? []).filter((c: any) => c.tagName === "li").map(wordsIn).filter((t: string) => t.trim());
+    return items.length ? (items.filter((t: string) => sideOf(t) === "rtl").length * 2 >= items.length ? "rtl" : "ltr") : sideOf(wordsIn(node));
+  };
+  const whole = (Tag: "ul" | "ol" | "blockquote") => ({ node, ...props }: any) => <Tag dir={side(node)} {...props} />;
   return {
         p: auto("p"), ul: whole("ul"), ol: whole("ol"), blockquote: whole("blockquote"),
         code: ({ node, children, ...props }: any) => typeof children === "string" && isMath(children) ? <MathText code={children} /> : <code {...props}>{children}</code>,

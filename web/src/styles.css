@@ -934,3 +934,26 @@ button:active:not(:disabled) { filter: brightness(0.94); }
 .how > summary { padding: 1px 6px 1px 0; border-radius: 6px; } .how > summary::before { text-align: center; line-height: 1; }
 /* Room for the keyboard's outline, which the scrolling part would cut off at its left edge. */
 .modal.tall .settings-body { padding-left: 4px; margin-left: -4px; }
+
+/* Long names and unbroken words: a name is cut with "…" where it stands beside something, and words in a card break. */
+.chat header .title { min-width: 0; } .chat header .title > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat header .title > .avatar, .chat header .title > .stack, .chat header .spacer.right > * { flex: none; }
+.chat header .spacer.right { flex: 1 0 auto; }
+.today-line > .muted:not(.today-time) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-line > strong { min-width: 40px; }
+.section-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+.palette-list button { grid-template-columns: 24px fit-content(65%) minmax(0, 1fr); } .palette-list button > span:nth-child(2):not(.palette-snippet) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.card, .options button, .filecard { overflow-wrap: anywhere; } .options button > span:last-child { min-width: 0; }
+.filecards.sent, .filecard { max-width: 100%; min-width: 0; } .filecard-name { white-space: nowrap; }
+.filecard-icon { flex: none; }
+.bot-line .bot-name { flex: 0 1 auto; min-width: 45%; } .bot-line .label-chip { flex: 0 1 auto; min-width: 0; } .bot-line .bot-name:has(+ .bot-time) { min-width: 0; }
+.compact .tile { padding-left: 0; padding-right: 0; } .compact .tile-avatar .face { max-width: 100%; }
+.panel-body { overflow-wrap: anywhere; } .file.page { min-width: 0; } .file.page > span:not(.muted) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .file.page > .muted { flex: none; }
+textarea::placeholder { text-overflow: ellipsis; } .composer textarea:placeholder-shown { white-space: nowrap; overflow: hidden; }
+.chat header h1 .title > span:last-child { min-width: 0; }
+@media (max-width: 760px) {
+  .tile { padding-left: 0; padding-right: 0; } .tile-avatar { zoom: .63; }
+}
+@media (max-width: 520px) { .chat header { padding: 10px 8px; gap: 4px; } .chat header .pill { padding: 5px 8px; font-size: 12px; } .chat header .spacer.right { gap: 3px; } }
+.first { overflow-wrap: anywhere; } .first > * { max-width: 100%; min-width: 0; } .first { grid-template-columns: minmax(0, 1fr); }
+.modal { overflow-wrap: anywhere; } .modal label > input:is([type="checkbox"], [type="radio"]) { flex: none; } .modal label > span:not(.label-chip) { min-width: 0; }

@@ -1234,6 +1234,9 @@ starters and Copy on code; **its code is written but has not been built or run y
   choices stay in its menu. A very long email is read from its start only, so one mail cannot hold up the server.
 - The daily check-in takes your own words on what to mention, what to skip and how to sound (Grok Bot 1.10 has this).
   You write them on the Mac, under the Primary Bot's Details; the iPhone keeps them when it changes the time.
+- Long names, unbroken words, long links and big tables stay inside the window at every size: a name is cut with "…" and
+  the buttons beside it stay in reach. A Hebrew or Arabic list keeps its numbers on the right when its first item opens
+  with an English word.
 - What you change in one place shows in the others at once: a Bot made, renamed, pinned or hidden on the iPhone appears so
   in the Mac's window, and the other way round (before, only after the next message).
 - Settings pages say what they are for in a line or two; the rest is under "How it works". Usage shows all seven days,

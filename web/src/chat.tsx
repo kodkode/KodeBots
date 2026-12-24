@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
-import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, behindText, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
+import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, behindText, messageHint, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
 import type { PanelTab } from "./panels.tsx";
 import { useStream } from "./stream.ts";
 import { canSpeak, readAloud, stopReading, useReading } from "./speech.ts";
@@ -729,7 +729,7 @@ export function Chat({ bot, detail, state, panel, setPanel, onError, refresh, fo
       <header>
         <span className="spacer" />
         <h1 className="title-line"><button className="title" onClick={() => setPanel(panel === "details" ? null : "details")} title="Bot details">
-          <Avatar bot={bot} size={22} /><span>{bot.name.trim()}</span>
+          <Avatar bot={bot} size={22} /><span dir="auto">{bot.name.trim()}</span>
         </button></h1>
         <span className="spacer right">
           <button className="pill" disabled={bot.running} onClick={() => api("POST", `/api/bots/${bot.id}/reset`, {}).then(refresh).catch((e) => onError(e.message))} title="Start a fresh conversation; memory carries over">New chat</button>
@@ -957,7 +957,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
         <div className="composer">
           <button className="round" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Icon name="plus" /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
-          <textarea ref={input} dir="auto" value={draft} rows={1} placeholder={`Message ${bot.name.trim()}`} spellCheck={document.documentElement.dataset.spell !== "off"}
+          <textarea ref={input} dir="auto" value={draft} rows={1} placeholder={messageHint(bot.name)} spellCheck={document.documentElement.dataset.spell !== "off"}
             onChange={(e) => onDraft(e.target.value, e.target.selectionStart)}
             onPaste={(e) => { const imgs = [...e.clipboardData.files]; if (imgs.length) { e.preventDefault(); void addFiles(imgs); } }}
             onKeyDown={(e) => {
