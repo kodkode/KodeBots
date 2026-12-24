@@ -217,6 +217,14 @@ const parts: Record<string, (a: string) => Promise<void>> = {
       check(`marking a chat ${what} tells every open app`, await until(async () => /"type":"read"/.test(heard), 3000), heard);
       check(`and the chat is ${what}`, (await detail(a)).bot.unread === (what === "unread"));
     }
+    heard = "";
+    const made = (await call("POST", "/api/bots", { name: "Elsewhere", provider_id: "mock", model: "mock" })).json.id;
+    check("a Bot made in one app is told to the others", await until(async () => /"type":"setup"/.test(heard), 3000), heard);
+    await wait(200); heard = "";
+    for (let n = 0; n < 12; n++) { await call("PATCH", `/api/bots/${made}`, { name: `Elsewhere ${n}` }); await wait(40); }
+    const told = heard.split('"type":"setup"').length - 1;
+    check("a steady row of changes is told as it goes, not once for each", told >= 2 && told < 12, told);
+    await call("DELETE", `/api/bots/${made}`);
     gone.abort();
   },
   "Page history": async (a) => {

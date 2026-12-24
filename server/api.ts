@@ -1111,6 +1111,20 @@ export function findRoute(method: string, pathname: string) {
   return null;
 }
 
+/** Changes to what every open app shows: the Bots and groups, how they are set up, and the settings. */
+const SETUP = new Set(["bots.create", "bots.import", "teams.create", "bots.patch", "bots.delete", "bots.primary", "bots.checkin", "bots.duplicate", "bots.avatar.put",
+  "groups.create", "groups.patch", "groups.delete", "settings.put", "bots.routines.create", "routines.patch", "routines.delete", "pages.put", "pages.delete", "pages.restore",
+  "bots.memory.create", "memory.patch", "memory.delete", "rules.delete", "skills.delete", "bots.connectors.put", "connectors.create", "connectors.delete",
+  "providers.create", "providers.key.put"]);
+let setupSoon: NodeJS.Timeout | undefined;
+/** Runs a route. What it changed is told to every open app, so that a Bot made or renamed on the phone shows on the Mac at once. */
+export async function runRoute(route: NonNullable<ReturnType<typeof findRoute>>, req: http.IncomingMessage, url: URL, who: Caller) {
+  const out = await route.handler(route.match, req, url, who);
+  // Changes close together are told once. The wait is not begun again by the next one, or a steady row of them would never be told.
+  if (SETUP.has(route.name)) setupSoon ??= setTimeout(() => { setupSoon = undefined; bus.emit("event", { botId: "*", type: "setup" }); }, 100);
+  return out;
+}
+
 export function writeAnswer(res: http.ServerResponse, out: unknown) {
   if (out && typeof out === "object" && Buffer.isBuffer((out as Raw).raw)) {
     const r = out as Raw;
@@ -1143,7 +1157,7 @@ export async function servePhone(req: http.IncomingMessage, res: http.ServerResp
     const pathname = url.pathname.slice(2); // "/m/api/x" -> "/api/x"
     const route = findRoute(req.method ?? "GET", pathname);
     if (!route || !PHONE_ALLOW.has(route.name)) throw new HttpError(404, "not found");
-    writeAnswer(res, await route.handler(route.match, req, url, { via: "phone", device }));
+    writeAnswer(res, await runRoute(route, req, url, { via: "phone", device }));
   } catch (e) {
     writeError(res, e);
   }

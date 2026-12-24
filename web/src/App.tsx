@@ -262,6 +262,9 @@ export function App() {
         if (selectedRef.current) loadDetail(selectedRef.current).catch(() => {});
       } else if (e.type === "connectors" || e.type === "read") {
         soon();
+      } else if (e.type === "setup") { // a Bot, group, routine, Page or setting was changed, here or in another app
+        soon(); setTodayTick((t) => t + 1);
+        if (selectedRef.current) loadDetail(selectedRef.current).catch(() => {});
       } else if (e.type === "spending") {
         setNotice(e.kind === "near" ? "Today's spending has reached 80% of your daily cap. See Settings → Usage." : "Today's spending cap is reached: routines and other unattended work stop until tomorrow.");
         if (typeof Notification !== "undefined" && Notification.permission === "granted" && !(document.visibilityState === "visible" && document.hasFocus())) {

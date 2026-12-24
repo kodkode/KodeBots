@@ -146,6 +146,8 @@ function stream(req: http.IncomingMessage, res: http.ServerResponse) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
   res.write(": connected\n\n");
   const onEvent = (e: any) => {
+    // The phone looks at its lists again on "read". An app from before "setup" does so too, told in the word it knows.
+    if (e.type === "setup") e = { botId: "*", type: "read" };
     if (!PHONE_EVENTS.has(e.type)) return;
     res.write(`data: ${JSON.stringify(e.type === "item" && e.item ? { ...e, item: trimForPhone(e.item) } : e)}\n\n`);
   };

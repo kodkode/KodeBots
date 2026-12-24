@@ -14,7 +14,7 @@ import { startScheduler } from "./scheduler.ts";
 import { startWatching } from "./watch.ts";
 import { startBackups } from "./backup.ts";
 import { priceOldUsage } from "./costs.ts";
-import { HttpError, PORT, findRoute, servePhone, writeAnswer, writeError } from "./api.ts";
+import { HttpError, PORT, findRoute, runRoute, servePhone, writeAnswer, writeError } from "./api.ts";
 
 // The web server on this Mac. What the app can do lives in api.ts; this file is the door: who may talk to it,
 // the interface's files, the live event stream, the sign-in callback and webhooks.
@@ -116,7 +116,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== "GET" && !origin) throw new HttpError(403, "missing origin");
     const route = findRoute(req.method ?? "GET", url.pathname);
     if (!route) throw new HttpError(404, "not found");
-    writeAnswer(res, await route.handler(route.match, req, url, { via: "web" }));
+    writeAnswer(res, await runRoute(route, req, url, { via: "web" }));
   } catch (e) {
     writeError(res, e);
   }

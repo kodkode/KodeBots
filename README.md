@@ -1234,6 +1234,8 @@ starters and Copy on code; **its code is written but has not been built or run y
   choices stay in its menu. A very long email is read from its start only, so one mail cannot hold up the server.
 - The daily check-in takes your own words on what to mention, what to skip and how to sound (Grok Bot 1.10 has this).
   You write them on the Mac, under the Primary Bot's Details; the iPhone keeps them when it changes the time.
+- What you change in one place shows in the others at once: a Bot made, renamed, pinned or hidden on the iPhone appears so
+  in the Mac's window, and the other way round (before, only after the next message).
 - Settings pages say what they are for in a line or two; the rest is under "How it works". Usage shows all seven days,
   and Ollama no longer looks as if it needs a key.
 - For everyone who needs it: your messages sit on a shade of the Bot's colour dark enough for white words (4.5:1), and
