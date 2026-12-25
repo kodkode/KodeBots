@@ -4,7 +4,8 @@ import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { readMail } from "./mail-text.ts";
 import { all, get, getKey, setKey } from "./db.ts";
-import { bus, isRunning, stopBot, stopWord, submit } from "./agent.ts";
+import { bus, isRunning, resolveApproval, stopBot, stopWord, submit } from "./agent.ts";
+import { yesOrNo } from "../web/src/yes-no.ts";
 import { heldSince, resumeEverything, stopEverything } from "./scheduler.ts";
 import type { BotRow } from "./tool-types.ts";
 import { authenticated } from "./mail-auth.ts";
@@ -13,7 +14,7 @@ import { authenticated } from "./mail-auth.ts";
 // the user's authority, so the whole design is about who may send one:
 //  - chat apps (Telegram, Slack) are paired with a one-time code shown in this app; only that one chat counts;
 //  - email is accepted only from an allow-listed address that the mailbox provider itself authenticated.
-// Approvals never happen over a channel: the Bot says it is waiting, and the card is answered in the app.
+// Nothing is ever allowed over a channel: the Bot says it is waiting, and the card is answered in the app. It can be refused.
 // Bots reply only to the paired chat or address.
 
 type Telegram = { token: string; chatId?: number; botId?: string; enabled: boolean };
@@ -84,7 +85,7 @@ function tryPair(kind: "telegram" | "slack", text: string): boolean {
 const waiting = new Map<string, (text: string) => Promise<unknown>>(); // botId -> how to reach the user while it works
 bus.on("event", (e: any) => {
   if (e.type === "item" && (e.item.kind === "approval" || e.item.kind === "secure_form") && e.item.data.status === "pending") {
-    void waiting.get(e.botId)?.(`I need your OK in the KodeBots app to continue (${e.item.data.title ?? "sign in to " + e.item.data.site}).`).catch(() => {});
+    void waiting.get(e.botId)?.(`I need your OK in the KodeBots app to continue (${e.item.data.title ?? "sign in to " + e.item.data.site}).${e.item.kind === "approval" ? " To refuse, reply “no” here." : ""}`).catch(() => {});
   }
 });
 
@@ -114,6 +115,15 @@ async function deliver(via: string, raw: string, fallbackBot: string | undefined
   if (stop === "everything") { stopEverything(); changed(); await reply("Everything is stopped. No routine starts until you send “resume”, or press Resume in the app."); return; }
   if (stop && isRunning(bot.id)) { stopBot(bot.id); await reply(`${bot.name.trim()} is stopped. To stop all your Bots and their routines, send “stop everything”.`); return; }
   if (heldSince() && /^\/?resume[.!]*$/i.test(text.trim())) { resumeEverything(); changed(); await reply("Resumed. Routines run again from their next time on."); return; }
+  // A Bot waiting for your OK reads nothing until it has it, so a "yes" would wait in line behind its own question. From
+  // here a card can be refused, never allowed: whoever holds your Telegram or Slack could otherwise allow anything.
+  const cards = all<{ id: string; data: string }>("SELECT id, data FROM items WHERE bot_id = ? AND kind IN ('approval', 'secure_form') AND json_extract(data, '$.status') = 'pending'", bot.id);
+  if (cards.length) {
+    const name = bot.name.trim(), said = yesOrNo(text, false);
+    if (said === "no" && cards.length === 1 && resolveApproval(cards[0].id, "deny") === "ok") { await reply(`Refused: ${JSON.parse(cards[0].data).title ?? "what it asked"}. ${name} carries on without it.`); return; }
+    if (said) { await reply(`${name} is still waiting. ${said === "yes" ? "To be safe, that can only be allowed" : "That has to be answered"} in the KodeBots app, on your Mac or iPhone.`); return; }
+    await reply(`${name} reads this once you have answered its question in the KodeBots app.`);
+  }
   waiting.set(bot.id, reply);
   try {
     const res = await submit(bot.id, { text, origin: "chat", via });
