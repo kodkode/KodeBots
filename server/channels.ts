@@ -169,6 +169,7 @@ async function telegramLoop(run: number) {
     if (!cfg?.enabled || !cfg.token) break;
     try {
       const updates = await call(cfg.token, "getUpdates", { offset, timeout: s.works ? 25 : 0, allowed_updates: ["message"] });
+      if (run !== tgRun) break; // the settings changed while this was waiting: the new round fetches these messages itself
       s.error = ""; s.works = true;
       for (const u of updates) {
         offset = u.update_id + 1;
@@ -202,12 +203,13 @@ function slackSays(data: { error?: string; needed?: string }, token: string, sta
 
 // --- Slack: Socket Mode, an outbound connection, so no public address is needed --------------
 
+const SLACK = process.env.BOTCLAW_SLACK_API ?? "https://slack.com/api";
 let slackRun = 0;
 const channelNames = new Map<string, string>();   // Slack channel ID -> name, for routines that name a channel
 async function slackLoop(run: number) {
   const s = state.slack;
   const api = async (token: string, method: string, body?: unknown) => {
-    const res = await fetch(`https://slack.com/api/${method}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30_000) });
+    const res = await fetch(`${SLACK}/${method}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30_000) });
     const data = await res.json().catch(() => ({})) as any;
     if (!data.ok) throw new Error(slackSays(data, token, res.status));
     return data;
@@ -220,10 +222,11 @@ async function slackLoop(run: number) {
       // The bot token is used only for replies: without this look, a wrong one would show when the first reply is lost.
       await api(cfg.botToken, "auth.test");
       const { url } = await api(cfg.appToken, "apps.connections.open");
+      let opened = false;
       await new Promise<void>((resolve) => {
         const ws = new WebSocket(url);
         const stop = setInterval(() => { if (run !== slackRun) ws.close(); }, 2000);
-        ws.onopen = () => { s.error = ""; s.works = true; };
+        ws.onopen = () => { opened = true; if (run === slackRun) { s.error = ""; s.works = true; } };
         ws.onclose = () => { clearInterval(stop); resolve(); };
         ws.onerror = () => ws.close();
         ws.onmessage = (ev) => {
@@ -259,6 +262,8 @@ async function slackLoop(run: number) {
           void deliver("Slack", e.text, cur.botId, reply).then(() => sent("slack"), (err) => sent("slack", "Slack", err));
         };
       });
+      // Said, and waited after: without this it would ask Slack for one connection after another without a pause.
+      if (!opened) throw new Error("Slack takes the tokens, but the live connection to it does not open. A firewall or VPN may block it. KodeBots keeps trying.");
     } catch (e: any) {
       if (run !== slackRun) break;
       s.error = trouble("Slack", e);
@@ -320,6 +325,7 @@ async function emailLoop(run: number) {
         }
       } finally { lock.release(); }
       await client.logout();
+      if (run !== mailRun) break;
       s.error = ""; s.works = true;
     } catch (e: any) {
       if (run !== mailRun) break;
