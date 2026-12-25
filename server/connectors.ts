@@ -277,7 +277,7 @@ export const onlyReads = (botId: string, connector: string) => !!get("SELECT 1 F
  *  whether a tool only reads is taken at its worst. */
 export async function refusal(botId: string, c: ConnectorRow, tool: string): Promise<string> {
   if (!onlyReads(botId, c.id) || (await readsOnly(c, tool)) === true) return "";
-  return `This Bot may only read in ${c.name}, and ${c.name} does not say that ${tool} only reads. Nothing was called. The user can change this in the Bot's Details, under Connected apps.`;
+  return `This Bot may only read in ${c.name}, and ${c.name} does not say that ${tool} only reads. Nothing was called. This is set in the Bot's Details, under Connected apps.`;
 }
 
 export async function removeConnector(id: string) {

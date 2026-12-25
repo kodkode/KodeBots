@@ -769,7 +769,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       throw new HttpError(409, known ? `${known.name} isn't switched on for ${name}.` : `${held.connector} isn't connected.`);
     }
     const no = await refusal(bot.id, app, held.tool);
-    if (no) throw new HttpError(409, no.replace("This Bot", name).replace("the Bot's", "its").replace("The user", "You"));
+    if (no) throw new HttpError(409, no.replace("This Bot", name).replace("the Bot's", "its"));
     const key = `${m[1]}\n${wanted}`;
     if (pressing.has(key)) throw new HttpError(409, "That button is already running.");
     pressing.add(key);
