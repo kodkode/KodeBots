@@ -813,7 +813,7 @@ button.as-text { border: 0; background: none; padding: 0; text-align: left; font
 
 /* Trying a failed run again, and carrying on after a stop. */
 .again { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 13px; color: var(--text); }
-.error-msg .again { display: flex; width: fit-content; margin-top: 8px; }
+.error-ways { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .error-msg .again { display: flex; width: fit-content; }
 .divider.stopped { display: flex; align-items: center; justify-content: center; gap: 10px; }
 
 /* Back to the newest message. */

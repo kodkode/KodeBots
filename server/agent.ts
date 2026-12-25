@@ -11,8 +11,9 @@ import { DENIED, EXPIRED, SAVED, type ApprovalRequest, type Ctx, type Decision }
 import { TOOLS, TOOL_SPECS, type BotRow } from "./tools.ts";
 import { NOT_HERE } from "./phone-tools.ts";
 import { workspaceRoot } from "./sandbox.ts";
-import { anthropicAdapter, describeAnthropicError } from "./providers/anthropic.ts";
-import { openaiCompatAdapter, describeOpenAIError } from "./providers/openai-compat.ts";
+import { anthropicAdapter } from "./providers/anthropic.ts";
+import { openaiCompatAdapter } from "./providers/openai-compat.ts";
+import { describeProblem } from "./providers/problem.ts";
 import { mockAdapter } from "./providers/mock.ts";
 import type { ImageInput, ProviderAdapter, ProviderRow, ToolCall, ToolResult } from "./providers/types.ts";
 import { team } from "./team-tools.ts";
@@ -576,8 +577,8 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
   // An error your own message or a scheduled routine ended in can be tried again, and a run of yours that you stopped
   // can be continued (see takeRetry). Work that came from outside, or from another Bot, is theirs to send again.
   const mine = () => (!group && origin === "chat" && asked ? { retry: true, about: asked, told } : {});
-  const failed = (text: string) => addItem(botId, convId, "error", {
-    text, ...mine(), ...(!group && origin === "routine" && job.routineId ? { retry: true, routineId: job.routineId } : {}),
+  const failed = (text: string, fix?: string) => addItem(botId, convId, "error", {
+    text, ...(fix ? { fix } : {}), ...mine(), ...(!group && origin === "routine" && job.routineId ? { retry: true, routineId: job.routineId } : {}),
   });
 
   try {
@@ -734,8 +735,10 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
       addItem(botId, convId, "divider", { text: "Stopped.", ...mine() });
       result.status = "stopped";
     } else {
-      const message = describeAnthropicError(err) ?? describeOpenAIError(err) ?? (err instanceof Error ? err.message : String(err));
-      failed(message);
+      const provider = get<ProviderRow>("SELECT * FROM providers WHERE id = ?", bot.provider_id);
+      const problem = provider && describeProblem(err, { ...provider, hasKey: !!getKey(provider.id) }, bot.model);
+      const message = problem?.text ?? (err instanceof Error ? err.message : String(err));
+      failed(message, problem?.fix);
       result = { status: "error", text: message };
     }
   } finally {

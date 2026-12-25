@@ -524,6 +524,11 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
   // A stand-in for a provider's own service: it knows one key, or takes any, or cannot say.
   const stand = http.createServer((req, res) => {
     const key = String(req.headers.authorization ?? "").replace("Bearer ", ""), kind = String(req.url).split("/")[1];
+    // Asked to answer a message, it always fails, each address in its own way.
+    if (req.method === "POST") {
+      const [status, error] = ({ strict: [401, { message: "wrong key" }], open: [429, { message: "You exceeded your current quota.", code: "insufficient_quota" }], none: [404, { message: "no such model" }] } as Record<string, [number, object]>)[kind];
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error })); return;
+    }
     const [code, body] = kind === "open" || (kind === "strict" && key === "good") ? [200, { object: "list", data: [] }] : kind === "strict" ? [401, { error: { message: "wrong key" } }] : [404, { error: { message: "no such page" } }];
     res.writeHead(code as number, { "content-type": "application/json" }).end(JSON.stringify(body));
   });
@@ -542,6 +547,17 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
     await call("PATCH", `/api/bots/${bot}`, { provider_id: strict, model: "m" });
     const used = await call("DELETE", `/api/providers/${strict}`);
     check("a provider a Bot uses stays, and the Bot is named", used.status === 409 && /Behaviour check provider/.test(used.json.error) && !!(await listed(strict)), used.json);
+    const told = async (id: string) => {
+      await call("PATCH", `/api/bots/${bot}`, { provider_id: id, model: "m-9" }); await say(bot, `hello ${id}`);
+      await until(async () => (await items(bot)).pop()?.kind === "error"); await idle(bot); return (await items(bot)).pop()?.data ?? {};
+    };
+    const [key, empty, model] = [await told(strict), await told(open), await told(none)];
+    check("a refused key is told in plain words, with the way to it", /^Check strict does not accept the saved key/.test(key.text) && key.fix === "keys" && key.retry === true, key);
+    check("an account with no credit is told as that, not as too many messages", /no credit left/.test(empty.text) && !empty.fix, empty);
+    check("a model the provider does not have is named", /does not have the model “m-9”/.test(model.text), model);
+    check("the raw answer is never shown", ![key, empty, model].some((d) => /[{}]|API error/.test(d.text)), [key, empty, model]);
+    await call("PUT", `/api/providers/${strict}/key`, { key: "" });
+    check("no key at all is told as that", /^There is no key for Check strict yet/.test((await told(strict)).text), (await items(bot)).pop());
     await call("PATCH", `/api/bots/${bot}`, { provider_id: b.provider_id, model: b.model });
     check("one you added can be removed", (await call("DELETE", `/api/providers/${strict}`)).status === 200 && !(await listed(strict)));
     check("one the app comes with cannot", (await call("DELETE", "/api/providers/openai")).status === 400 && !!(await listed("openai")));

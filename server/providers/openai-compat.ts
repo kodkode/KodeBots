@@ -96,11 +96,3 @@ export function openaiCompatAdapter(baseURL: string, apiKey: string | undefined)
     },
   };
 }
-
-export function describeOpenAIError(err: unknown): string | undefined {
-  if (err instanceof OpenAI.AuthenticationError) return "The provider rejected the API key. Check it under Models & keys.";
-  if (err instanceof OpenAI.RateLimitError) return "Provider rate limit reached. Try again shortly.";
-  if (err instanceof OpenAI.NotFoundError) return `Provider returned 404: ${err.message}. Check the model name and base URL.`;
-  if (err instanceof OpenAI.APIConnectionError) return "Could not reach the provider. Check the base URL and that the service is running.";
-  if (err instanceof OpenAI.APIError) return `Provider error ${err.status ?? ""}: ${err.message}`;
-}

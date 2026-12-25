@@ -107,12 +107,3 @@ export function anthropicAdapter(apiKey: string | undefined): ProviderAdapter {
     },
   };
 }
-
-export function describeAnthropicError(err: unknown): string | undefined {
-  if (err instanceof Anthropic.AuthenticationError) return "Claude rejected the API key. Check it under Models & keys.";
-  if (err instanceof Anthropic.RateLimitError) return "Claude rate limit reached. Try again shortly.";
-  if (err instanceof Anthropic.APIError) return `Claude API error ${err.status ?? ""}: ${err.message}`;
-  if (err instanceof Anthropic.AnthropicError && /api.?key|auth/i.test(err.message)) {
-    return "No Claude API key found. Add one under Models & keys.";
-  }
-}

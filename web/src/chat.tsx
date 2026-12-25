@@ -411,7 +411,11 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply, retry 
     case "divider":
       return retry ? <div className="divider stopped">{d.text} <TryAgain item={item} word="Continue" onError={onError} /></div> : <div className="divider">{d.text}</div>;
     case "error":
-      return <div className="msg bot error-msg" data-item={item.id}><div dir="auto">{d.text}</div>{retry && <TryAgain item={item} word={/^Stopped after/.test(d.text) ? "Continue" : "Try again"} onError={onError} />}</div>;
+      return <div className="msg bot error-msg" data-item={item.id}><div dir="auto">{d.text}</div>{(retry || d.fix === "keys") && <div className="error-ways">
+        {retry && <TryAgain item={item} word={/^Stopped after/.test(d.text) ? "Continue" : "Try again"} onError={onError} />}
+        {/* Keys are kept on the Mac and can only be put in there. */}
+        {d.fix === "keys" && !door.limited && <button className="again" onClick={ask.keys}>Models &amp; keys</button>}
+      </div>}</div>;
     default:
       return null;
   }
