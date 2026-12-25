@@ -1,3 +1,4 @@
+import { checkKey } from "./providers/key-check.ts";
 import { forgetAllPages, forgetPages, seenShot } from "./seen.ts";
 import zlib from "node:zlib";
 import http from "node:http";
@@ -5,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { randomBytes } from "node:crypto";
-import { DATA_DIR, WORKSPACE, all, db, get, getKey, getSetting, run, setKey, setSetting, tokensToday, uid } from "./db.ts";
+import { DATA_DIR, OWN_PROVIDERS, WORKSPACE, all, db, get, getKey, getSetting, run, setKey, setSetting, tokensToday, uid } from "./db.ts";
 import { libraryOf, pinInLibrary } from "./library.ts";
 import { capDollars, customPriced, spentToday } from "./costs.ts";
 import { TEAMS, TEMPLATES } from "./templates.ts";
@@ -285,7 +286,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     teams: TEAMS,
     settings: settingsOut(),
     held: heldSince(), // since when everything is stopped; 0 when it is not
-    providers: all("SELECT * FROM providers ORDER BY rowid").map((p) => ({ ...p, hasKey: !!getKey(p.id) })),
+    providers: all("SELECT * FROM providers ORDER BY rowid").map((p) => ({ ...p, hasKey: !!getKey(p.id), added: !OWN_PROVIDERS.has(p.id) })),
     skills: all("SELECT * FROM skills ORDER BY name"),
     // A phone learns that a connector exists, whether it is connected and which Bots may use it: not its command, address or sign-in link.
     connectors: all<ConnectorRow>("SELECT * FROM connectors ORDER BY name").map((c) => who.via === "phone"
@@ -984,8 +985,22 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
   // Keys go in, never out: the UI only learns whether one is set.
   ["providers.key.put", "PUT", /^\/api\/providers\/([\w-]+)\/key$/, async (m, req) => {
     const { key } = parse(z.object({ key: z.string().max(500) }), await body(req));
-    if (!get("SELECT 1 FROM providers WHERE id = ?", m[1])) throw new HttpError(404, "no such provider");
+    const provider = get<{ name: string; kind: string; base_url: string | null }>("SELECT name, kind, base_url FROM providers WHERE id = ?", m[1]);
+    if (!provider) throw new HttpError(404, "no such provider");
+    // A mistyped key is told here, beside the box it was pasted in, and not by a Bot's first failed answer. An older key stays.
+    const answer = key.trim() ? await checkKey(provider, key.trim()) : "unknown";
+    if (answer === "refused") throw new HttpError(400, `${provider.name} does not accept this key, so it was not saved. ${getKey(m[1]) ? "The one before it stays." : "Copy it again, whole."}`);
     setKey(m[1], key.trim());
+    return { checked: answer === "works" };
+  }],
+  // One you added yourself, with a mistyped address perhaps. The ones the app comes with stay; they do nothing without a key.
+  ["providers.delete", "DELETE", /^\/api\/providers\/([\w-]+)$/, async (m) => {
+    if (!get("SELECT 1 FROM providers WHERE id = ?", m[1])) throw new HttpError(404, "no such provider");
+    if (OWN_PROVIDERS.has(m[1])) throw new HttpError(400, "This provider comes with the app. Remove its key instead.");
+    const users = all<{ name: string }>("SELECT name FROM bots WHERE provider_id = ?", m[1]).map((b) => b.name.trim());
+    if (users.length) throw new HttpError(409, `${users.slice(0, 3).join(", ")}${users.length > 3 ? ` and ${users.length - 3} more` : ""} ${users.length === 1 ? "uses" : "use"} this provider. Choose another model there first.`);
+    setKey(m[1], "");
+    run("DELETE FROM providers WHERE id = ?", m[1]);
     return {};
   }],
 
@@ -1157,7 +1172,7 @@ export function findRoute(method: string, pathname: string) {
 const SETUP = new Set(["bots.create", "bots.import", "teams.create", "bots.patch", "bots.delete", "bots.primary", "bots.checkin", "bots.duplicate", "bots.avatar.put",
   "groups.create", "groups.patch", "groups.delete", "settings.put", "bots.routines.create", "routines.patch", "routines.delete", "pages.put", "pages.delete", "pages.restore",
   "bots.memory.create", "memory.patch", "memory.delete", "rules.delete", "skills.delete", "bots.connectors.put", "bots.connectors.reads", "connectors.create", "connectors.delete",
-  "providers.create", "providers.key.put"]);
+  "providers.create", "providers.key.put", "providers.delete"]);
 let setupSoon: NodeJS.Timeout | undefined;
 function held() { bus.emit("event", { botId: "*", type: "setup" }); }
 /** Runs a route. What it changed is told to every open app, so that a Bot made or renamed on the phone shows on the Mac at once. */

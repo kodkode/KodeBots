@@ -713,6 +713,26 @@ function Keys({ state, refresh }: { state: State; refresh: () => Promise<void> }
   const [custom, setCustom] = useState({ name: "", base_url: "" });
   const [err, setErr] = useState("");
   const guard = (p: Promise<unknown>) => p.then(refresh).catch((e) => setErr(e.message));
+  // The provider is asked about a key before it is saved: what it says stands under the box the key was pasted in.
+  const [asking, setAsking] = useState("");
+  const [said, setSaid] = useState<{ id: string; text: string; bad?: boolean } | null>(null);
+  const save = async (p: State["providers"][number]) => {
+    const key = keys[p.id]?.trim();
+    if (!key || asking) return;
+    setAsking(p.id); setSaid(null);
+    try {
+      const { checked } = await api("PUT", `/api/providers/${p.id}/key`, { key });
+      setKeys((k) => ({ ...k, [p.id]: "" }));
+      setSaid({ id: p.id, text: checked ? `Saved. ${p.name} accepts this key.` : "Saved, but not checked: the first message will show whether it works." });
+      await refresh();
+    } catch (e: any) { setSaid({ id: p.id, text: e.message, bad: true }); }
+    setAsking("");
+  };
+  const removeProvider = async (p: State["providers"][number]) => {
+    setSaid(null);
+    if (!await sure(`Remove “${p.name}”?`, { text: p.hasKey ? "Its address and its key go." : "Its address goes.", yes: "Remove", danger: true })) return;
+    await api("DELETE", `/api/providers/${p.id}`).then(refresh).catch((e) => setSaid({ id: p.id, text: e.message, bad: true }));
+  };
   return (
     <section>
       <h3>Models &amp; keys</h3>
@@ -721,9 +741,11 @@ function Keys({ state, refresh }: { state: State; refresh: () => Promise<void> }
         <div className="provider" key={p.id}>
           <div><strong>{p.name}</strong><div className="muted small clamp1">{p.base_url ?? "Official Claude API"}</div></div>
           <span className={"pill" + (p.hasKey ? " ok" : "")}>{p.hasKey ? "Key saved" : p.id === "ollama" ? "No key needed" : "No key"}</span>
-          <input type="password" autoComplete="off" placeholder={p.hasKey ? "Replace key" : p.id === "ollama" ? "Only if yours has one" : "Paste API key"} value={keys[p.id] ?? ""} onChange={(e) => setKeys({ ...keys, [p.id]: e.target.value })} aria-label={`API key for ${p.name}`} />
-          <button disabled={!keys[p.id]} onClick={() => guard(api("PUT", `/api/providers/${p.id}/key`, { key: keys[p.id] })).then(() => setKeys({ ...keys, [p.id]: "" }))}>Save</button>
-          {p.hasKey ? <button onClick={() => guard(api("PUT", `/api/providers/${p.id}/key`, { key: "" }))}>Remove</button> : <span />}
+          <input type="password" autoComplete="off" placeholder={p.hasKey ? "Replace key" : p.id === "ollama" ? "Only if yours has one" : "Paste API key"} value={keys[p.id] ?? ""} onChange={(e) => setKeys({ ...keys, [p.id]: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") void save(p); }} aria-label={`API key for ${p.name}`} />
+          <button disabled={!keys[p.id]?.trim() || !!asking} onClick={() => void save(p)}>{asking === p.id ? "Checking…" : "Save"}</button>
+          {p.added ? <button aria-label={`Remove ${p.name}`} onClick={() => void removeProvider(p)}>Remove</button>
+            : p.hasKey ? <button aria-label={`Remove the key for ${p.name}`} onClick={() => { setSaid(null); void guard(api("PUT", `/api/providers/${p.id}/key`, { key: "" })); }}>Remove</button> : <span />}
+          {said?.id === p.id && <p className={"small provider-said " + (said.bad ? "error" : "muted")} role="status">{said.text}</p>}
         </div>
       ))}
       <PictureModel hasKey={!!state.providers.find((p) => p.id === "openrouter")?.hasKey} />

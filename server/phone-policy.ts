@@ -63,6 +63,7 @@ export const PHONE_ALLOW = new Set([
 const MAC_ONLY: Record<string, string> = {
   "providers.create": "a new provider address would send conversations and a key to whatever host it names",
   "providers.key.put": "model keys",
+  "providers.delete": "goes with adding one, and takes its key along",
   "images.get": "which image model makes pictures is chosen on the Mac, with the model keys",
   "images.put": "which image model makes pictures is chosen on the Mac, with the model keys",
   "vault.list": "saved logins", "vault.create": "saved logins", "vault.patch": "saved logins", "vault.delete": "saved logins",

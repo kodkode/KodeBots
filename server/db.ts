@@ -159,6 +159,8 @@ const seed: [string, string, string, string | null][] = [
   ["ollama", "Ollama (local)", "openai-compat", "http://localhost:11434/v1"],
   ["mock", "Mock (no key, for testing)", "mock", null],
 ];
+/** The providers the app comes with. */
+export const OWN_PROVIDERS = new Set(seed.map((row) => row[0]));
 for (const row of seed) {
   db.prepare("INSERT OR IGNORE INTO providers (id, name, kind, base_url) VALUES (?, ?, ?, ?)").run(...row);
 }

@@ -519,6 +519,34 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
   } finally { await call("PUT", "/api/settings", { rollover_tokens: old }); await call("DELETE", `/api/groups/${g}`); await call("DELETE", `/api/bots/${b}`); }
   await call("DELETE", `/api/bots/${a}`);
 }
+{
+  console.log("-- model keys and providers");
+  // A stand-in for a provider's own service: it knows one key, or takes any, or cannot say.
+  const stand = http.createServer((req, res) => {
+    const key = String(req.headers.authorization ?? "").replace("Bearer ", ""), kind = String(req.url).split("/")[1];
+    const [code, body] = kind === "open" || (kind === "strict" && key === "good") ? [200, { object: "list", data: [] }] : kind === "strict" ? [401, { error: { message: "wrong key" } }] : [404, { error: { message: "no such page" } }];
+    res.writeHead(code as number, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  await new Promise<void>((done) => stand.listen(0, "127.0.0.1", done));
+  const at = `http://127.0.0.1:${(stand.address() as { port: number }).port}`;
+  const add = async (kind: string) => (await call("POST", "/api/providers", { name: `Check ${kind}`, base_url: `${at}/${kind}/v1` })).json.id as string;
+  const put = (id: string, key: string) => call("PUT", `/api/providers/${id}/key`, { key }), listed = async (id: string) => (await call("GET", "/api/state")).json.providers.find((p: any) => p.id === id);
+  const [strict, open, none] = [await add("strict"), await add("open"), await add("none")], bot = await mk("Behaviour check provider");
+  try {
+    const wrong = await put(strict, "bad");
+    check("a key its provider refuses is not saved, and said so", wrong.status === 400 && !(await listed(strict)).hasKey, wrong.json);
+    check("one it takes is saved", (await put(strict, "good")).json.checked === true && (await listed(strict)).hasKey);
+    check("a wrong key does not push out the one before it", (await put(strict, "bad")).status === 400 && (await listed(strict)).hasKey);
+    check("a provider that takes any key, or cannot be asked, does not count as a check", (await put(open, "any")).json.checked === false && (await put(none, "any")).json.checked === false && (await listed(none)).hasKey);
+    const b = (await detail(bot)).bot;
+    await call("PATCH", `/api/bots/${bot}`, { provider_id: strict, model: "m" });
+    const used = await call("DELETE", `/api/providers/${strict}`);
+    check("a provider a Bot uses stays, and the Bot is named", used.status === 409 && /Behaviour check provider/.test(used.json.error) && !!(await listed(strict)), used.json);
+    await call("PATCH", `/api/bots/${bot}`, { provider_id: b.provider_id, model: b.model });
+    check("one you added can be removed", (await call("DELETE", `/api/providers/${strict}`)).status === 200 && !(await listed(strict)));
+    check("one the app comes with cannot", (await call("DELETE", "/api/providers/openai")).status === 400 && !!(await listed("openai")));
+  } finally { stand.close(); await call("DELETE", `/api/bots/${bot}`); for (const id of [strict, open, none]) await call("DELETE", `/api/providers/${id}`); }
+}
 // Alone and last: this one stops every Bot there is.
 {
   console.log("-- stopping everything");

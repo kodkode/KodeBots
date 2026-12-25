@@ -4,7 +4,7 @@ export type Bot = {
   is_primary: number; notifications: number; auto_review: number; label: string; timezone: string; read_at?: number;
   running: boolean; queued: number; /** Of those, the ones not shown in the chat as a waiting message. */ queuedOther: number; attention: boolean; unread: boolean; preview: string; lastTs: number;
 };
-export type Provider = { id: string; name: string; kind: string; base_url: string | null; hasKey: boolean };
+export type Provider = { id: string; name: string; kind: string; base_url: string | null; hasKey: boolean; /** One the person added, which can be removed. */ added: boolean };
 export type Skill = { id: string; name: string; description: string; body: string };
 export type Item = { id: string; bot_id: string; ts: number; kind: string; data: any; group_id: string };
 export type Routine = {

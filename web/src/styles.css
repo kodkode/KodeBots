@@ -993,3 +993,6 @@ a.button.primary { background: var(--solid); border-color: var(--solid); color: 
 .only-reads { margin: 6px 0 2px; font-size: 13px; } .only-reads label { display: flex; gap: 7px; align-items: flex-start; cursor: pointer; } .only-reads input { flex: none; margin: 2px 0 0; } .only-reads p { margin: 3px 0 0 20px; }
 /* What Return does when a plain yes or no was typed at a waiting card. */
 .typed-answer { margin: 0 0 6px 14px; font-size: 13px; color: var(--muted); }
+.provider-said { grid-column: 1 / -1; margin: 0; }
+/* The narrow sidebar has room for faces only. */
+@media (max-width: 760px) { .no-bots { display: none; } .provider > .pill { justify-self: start; } }

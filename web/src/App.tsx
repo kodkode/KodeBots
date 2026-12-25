@@ -618,7 +618,7 @@ export function App() {
               {s.bots.map(row)}
             </div>
           ))}
-          {state.bots.length === 0 && <p className="muted small pad">No Bots yet.</p>}
+          {state.bots.length === 0 && <p className="muted small pad no-bots">No Bots yet.</p>}
           {groups.hidden.length > 0 && (
             <div className="section" {...zone("hidden")}>
               <button className="section-name as-button" onClick={() => setShowHidden((v) => !v)}>Hidden Bots ({groups.hidden.length})</button>

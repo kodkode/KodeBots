@@ -1264,6 +1264,9 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
   it, and any other message with the fact that it waits. Before, such a reply went in line behind the card without a word.
 - **A Bot that waits for you in a group chat says so**, with a button to the card in its own chat; before, the group said it was
   "working". The sidebar reads "Needs your OK" for it and for its group. In the Mac window only so far.
+- **A model key is checked when you save it**: the provider is asked, without running a model. A key it refuses is not saved, and
+  the one before it stays; if the provider cannot be asked, the key is saved and the app says it was not checked. A provider you
+  added yourself can be removed again, unless a Bot uses it.
 - **Stop everything**, on Today, in the search box, on the iPhone and through Siri ("Stop my Bots in KodeBots"): every Bot stops now, and no routine, watch, webhook, email
   or Slack trigger starts until you press Resume, also after a restart. What came due meanwhile is noted as skipped and waits for its
   next time; a one-time routine says in the chat that it did not run. You can still write to a Bot or run a routine by hand.
