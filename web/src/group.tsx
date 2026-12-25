@@ -85,8 +85,8 @@ const GroupTranscript = memo(function GroupTranscript({ items, members, byId, on
   );
 });
 
-export function GroupView({ group, items, state, onError, refresh, onDeleted, focus, onFocused }: {
-  group: GroupChat; items: Item[]; state: State; onError: (m: string) => void; refresh: () => Promise<void>; onDeleted: () => void;
+export function GroupView({ group, items, state, onError, refresh, onDeleted, openBot, focus, onFocused }: {
+  group: GroupChat; items: Item[]; state: State; onError: (m: string) => void; refresh: () => Promise<void>; onDeleted: () => void; openBot: (id: string) => void;
   focus?: string | null; onFocused?: () => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -102,7 +102,7 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted, fo
   useAsked("find", () => setFinding(true));
   useAsked("members", () => setEditing(true));
   const jump = useJump(scroller, stick, items);
-  const working = members.filter((b) => b.running);
+  const working = members.filter((b) => b.running), asking = working.filter((b) => b.attention), busy = working.filter((b) => !b.attention);
   const rename = () => void askText("Rename this chat", { value: group.name, yes: "Rename" }).then((name) => { if (name?.trim() && name.trim() !== group.name) void api("PATCH", `/api/groups/${group.id}`, { name: name.trim().slice(0, 60) }).then(refresh).catch((e) => onError(e.message)); });
   const remove = () => void sure(`Delete “${group.name}”?`, { text: "The group and its conversation go. The Bots themselves stay.", yes: "Delete", danger: true }).then((ok) => { if (ok) void api("DELETE", `/api/groups/${group.id}`).then(onDeleted).catch((e) => onError(e.message)); });
 
@@ -130,7 +130,9 @@ export function GroupView({ group, items, state, onError, refresh, onDeleted, fo
             </div>
           )}
           <GroupTranscript items={items} members={members} byId={byId} onError={onError} />
-          {working.length > 0 && <div className="activity"><span className="stack">{working.map((b) => <span className="bob" key={b.id}><Avatar bot={b} size={20} /></span>)}</span><span>{working.map((b) => b.name.trim()).join(", ")} working</span></div>}
+          {/* A Bot that waits for you is not working: nothing goes on until its card, in its own chat, is answered. */}
+          {asking.map((b) => <div className="activity" role="status" key={b.id}><Avatar bot={b} size={20} /><span>{b.name.trim()} is waiting for your OK.</span><button className="pill" onClick={() => openBot(b.id)}>Open its chat</button></div>)}
+          {busy.length > 0 && <div className="activity"><span className="stack">{busy.map((b) => <span className="bob" key={b.id}><Avatar bot={b} size={20} /></span>)}</span><span>{busy.map((b) => b.name.trim()).join(", ")} busy</span></div>}
         </div>
       </div>
       <JumpDown jump={jump} />

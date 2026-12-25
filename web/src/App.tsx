@@ -465,6 +465,7 @@ export function App() {
     order: () => [...groups.pinned.map((b) => `b:${b.id}`), ...state.groups.map((g) => `g:${g.id}`), ...groups.loose.map((b) => `b:${b.id}`), ...groups.sections.flatMap((x) => x.bots.map((b) => `b:${b.id}`))],
   };
   const waitingCount = state.bots.filter((b) => b.attention).length;
+  const asks = (g: { memberIds: string[] }) => state.bots.some((b) => b.running && b.attention && g.memberIds.includes(b.id));
   const act = (p: Promise<unknown>) => p.then(refresh).catch((e) => setError(e.message));
   const patch = (b: Bot, body: Record<string, unknown>) => act(api("PATCH", `/api/bots/${b.id}`, body));
 
@@ -560,7 +561,7 @@ export function App() {
           {b.label && <span className="label-chip">{b.label}</span>}
           <span className="bot-time">{mark(b) ?? shortTime(b.lastTs)}</span>
         </span>
-        <span className="bot-preview" dir="auto">{b.running ? "Working…" : b.preview || "No messages yet"}</span>
+        <span className="bot-preview" dir="auto">{b.attention ? "Needs your OK" : b.running ? "Working…" : b.preview || "No messages yet"}</span>
       </span>
     </button>
   );
@@ -598,7 +599,7 @@ export function App() {
                   <span className="stack two">{g.memberIds.slice(0, 2).map((id) => { const b = state.bots.find((x) => x.id === id); return b ? <Avatar key={id} bot={b} size={20} /> : null; })}</span>
                   <span className="bot-text">
                     <span className="bot-line"><span className="bot-name" dir="auto">{g.name}</span><span className="bot-time">{g.unread && (g.id !== groupId || (g.read_at ?? 0) < 0) ? <span className="dot unread" /> : shortTime(g.lastTs)}</span></span>
-                    <span className="bot-preview" dir="auto">{g.running ? "Working…" : g.preview || `${g.memberIds.length} Bots`}</span>
+                    <span className="bot-preview" dir="auto">{g.running ? (asks(g) ? "Needs your OK" : "Working…") : g.preview || `${g.memberIds.length} Bots`}</span>
                   </span>
                 </button>
               ))}
@@ -637,7 +638,7 @@ export function App() {
       {today ? (
         <Today state={state} tick={todayTick} onError={setError} openBot={openBot} openGroup={(id) => setGroupId(id)} openPage={openPage} />
       ) : group ? (
-        <GroupView key={group.id} group={group} items={groupItems} state={state} onError={setError} refresh={refresh} onDeleted={() => { setGroupId(null); void loadState(); }}
+        <GroupView key={group.id} group={group} items={groupItems} state={state} onError={setError} refresh={refresh} onDeleted={() => { setGroupId(null); void loadState(); }} openBot={openBot}
           focus={focus} onFocused={() => setFocus(null)} />
       ) : bot && detail?.bot.id === bot.id ? (
         <Chat key={bot.id} bot={bot} detail={detail} state={state} loadEarlier={loadEarlier} loadAll={() => loadDetail(bot.id, true)} panel={panel} setPanel={setPanel} onError={setError} refresh={refresh}

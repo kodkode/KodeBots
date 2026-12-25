@@ -1262,6 +1262,8 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
   iPhone, except that a draft is sent with its own Send button, since the card holds what you changed in it.
 - **Over Telegram, Slack and email** a waiting card can be refused with "no", never allowed: "yes" is answered with where to allow
   it, and any other message with the fact that it waits. Before, such a reply went in line behind the card without a word.
+- **A Bot that waits for you in a group chat says so**, with a button to the card in its own chat; before, the group said it was
+  "working". The sidebar reads "Needs your OK" for it and for its group. In the Mac window only so far.
 - **Stop everything**, on Today, in the search box, on the iPhone and through Siri ("Stop my Bots in KodeBots"): every Bot stops now, and no routine, watch, webhook, email
   or Slack trigger starts until you press Resume, also after a restart. What came due meanwhile is noted as skipped and waits for its
   next time; a one-time routine says in the chat that it did not run. You can still write to a Bot or run a routine by hand.
