@@ -490,6 +490,10 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
     check("and what was there until then is kept too", mineNow?.bot_id === "you" && (await call("GET", `/api/files/kept/${mineNow.id}`)).json.content === "something else", mineNow);
     check("a link out of the workspace is never followed", (await kept("check-link.md")).length === 0 && fs.readdirSync(path.join(DATA_DIR, "kept", "now")).length > 0
       && fs.readdirSync(path.join(DATA_DIR, "kept", "now")).every((f) => !fs.readFileSync(path.join(DATA_DIR, "kept", "now", f)).subarray(0, 15).toString().startsWith("SQLite format")));
+    fs.truncateSync(at("check-kept.md"), 101 * 1024 * 1024); // grown past what a copy is kept of
+    const over = await call("POST", "/api/files/kept/restore", { ids: [first?.id] });
+    check("what has no copy is never written over", over.status === 409 && /left as it is/.test(over.json.error) && fs.statSync(at("check-kept.md")).size > 100 * 1024 * 1024, over);
+    fs.writeFileSync(at("check-kept.md"), "what I wrote\n");
     check("one that is not kept is refused", (await call("POST", "/api/files/kept/restore", { ids: ["made-up"] })).status === 409);
     if (fs.existsSync("/usr/bin/sandbox-exec")) {
       await say(a, "run rm check-kept.md"); await until(async () => (await items(a)).some((i) => i.kind === "approval" && i.data.status === "pending"));

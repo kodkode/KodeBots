@@ -95,10 +95,11 @@ function look(by: string): (Change & { scratch: boolean })[] {
   }
   for (const [rel, c] of [...copies]) {
     if (seen.has(rel)) continue;
-    try { if (fs.lstatSync(path.join(workspaceRoot, rel)).isFile()) continue; } catch (e) { if (!gone(e)) continue; }
-    copies.delete(rel);
-    // Moved or renamed: the same file under a new name is not a loss.
+    // Moved or renamed: the same file under a new name is not a loss. Asked first, since a Mac's disk still finds
+    // "Plan.md" by its old name after it became "plan.md", and a copy left under the old name would come back over the new.
     const to = fresh.findIndex(([, st]) => st.ino === c.ino && st.size === c.size && st.mtimeMs === c.mtime);
+    if (to < 0) try { if (fs.lstatSync(path.join(workspaceRoot, rel)).isFile()) continue; } catch (e) { if (!gone(e)) continue; }
+    copies.delete(rel);
     if (to >= 0) { const [[now, st]] = fresh.splice(to, 1); copies.set(now, { ...c, ctime: st.ctimeMs }); continue; }
     out.push({ ...keep(rel, c, "deleted", by), scratch: Date.now() - c.made < 3_600_000 });
   }
@@ -163,6 +164,8 @@ function putOne(id: string): string {
   if (!k) throw new Error("That version is no longer kept.");
   const to = resolveInWorkspace(k.path);
   if (fs.existsSync(to) && !fs.statSync(to).isFile()) throw new Error(`There is a folder named ${k.path} now. Rename it first.`);
+  // Nothing is written over that could not be brought back: too large, or one file too many, and it has no copy.
+  if (fs.existsSync(to) && !copies?.has(k.path)) throw new Error(`${k.path} is there now and no copy of it can be kept, so it was left as it is. Rename it first.`);
   fs.mkdirSync(path.dirname(to), { recursive: true });
   // Written beside it and moved into place, so a full disk never leaves half a file.
   const part = path.join(path.dirname(to), `.${uid()}.part`);
