@@ -982,8 +982,8 @@ a.button.primary { background: var(--solid); border-color: var(--solid); color: 
 .today-head + .held { margin-top: 4px; }
 @media (max-width: 560px) { .stop-all > span { display: none; } .stop-all { padding: 7px; } }
 /* What a Bot's step did to files, and the way back. */
-.touched { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 2px 0 6px 4px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.touched svg { flex: none; } .touched .link { font-size: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; margin-inline-start: 4px; }
+.touched { display: flex; align-items: flex-start; gap: 6px; line-height: 1.45; margin: 2px 0 6px 4px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.touched svg { flex: none; margin-top: 3px; } .touched > div { min-width: 0; } .touched .link { font-size: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; margin-inline-start: 4px; }
 .kept-link { display: block; margin: 4px 0 6px; } .kept-files { margin: 8px 0; gap: 2px; }
 .kept-file { display: flex; align-items: center; gap: 8px; } .kept-file .pill { flex: none; }
 .kept-name { flex: 1; min-width: 0; border: 0; background: none; border-radius: 8px; padding: 7px 8px; text-align: start; font-weight: 400; display: flex; flex-direction: column; gap: 1px; overflow-wrap: anywhere; white-space: normal; } .kept-name > * { max-width: 100%; }

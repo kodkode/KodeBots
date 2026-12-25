@@ -149,14 +149,14 @@ export function keptFile(id: string): (KeptFile & { file: string }) | null {
 }
 
 /** Puts these back where they were. What is there now is kept first, so this can be taken back as well. */
-export function putBack(ids: string[]): { back: string[]; problems: string[] } {
-  const back: string[] = [], problems: string[] = [];
+export function putBack(ids: string[]): { back: string[]; done: string[]; problems: string[] } {
+  const back: string[] = [], done: string[] = [], problems: string[] = [];
   look("");
   for (const id of ids) {
-    try { back.push(putOne(id)); } catch (e) { problems.push(e instanceof Error ? e.message : String(e)); }
+    try { back.push(putOne(id)); done.push(id); } catch (e) { problems.push(e instanceof Error ? e.message : String(e)); }
   }
   look("you");
-  return { back, problems };
+  return { back, done, problems };
 }
 function putOne(id: string): string {
   const k = keptFile(id);

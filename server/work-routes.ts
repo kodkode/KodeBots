@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Raw, routes } from "./api.ts";
 import { HttpError, body, botOr404, parse } from "./api.ts";
 import { WORKSPACE, get, run, uid } from "./db.ts";
-import { submit, takeRetry } from "./agent.ts";
+import { filesPutBack, submit, takeRetry } from "./agent.ts";
 import { deletePage, restoreVersion, versionOf, versionsOf, writePage } from "./pages.ts";
 import { AT_ONCE, forgetKept, keptFile, keptFiles, putBack } from "./kept.ts";
 import { privatePath, sniffImage } from "./pictures.ts";
@@ -74,9 +74,10 @@ export const workRoutes: typeof routes = [
     return { size: k.size, binary, truncated: k.size > buf.length, content: binary ? "" : buf.toString("utf8"), image: !!sniffImage(buf) };
   }],
   ["files.kept.restore", "POST", /^\/api\/files\/kept\/restore$/, async (_m, req) => {
-    const { ids } = parse(z.object({ ids: z.array(z.string().max(64)).min(1).max(AT_ONCE) }), await body(req));
-    const { back, problems } = putBack(ids);
+    const { ids, step } = parse(z.object({ ids: z.array(z.string().max(64)).min(1).max(AT_ONCE), step: z.string().max(64).optional() }), await body(req));
+    const { back, done, problems } = putBack(ids);
     if (!back.length) throw new HttpError(409, problems[0]);
+    if (step) filesPutBack(step, done);
     return { back, problems };
   }],
   ["files.kept.delete", "DELETE", /^\/api\/files\/kept$/, () => { forgetKept(); return {}; }],

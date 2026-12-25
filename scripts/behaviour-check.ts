@@ -441,6 +441,8 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
     check("you can read what it held", (await call("GET", `/api/files/kept/${first?.id}`)).json.content === "what I wrote\n");
     await call("POST", "/api/files/kept/restore", { ids: [first?.id] });
     check("it can be put back", read("check-kept.md") === "what I wrote\n");
+    await call("POST", "/api/files/kept/restore", { ids: [first?.id], step: (await items(a)).filter((i) => i.kind === "tool").pop()?.id });
+    check("and its step remembers, so it is not offered again", (await step())?.back?.join() === first?.id, await step());
     const mineNow = (await kept("check-kept.md"))[0];
     check("and what was there until then is kept too", mineNow?.bot_id === "you" && (await call("GET", `/api/files/kept/${mineNow.id}`)).json.content === "something else", mineNow);
     check("a link out of the workspace is never followed", (await kept("check-link.md")).length === 0 && fs.readdirSync(path.join(DATA_DIR, "kept", "now")).length > 0

@@ -75,7 +75,7 @@ function StepGroupView({ steps, bot, onError, openPages }: StepProps) {
         {open && <div className="stepfold-body">{steps.map((st) => <ItemView key={st.id} item={st} bot={bot} onError={onError} openPages={openPages} />)}</div>}
       </div>
       {loose.map((st) => <ItemView key={st.id} item={st} bot={bot} onError={onError} openPages={openPages} />)}
-      {lost.map((st) => <FilesTouched key={st.id} did={st.data} onlyLost onError={onError} />)}
+      {lost.map((st) => <FilesTouched key={st.id} step={st.id} did={st.data} onlyLost onError={onError} />)}
       {pics.length > 0 && <Pictures paths={pics} />}
     </>
   );
@@ -361,7 +361,7 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply, retry 
           </summary>
           {d.output && <pre>{d.output}</pre>}
         </details>
-        {d.touched?.length > 0 && <FilesTouched did={d} onError={onError} />}
+        {d.touched?.length > 0 && <FilesTouched step={item.id} did={d} onError={onError} />}
         {d.pics?.length > 0 && <Pictures paths={d.pics} />}
         </>
       );

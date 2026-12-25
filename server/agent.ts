@@ -66,6 +66,12 @@ function updateItem(item: Item) {
   run("UPDATE items SET data = ? WHERE id = ?", JSON.stringify(item.data), item.id);
   emit(item.bot_id, { type: "item", item });
 }
+/** Notes on a step which of its files have been put back, so the chat does not offer them again: by then they may hold newer work. */
+export function filesPutBack(itemId: string, ids: string[]) {
+  const row = get<any>("SELECT * FROM items WHERE id = ? AND kind = 'tool'", itemId), data = row && JSON.parse(row.data);
+  const its = (data?.touched ?? []).map((t: { id: string }) => t.id).filter((id: string) => ids.includes(id));
+  if (its.length) updateItem({ ...row, data: { ...data, back: [...new Set([...(data.back ?? []), ...its])] } });
+}
 
 export function adapterFor(p: ProviderRow): ProviderAdapter {
   if (p.kind === "anthropic") return anthropicAdapter(getKey(p.id));

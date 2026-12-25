@@ -94,7 +94,7 @@ export function trimForPhone<T extends { data: any }>(item: T): T {
   const d = item.data;
   if (!d || typeof d !== "object") return item;
   const data = { ...d };
-  delete data.touched; // files to put back: the iPhone app has no button for it yet
+  delete data.touched; delete data.back; // files to put back: the iPhone app has no button for it yet
   if (typeof data.output === "string" && data.output.length > 20_000) { data.output = data.output.slice(0, 20_000); data.outputTruncated = true; }
   if (typeof data.text === "string" && data.text.length > 50_000) data.text = data.text.slice(0, 50_000);
   return { ...item, data };

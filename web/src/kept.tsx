@@ -7,26 +7,26 @@ import { Icon, Loading, fileSize, timeLabel } from "./ui.tsx";
 
 type Change = { id: string; path: string; what: "changed" | "deleted" };
 type Kept = Change & { ts: number; bot_id: string; size: number };
-const putBack = (ids: string[]): Promise<{ back: string[]; problems: string[] }> => api("POST", "/api/files/kept/restore", { ids });
+const putBack = (ids: string[], step?: string): Promise<{ back: string[]; problems: string[] }> => api("POST", "/api/files/kept/restore", { ids, step });
 
 /** Under a step in a chat: the files it deleted or changed, with one button that takes that back. */
-export function FilesTouched({ did, onlyLost, onError }: { did: { touched: Change[]; lost: number }; onlyLost?: boolean; onError: (m: string) => void }) {
-  const [state, setState] = useState<"" | "busy" | "back">("");
+export function FilesTouched({ step, did, onlyLost, onError }: { step: string; did: { touched: Change[]; lost: number; /** the files that have been put back since */ back?: string[] }; onlyLost?: boolean; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
   const gone = did.touched.filter((f) => f.what === "deleted"), changed = onlyLost ? [] : did.touched.filter((f) => f.what === "changed");
-  const all = [...gone, ...changed];
-  if (!all.length) return null;
+  if (!gone.length && !changed.length) return null;
+  const all = [...gone, ...changed], left = (files: Change[]) => files.filter((f) => !did.back?.includes(f.id)), rest = left(all);
   const say = (verb: string, files: Change[], n: number) => n === 0 ? null
     : <span title={files.map((f) => f.path).join("\n")}>{verb} <bdi>{files[0].path.split("/").pop()}</bdi>{n > 1 && ` and ${n - 1} more`}</span>;
   const undo = () => {
-    setState("busy");
-    putBack(all.map((f) => f.id)).then((r) => { setState("back"); if (r.problems.length) onError(r.problems[0]); }, (e) => { setState(""); onError(e.message); });
+    setBusy(true); // the step itself is told, so no other window, and not this one tomorrow, offers it again
+    putBack(rest.map((f) => f.id), step).then((r) => { if (r.problems.length) onError(r.problems[0]); }, (e) => onError(e.message)).finally(() => setBusy(false));
   };
   return (
-    <div className="touched" role="status">
+    <div className="touched">
       <Icon name="clock" size={13} />
-      {state === "back" ? <span>Put back as {all.length === 1 ? "it was" : "they were"} before this step.</span> : <>
-        {say("Deleted", gone, Math.max(did.lost, gone.length))}{gone.length > 0 && changed.length > 0 && " · "}{say("Changed", changed, changed.length)}
-        <button className="link" disabled={state === "busy"} onClick={undo}>{all.length === 1 ? "Put it back" : `Put ${all.length} back`}</button></>}
+      <div role="status">{!rest.length ? <span>Put back as {all.length === 1 ? "it was" : "they were"} before this step.</span> : <>
+        {say("Deleted", left(gone), left(gone).length + Math.max(0, did.lost - gone.length))}{left(gone).length > 0 && left(changed).length > 0 && " · "}{say("Changed", left(changed), left(changed).length)}
+        <button className="link" disabled={busy} onClick={undo}>{rest.length === 1 ? "Put it back" : `Put ${rest.length} back`}</button></>}</div>
     </div>
   );
 }
