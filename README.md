@@ -1258,8 +1258,8 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
 - **"Yes" or "no" typed at a waiting card answers it** (`web/src/yes-no.ts`), in English or Hebrew, as in Grok Bot; before, the
   message waited in line behind that same card. A line above the box says what Return will do. It presses the card's own
   button, so an edited draft goes out as edited, and never means "Always allow". Left as an ordinary message: anything longer,
-  two cards waiting at once, or a card that came up after you began typing. A card out of sight is shown first. In the Mac
-  window only so far, not on the iPhone.
+  two cards waiting at once, or a card that came up after you began typing. A card out of sight is shown first. The same on the
+  iPhone, except that a draft is sent with its own Send button, since the card holds what you changed in it.
 - **Over Telegram, Slack and email** a waiting card can be refused with "no", never allowed: "yes" is answered with where to allow
   it, and any other message with the fact that it waits. Before, such a reply went in line behind the card without a word.
 - **Stop everything**, on Today, in the search box, on the iPhone and through Siri ("Stop my Bots in KodeBots"): every Bot stops now, and no routine, watch, webhook, email

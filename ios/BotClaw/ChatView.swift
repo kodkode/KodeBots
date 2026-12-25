@@ -90,6 +90,9 @@ struct ChatView: View {
     @State private var uploading = 0
     @StateObject private var dictation = Dictation()
     @State private var dictationBase = ""
+    /// The card that was waiting when the message in the field was begun: a "yes" meant for something else must not
+    /// land on one that has just come up.
+    @State private var begunAt = ""
     /// A message opened to select part of its text.
     @State private var selecting: ChatItem?
     @Environment(\.scenePhase) private var scenePhase
@@ -99,6 +102,43 @@ struct ChatView: View {
     private var bot: Bot? { model.bots.first { $0.id == botId } }
     private var items: [ChatItem] { model.items[botId] ?? [] }
     private var waitingOnCard: Bool { items.contains { ($0.kind == "approval" || $0.kind == "secure_form") && $0.status == "pending" } }
+
+    /// The one card a typed yes or no can answer; with two waiting, neither.
+    private var openCard: ChatItem? {
+        let cards = items.filter { $0.kind == "approval" && $0.status == "pending" }
+        return cards.count == 1 ? cards[0] : nil
+    }
+    /// What sending `text` does when it is a plain yes or no for the waiting card, in words, and the answer it gives.
+    /// No answer means the card has to be looked at or pressed first. Nil: an ordinary message.
+    private func typedAnswer(_ text: String) -> (says: String, answer: Bool?)? {
+        guard let card = openCard, card.id == begunAt, attached.isEmpty, uploading == 0, replyTo == nil,
+              let said = YesNo.read(text, draft: !card.draft.isEmpty) else { return nil }
+        if away { return ("Scroll down to what this answers first.", nil) }
+        if !said { return (card.draft.isEmpty ? "Send denies this." : "Send discards the draft above.", false) }
+        if card.macOnly { return ("This can only be allowed on the Mac.", nil) }
+        // What was changed in a draft is held by its card, so the card's own button sends it.
+        if !card.draft.isEmpty { return ("Use Send on the draft above.", nil) }
+        return ("Send allows this once.", true)
+    }
+    /// True when `text` was an answer to the card, and not a message.
+    private func answered(_ text: String) -> Bool {
+        guard let typed = typedAnswer(text), let card = openCard else { return false }
+        guard let allow = typed.answer else { draft = text; Haptics.warn(); return true }
+        Haptics.tap()
+        Task {
+            if await model.decide(card.id, allow: allow) { if allow { Haptics.done() } } else if draft.isEmpty { draft = text }
+        }
+        return true
+    }
+    private var aboveField: AnyView? {
+        let typed = typedAnswer(draft)
+        if attached.isEmpty, uploading == 0, replyTo == nil, typed == nil { return nil }
+        return AnyView(VStack(alignment: .leading, spacing: 6) {
+            if let typed { Text(typed.says).font(.small).foregroundStyle(Theme.muted).padding(.horizontal, 18).padding(.top, 10) }
+            if let replyTo { ReplyingBar(item: replyTo, botName: bot?.name ?? "") { self.replyTo = nil } }
+            if !attached.isEmpty || uploading > 0 { AttachmentStrip(attached: $attached, uploading: uploading) }
+        })
+    }
 
     private enum Row: Identifiable {
         case stamp(Double), entry(ChatEntry), working
@@ -252,7 +292,11 @@ struct ChatView: View {
             // The Mac is back in reach: fetch what was said meanwhile, or the chat itself if it never loaded.
             .onChange(of: model.online) { if model.online { Task { await model.open(botId, going: false) } } }
             // Anything put here from outside (a link, Siri, "Add to chat") lands in the message field.
-            .onChange(of: draft) { Drafts.save(Drafts.key(bot: botId), draft) }
+            .onChange(of: draft) {
+                Drafts.save(Drafts.key(bot: botId), draft)
+                if draft.isEmpty { begunAt = openCard?.id ?? "" }
+            }
+            .onChange(of: openCard?.id, initial: true) { if draft.isEmpty { begunAt = openCard?.id ?? "" } }
             .onReceive(NotificationCenter.default.publisher(for: Prefill.arrived)) { note in
                 if note.userInfo?["botId"] as? String == botId, let text = note.userInfo?["text"] as? String { draft = text }
             }
@@ -269,6 +313,7 @@ struct ChatView: View {
                      send: { text in
                          // Sending ends dictation there: words still on their way would land in the emptied field.
                          dictation.stop()
+                         if answered(text) { return }
                          let going = attached, answering = replyTo
                          attached = []
                          replyTo = nil
@@ -283,10 +328,7 @@ struct ChatView: View {
                      },
                      stop: { Task { await model.stop(botId) } },
                      focused: { typing = $0 },
-                     above: attached.isEmpty && uploading == 0 && replyTo == nil ? nil : AnyView(VStack(spacing: 6) {
-                         if let replyTo { ReplyingBar(item: replyTo, botName: bot?.name ?? "") { self.replyTo = nil } }
-                         if !attached.isEmpty || uploading > 0 { AttachmentStrip(attached: $attached, uploading: uploading) }
-                     }),
+                     above: aboveField,
                      leading: AnyView(AttachButton(room: 10 - attached.count - uploading) { name, data, thumb in await attach(name, data, thumb) }),
                      hasAttachments: !attached.isEmpty, busy: uploading > 0,
                      dictate: { toggleDictation() }, dictating: dictation.on, focusTurn: filled)
