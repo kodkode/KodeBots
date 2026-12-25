@@ -90,8 +90,20 @@ struct GroupChatView: View {
                             case .steps(let steps): StepsRow(steps: steps, bot: model.bots.first { $0.id == steps[0].botId }).id(row.id)
                             }
                         }
+                        // A Bot that waits for you is not working: nothing goes on until its card, in its own chat, is answered.
+                        ForEach(members.filter { $0.running && $0.attention }) { bot in
+                            HStack(spacing: 8) {
+                                BotAvatar(bot: bot, size: 22).accessibilityHidden(true)
+                                Text("\(bot.name) is waiting for your OK.").font(.small).foregroundStyle(Theme.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                Button("Open its chat") { nav.path.append(.chat(bot.id)) }.buttonStyle(PillButtonStyle(kind: .quiet))
+                            }
+                            .padding(.leading, 4).padding(.top, 2)
+                            .transition(.opacity)
+                        }
                         // The same line as in a Bot's own chat: the faces of whoever is working, and moving dots.
-                        let working = members.filter(\.running)
+                        let working = members.filter { $0.running && !$0.attention }
                         if !working.isEmpty {
                             HStack(spacing: 8) {
                                 HStack(spacing: -6) { ForEach(working) { BotAvatar(bot: $0, size: 22) } }

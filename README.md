@@ -1263,7 +1263,7 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
 - **Over Telegram, Slack and email** a waiting card can be refused with "no", never allowed: "yes" is answered with where to allow
   it, and any other message with the fact that it waits. Before, such a reply went in line behind the card without a word.
 - **A Bot that waits for you in a group chat says so**, with a button to the card in its own chat; before, the group said it was
-  "working". The sidebar reads "Needs your OK" for it and for its group. In the Mac window only so far.
+  "working". The sidebar reads "Needs your OK" for it and for its group.
 - **A model key is checked when you save it**: the provider is asked, without running a model. A key it refuses is not saved, and
   the one before it stays; if the provider cannot be asked, the key is saved and the app says it was not checked. A provider you
   added yourself can be removed again, unless a Bot uses it.

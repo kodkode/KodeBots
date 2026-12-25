@@ -485,6 +485,7 @@ struct GroupRow: View {
     }
 
     var body: some View {
+        let asks = model.bots.contains { $0.running && $0.attention && group.memberIds.contains($0.id) }
         let faces = group.memberIds.prefix(2).compactMap { id in model.bots.first { $0.id == id } }
         HStack(spacing: 16) {
             ZStack {
@@ -495,7 +496,7 @@ struct GroupRow: View {
             }
             .frame(width: 48, height: 48)
             RowText(name: group.name, time: group.lastTs,
-                    preview: group.running ? "Working…" : !draft.isEmpty ? "Draft: \(draft)" : (group.preview.isEmpty ? "\(group.memberIds.count) Bots" : group.preview),
+                    preview: group.running ? (asks ? "Needs your OK" : "Working…") : !draft.isEmpty ? "Draft: \(draft)" : (group.preview.isEmpty ? "\(group.memberIds.count) Bots" : group.preview),
                     unread: group.unread, attention: false)
         }
         .padding(.horizontal, 22).padding(.vertical, 18)
@@ -517,7 +518,7 @@ struct BotRow: View {
             BotAvatar(bot: bot, size: 48)
                 .overlay(alignment: .bottomTrailing) { BotMark(bot: bot, showAttention: false).offset(x: 2, y: 2) }
             RowText(name: bot.name, label: bot.label, time: bot.lastTs,
-                    preview: bot.running ? "Working…" : !draft.isEmpty ? "Draft: \(draft)" : (bot.preview.isEmpty ? "No messages yet" : bot.preview),
+                    preview: bot.attention ? "Needs your OK" : bot.running ? "Working…" : !draft.isEmpty ? "Draft: \(draft)" : (bot.preview.isEmpty ? "No messages yet" : bot.preview),
                     unread: bot.unread, attention: bot.attention)
         }
         .padding(.horizontal, 22).padding(.vertical, 18)
