@@ -20,7 +20,7 @@ import zlib from "node:zlib";
 import { createHash, randomUUID } from "node:crypto";
 import { all, get, hasRule, run } from "./db.ts";
 import { resolvePublic } from "./browser.ts";
-import { callTool, connectorsFor, readsOnly } from "./connectors.ts";
+import { callTool, connectorsFor, readsOnly, refusal } from "./connectors.ts";
 import { addItem, isRunning } from "./agent.ts";
 import { overCap } from "./costs.ts";
 import { heldSince, runRoutine, type Routine } from "./scheduler.ts";
@@ -229,6 +229,8 @@ async function read(botId: string, w: Watch, signal?: AbortSignal, first = false
     if (!c) throw new Error("That app is not connected for this Bot any more.");
     if (first && (await readsOnly(c, w.tool)) === false) throw new Error(`${c.name} says that ${w.tool} changes things there. Only something that just reads, like a list or a search, can be watched.`);
     if (!hasRule(botId, "connector", `${c.id}:${w.tool}`)) throw new Error(`This Bot has no “always allow” for ${w.tool} in ${c.name}. Let the Bot use it once in chat and choose Always allow, then try again.`);
+    const no = await refusal(botId, c, w.tool);
+    if (no) throw new Error(no);
     lines = linesOf(await callTool(c, w.tool, w.args, signal ?? AbortSignal.timeout(120_000)));
   }
   if (!lines.length) throw new Error("There was nothing to read there.");

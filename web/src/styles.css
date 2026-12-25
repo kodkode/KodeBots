@@ -988,3 +988,5 @@ a.button.primary { background: var(--solid); border-color: var(--solid); color: 
 .kept-file { display: flex; align-items: center; gap: 8px; } .kept-file .pill { flex: none; }
 .kept-name { flex: 1; min-width: 0; border: 0; background: none; border-radius: 8px; padding: 7px 8px; text-align: start; font-weight: 400; display: flex; flex-direction: column; gap: 1px; overflow-wrap: anywhere; white-space: normal; } .kept-name > * { max-width: 100%; }
 .kept-name:hover { background: var(--hover); }
+/* Under a connected app in a Bot's Details: whether it may only read there. */
+.only-reads { margin: 6px 0 2px; font-size: 13px; } .only-reads label { display: flex; gap: 7px; align-items: flex-start; cursor: pointer; } .only-reads input { flex: none; margin: 2px 0 0; } .only-reads p { margin: 3px 0 0 20px; }

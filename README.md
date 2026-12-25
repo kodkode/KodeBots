@@ -1249,6 +1249,12 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
   Putting back keeps what was there, so it can be undone. The copies share the files' space on the disk and are outside the
   workspace, where no Bot can read them. Not kept: hidden files, Library, node_modules, files over 100 MB, and files past the
   first 10,000. What a Bot did in an app or on a website is not a file and cannot be taken back this way. Mac only so far.
+- **A Bot can be let into an app only to read** (`app_reads`, `refusal` in `server/connectors.ts`), set per Bot and app in Details,
+  under Connected apps. The server looks at it before every call and before any approval card, so an earlier "Always allow",
+  Auto Review, a Page's button and a watch are all held to it. What counts as reading is what the app itself declares
+  (`readOnlyHint`); a tool that says nothing is left out, and the window says how many tools remain. This trusts the app's
+  word: one that wrongly calls a tool read-only would get past. Switching the app off and on again does not lift it, and a
+  phone can see it but not change it.
 - **Stop everything**, on Today, in the search box, on the iPhone and through Siri ("Stop my Bots in KodeBots"): every Bot stops now, and no routine, watch, webhook, email
   or Slack trigger starts until you press Resume, also after a restart. What came due meanwhile is noted as skipped and waits for its
   next time; a one-time routine says in the chat that it did not run. You can still write to a Bot or run a routine by hand.

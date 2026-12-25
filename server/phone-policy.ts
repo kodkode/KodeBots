@@ -67,6 +67,7 @@ const MAC_ONLY: Record<string, string> = {
   "images.put": "which image model makes pictures is chosen on the Mac, with the model keys",
   "vault.list": "saved logins", "vault.create": "saved logins", "vault.patch": "saved logins", "vault.delete": "saved logins",
   "connectors.create": "a command connector runs a program on the Mac, outside the sandbox",
+  "bots.connectors.reads": "lifting it would let a Bot change things in an app; a phone may take permissions back, not widen them",
   "connectors.delete": "connector setup", "connectors.test": "starts a sign-in that finishes in the Mac's browser",
   "channels.get": "channel setup", "channels.put": "channel tokens and mailbox passwords", "channels.pair": "channel setup", "channels.delete": "channel setup",
   "presence.put": "says you are at the Mac, which keeps phones quiet; a phone saying it would silence your notifications",

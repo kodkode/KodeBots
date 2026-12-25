@@ -18,7 +18,7 @@ import { listLogins, rememberTransient, removeLogin, saveLogin, scrubSecrets, si
 import { imageSettings, setImageModel } from "./images.ts";
 import { imagesIn, isUpload } from "./uploads.ts";
 import { browserStatus, closePage, recordingStatus, screenshot, setHeaded, shutdownBrowser, startRecording, stopRecording } from "./browser.ts";
-import { callTool, connectorStatus, connectorsFor, listTools, removeConnector, scrub, storeSecrets, type ConnectorRow } from "./connectors.ts";
+import { callTool, connectorStatus, connectorsFor, listTools, readersOf, refusal, removeConnector, scrub, storeSecrets, type ConnectorRow } from "./connectors.ts";
 import { listDir, type BotRow } from "./tools.ts";
 import { resolveInWorkspace } from "./sandbox.ts";
 import { describeSchedule, firstRun, nextRun, scheduleSchema, validZone, type Schedule } from "./schedule.ts";
@@ -289,8 +289,8 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     skills: all("SELECT * FROM skills ORDER BY name"),
     // A phone learns that a connector exists, whether it is connected and which Bots may use it: not its command, address or sign-in link.
     connectors: all<ConnectorRow>("SELECT * FROM connectors ORDER BY name").map((c) => who.via === "phone"
-      ? { id: c.id, name: c.name, description: c.description, kind: c.kind, status: { state: connectorStatus(c.id).state }, bots: usersOf(c.id) }
-      : { ...c, args: JSON.parse(c.args), status: connectorStatus(c.id), bots: usersOf(c.id) }),
+      ? { id: c.id, name: c.name, description: c.description, kind: c.kind, status: { state: connectorStatus(c.id).state }, bots: usersOf(c.id), readers: readersOf(c.id) }
+      : { ...c, args: JSON.parse(c.args), status: connectorStatus(c.id), bots: usersOf(c.id), readers: readersOf(c.id) }),
     claudeModels: CLAUDE_MODELS,
     // Where a paired phone can reach this Mac from away, so it need not be paired again to learn it.
     // `limited` tells this interface, opened from another Mac through the same door, to leave out what the door refuses.
@@ -422,7 +422,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     void closePage(m[1]);
     run("DELETE FROM routine_runs WHERE routine_id IN (SELECT id FROM routines WHERE bot_id = ?)", m[1]);
     run("DELETE FROM page_versions WHERE page_id IN (SELECT id FROM pages WHERE bot_id = ?)", m[1]);
-    for (const t of ["items", "memory", "rules", "routines", "bot_connectors", "pages", "inbox", "usage", "group_members"]) run(`DELETE FROM ${t} WHERE bot_id = ?`, m[1]);
+    for (const t of ["items", "memory", "rules", "routines", "bot_connectors", "app_reads", "pages", "inbox", "usage", "group_members"]) run(`DELETE FROM ${t} WHERE bot_id = ?`, m[1]);
     fs.rmSync(path.join(AVATARS, m[1]), { force: true });
     forgetPages(m[1]);
     run("DELETE FROM history WHERE conv_id IN (SELECT id FROM conversations WHERE bot_id = ?)", m[1]);
@@ -768,6 +768,8 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       const known = get<{ name: string }>("SELECT name FROM connectors WHERE name = ? COLLATE NOCASE", held.connector);
       throw new HttpError(409, known ? `${known.name} isn't switched on for ${name}.` : `${held.connector} isn't connected.`);
     }
+    const no = await refusal(bot.id, app, held.tool);
+    if (no) throw new HttpError(409, no.replace("This Bot", name).replace("the Bot's", "its").replace("The user", "You"));
     const key = `${m[1]}\n${wanted}`;
     if (pressing.has(key)) throw new HttpError(409, "That button is already running.");
     pressing.add(key);
@@ -1023,7 +1025,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     if (!c) throw new HttpError(404, "no such connector");
     try {
       const tools = await listTools(c);
-      return { ok: true, tools: tools.map((t) => ({ name: t.name, description: t.description.split("\n")[0].slice(0, 160) })) };
+      return { ok: true, tools: tools.map((t) => ({ name: t.name, description: t.description.split("\n")[0].slice(0, 160), reads: t.reads })) };
     } catch (e) {
       return { ok: false, error: scrub(c.id, e instanceof Error ? e.message : String(e)), status: connectorStatus(c.id) };
     }
@@ -1035,6 +1037,15 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
     for (const id of new Set(ids)) {
       if (get("SELECT 1 FROM connectors WHERE id = ?", id)) run("INSERT INTO bot_connectors (bot_id, connector_id) VALUES (?, ?)", m[1], id);
     }
+    return {};
+  }],
+
+  // Whether a Bot may only read in one app. Set on the Mac: a phone may take a permission back, never widen one.
+  ["bots.connectors.reads", "PUT", /^\/api\/bots\/([\w-]+)\/connectors\/([\w-]+)\/reads$/, async (m, req) => {
+    botOr404(m[1]);
+    if (!get("SELECT 1 FROM connectors WHERE id = ?", m[2])) throw new HttpError(404, "no such connector");
+    if (parse(z.object({ only: z.boolean() }), await body(req)).only) run("INSERT OR IGNORE INTO app_reads (bot_id, connector_id) VALUES (?, ?)", m[1], m[2]);
+    else run("DELETE FROM app_reads WHERE bot_id = ? AND connector_id = ?", m[1], m[2]);
     return {};
   }],
 
@@ -1145,7 +1156,7 @@ export function findRoute(method: string, pathname: string) {
 /** Changes to what every open app shows: the Bots and groups, how they are set up, and the settings. */
 const SETUP = new Set(["bots.create", "bots.import", "teams.create", "bots.patch", "bots.delete", "bots.primary", "bots.checkin", "bots.duplicate", "bots.avatar.put",
   "groups.create", "groups.patch", "groups.delete", "settings.put", "bots.routines.create", "routines.patch", "routines.delete", "pages.put", "pages.delete", "pages.restore",
-  "bots.memory.create", "memory.patch", "memory.delete", "rules.delete", "skills.delete", "bots.connectors.put", "connectors.create", "connectors.delete",
+  "bots.memory.create", "memory.patch", "memory.delete", "rules.delete", "skills.delete", "bots.connectors.put", "bots.connectors.reads", "connectors.create", "connectors.delete",
   "providers.create", "providers.key.put"]);
 let setupSoon: NodeJS.Timeout | undefined;
 function held() { bus.emit("event", { botId: "*", type: "setup" }); }

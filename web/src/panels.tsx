@@ -3,6 +3,7 @@ import { api, door, upload, type Bot, type Detail, type PageVersion, type Routin
 import { ask } from "./chat.tsx";
 import { askText, sure } from "./ask-box.tsx";
 import { KeptFiles } from "./kept.tsx";
+import { OnlyReads } from "./connectors.tsx";
 import { addComment, describePart, useComments } from "./comments.ts";
 import { DAYS } from "./schedule-words.ts";
 import { buttonsIn, isCall, liveFingerprint, livesIn, type PageButton } from "./page-button.ts";
@@ -957,8 +958,9 @@ function DetailsTab({ bot, detail, state, refresh, onError }: Common) {
         {state.connectors.length === 0 && <p className="muted small">None added yet. Use “Connect apps” in the sidebar.</p>}
         {state.connectors.map((c) => {
           const on = detail.connectorIds.includes(c.id);
-          return <Toggle key={c.id} checked={on} label={c.name} hint={c.description || (c.kind === "remote" ? c.url ?? "" : c.command ?? "")}
-            onChange={() => quiet(call("PUT", `/api/bots/${bot.id}/connectors`, { ids: on ? detail.connectorIds.filter((x) => x !== c.id) : [...detail.connectorIds, c.id] }))} />;
+          return <div key={c.id}><Toggle checked={on} label={c.name} hint={c.description || (c.kind === "remote" ? c.url ?? "" : c.command ?? "")}
+            onChange={() => quiet(call("PUT", `/api/bots/${bot.id}/connectors`, { ids: on ? detail.connectorIds.filter((x) => x !== c.id) : [...detail.connectorIds, c.id] }))} />
+            {on && <OnlyReads bot={bot} c={c} call={call} />}</div>;
         })}
       </section>
 

@@ -353,7 +353,9 @@ struct BotDetailsView: View {
                     ForEach(Array(model.connectors.enumerated()), id: \.element.id) { index, app in
                         if index > 0 { Hairline() }
                         let on = extras.connectorIds.contains(app.id)
-                        ToggleRow(title: app.name, hint: app.description, isOn: on) { want in
+                        // Whether it may only read there is changed on the Mac; here it is only said.
+                        let reads = app.readers.contains(bot.id) ? "May only read here. You change this on the Mac." : ""
+                        ToggleRow(title: app.name, hint: [app.description, reads].filter { !$0.isEmpty }.joined(separator: "\n"), isOn: on) { want in
                             guarded("Confirm letting \(bot.name) use \(app.name).", want) {
                                 let ids = want ? extras.connectorIds + [app.id] : extras.connectorIds.filter { $0 != app.id }
                                 await model.call("PUT", "/bots/\(bot.id)/connectors", ["ids": ids], detailsOf: bot.id)

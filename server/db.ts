@@ -139,6 +139,9 @@ try { db.exec("ALTER TABLE routines ADD COLUMN watch_state TEXT NOT NULL DEFAULT
 try { db.exec("ALTER TABLE routines ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0"); } catch {}
 // Things pinned to the top of a Bot's Library (see library.ts).
 db.exec("CREATE TABLE IF NOT EXISTS library_pins (bot_id TEXT NOT NULL, key TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (bot_id, key))");
+// The apps a Bot may read and never change (connectors.ts). Kept apart from which apps it has, so switching an app off
+// and on again, also from a phone, does not lift it.
+db.exec("CREATE TABLE IF NOT EXISTS app_reads (bot_id TEXT NOT NULL, connector_id TEXT NOT NULL, PRIMARY KEY (bot_id, connector_id))");
 // The link a Page is shared by (see share.ts), or "" when it is not shared.
 try { db.exec("ALTER TABLE pages ADD COLUMN share TEXT NOT NULL DEFAULT ''"); } catch {}
 // Who wrote what a Page holds now ("you", "bot", or "" from before this was kept), and what it held earlier (pages.ts).

@@ -6,7 +6,7 @@
 // the app says changes things. That is nothing the Bot could not already do by itself in chat. Everything else
 // keeps its saved value, with the reason. Answers are text from outside: one plain capped line, never Markdown,
 // never shown to a model, never written back into the Page.
-import { callTool, connectorsFor, readsOnly, type ConnectorRow } from "./connectors.ts";
+import { callTool, connectorsFor, onlyReads, readsOnly, type ConnectorRow } from "./connectors.ts";
 import { get, hasRule } from "./db.ts";
 import { scrubSecrets } from "./vault.ts";
 import { MAX_LIVE, callKey, livesIn, oneLine, type LiveValue } from "../web/src/page-button.ts";
@@ -74,7 +74,8 @@ export async function liveValues(page: { id: string; bot_id: string; content: st
     const c = mine.find((x) => x.name.toLowerCase() === v.connector.toLowerCase());
     if (!c) return { why: get("SELECT 1 FROM connectors WHERE name = ? COLLATE NOCASE", v.connector) ? "off" : "missing" };
     if (!hasRule(page.bot_id, "connector", `${c.id}:${v.tool}`)) return { why: "rule" };
-    if ((await reads(c, v.tool)) === false) return { why: "writes" };
+    const only = await reads(c, v.tool);
+    if (only === false || (!only && onlyReads(page.bot_id, c.id))) return { why: "writes" };
     const got = await answer(page.bot_id, c, v, fresh);
     if (got.failed || got.text === undefined) return { why: "failed" };
     const value = pick(scrubSecrets(got.text), v.path);

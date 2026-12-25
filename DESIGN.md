@@ -447,3 +447,5 @@ were not seen, so the behaviour is theirs and every look is ours.
 - **Your bubble** in the light theme is the Bot's colour, darkened just enough for white words to reach 4.5:1 (blue
   1285ff becomes 0c73e0). The face and the Send button keep the colour itself.
 - **Right-to-left**: a list, a quote and a one-line preview each take the side of their own words.
+- **Only read** sits under the app's own switch in Details as a checkbox, since it is a limit on something switched on and
+  not a second thing to switch on. It answers at once with what is left ("Atlas can use 1 of its 2 tools").

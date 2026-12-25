@@ -203,7 +203,8 @@ export function connectorStatus(id: string) {
   return { state: "idle" as const };
 }
 
-export type ConnectorTool = { name: string; description: string; inputSchema: unknown };
+/** `reads`: the app itself says that this one only reads. */
+export type ConnectorTool = { name: string; description: string; inputSchema: unknown; reads: boolean };
 export async function listTools(c: ConnectorRow, signal?: AbortSignal): Promise<ConnectorTool[]> {
   const { client } = await connect(c);
   const tools: ConnectorTool[] = [];
@@ -211,7 +212,7 @@ export async function listTools(c: ConnectorRow, signal?: AbortSignal): Promise<
   try {
     do {
       const page = await client.listTools(cursor ? { cursor } : undefined, { timeout: 30_000, signal });
-      for (const t of page.tools) tools.push({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema });
+      for (const t of page.tools) tools.push({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema, reads: t.annotations?.readOnlyHint === true });
       cursor = page.nextCursor;
     } while (cursor && tools.length < 500);
   } catch (e) { return failed(c, e, "Could not list the tools of"); }
@@ -268,11 +269,23 @@ export function connectorsFor(botId: string): ConnectorRow[] {
     "SELECT c.* FROM connectors c JOIN bot_connectors b ON b.connector_id = c.id WHERE b.bot_id = ? ORDER BY c.name", botId);
 }
 
+/** The Bots that may only read in this app. */
+export const readersOf = (connector: string) => all<{ bot_id: string }>("SELECT bot_id FROM app_reads WHERE connector_id = ?", connector).map((b) => b.bot_id);
+export const onlyReads = (botId: string, connector: string) => !!get("SELECT 1 FROM app_reads WHERE bot_id = ? AND connector_id = ?", botId, connector);
+/** Why this Bot may not call this tool although it has the app, or "" when it may ask. Looked at before every call and before
+ *  any approval, so no "Always allow", no Auto Review and no button on a Page gets round it. An app that does not say
+ *  whether a tool only reads is taken at its worst. */
+export async function refusal(botId: string, c: ConnectorRow, tool: string): Promise<string> {
+  if (!onlyReads(botId, c.id) || (await readsOnly(c, tool)) === true) return "";
+  return `This Bot may only read in ${c.name}, and ${c.name} does not say that ${tool} only reads. Nothing was called. The user can change this in the Bot's Details, under Connected apps.`;
+}
+
 export async function removeConnector(id: string) {
   await disconnect(id);
   authUrls.delete(id); verifiers.delete(id); lastError.delete(id);
   run("DELETE FROM connectors WHERE id = ?", id);
   run("DELETE FROM bot_connectors WHERE connector_id = ?", id);
+  run("DELETE FROM app_reads WHERE connector_id = ?", id);
   // Saved "always allow" answers belonged to this exact connector; they must not carry to a new one.
   run("DELETE FROM rules WHERE kind = 'connector' AND pattern LIKE ?", `${id}:%`);
   setKey(`connector:${id}`, "");

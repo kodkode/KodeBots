@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Connector, type State } from "./api.ts";
+import { api, door, type Bot, type Connector, type State } from "./api.ts";
 import { AppTile, Avatar, Modal } from "./ui.tsx";
 import { sure } from "./ask-box.tsx";
 
@@ -74,15 +74,16 @@ function Row({ c, state, refresh, fresh }: { c: Connector; state: State; refresh
         <div className="app-bots" role="group" aria-label={`Bots that may use ${title}`}>
           <span className="muted small">{on.size ? "Bots that may use it:" : "No Bot may use it yet. Choose who may:"}</span>
           <div className="chips pick">
-            {state.bots.map((b) => <button key={b.id} type="button" className={"chip" + (on.has(b.id) ? " on" : "")} aria-pressed={on.has(b.id)} onClick={() => give(b.id)}><Avatar bot={b} size={16} /><span dir="auto">{b.name.trim()}</span></button>)}
+            {state.bots.map((b) => <button key={b.id} type="button" className={"chip" + (on.has(b.id) ? " on" : "")} aria-pressed={on.has(b.id)} onClick={() => give(b.id)}><Avatar bot={b} size={16} /><span dir="auto">{b.name.trim()}</span>{on.has(b.id) && c.readers?.includes(b.id) && <span className="muted">only reads</span>}</button>)}
           </div>
+          {on.size > 0 && <span className="muted small">In a Bot’s Details you can let it only read here.</span>}
         </div>
       )}
       {err && <p className="error small">{err}</p>}
       {result?.ok && (
         <details className="toollist">
           <summary className="muted small">What it can do: {result.tools.length} tool{result.tools.length === 1 ? "" : "s"}</summary>
-          {result.tools.map((t: any) => <div key={t.name}><code>{t.name}</code> <span className="muted">{t.description}</span></div>)}
+          {result.tools.map((t: any) => <div key={t.name}><code>{t.name}</code>{t.reads && <span className="muted"> · only reads</span>} <span className="muted">{t.description}</span></div>)}
         </details>
       )}
       <div className="row">
@@ -105,6 +106,29 @@ export const FEATURED: { name: string; title: string; description: string; url: 
   { name: "google-calendar", title: "Google Calendar", description: "Search events and schedule meetings.", url: "https://calendarmcp.googleapis.com/mcp/v1" },
   { name: "slack", title: "Slack", description: "Search and read channels, send messages.", url: "https://mcp.slack.com/mcp" },
 ];
+
+/** Under an app a Bot has: may it change things there, or only look? The server holds it to that before any approval. */
+export function OnlyReads({ bot, c, call }: { bot: Bot; c: Connector; call: (method: string, url: string, body?: unknown) => Promise<any> }) {
+  const only = !!c.readers?.includes(bot.id), name = bot.name.trim(), title = appTitle(c);
+  const [note, setNote] = useState(""), [busy, setBusy] = useState(false);
+  const set = async (to: boolean) => {
+    setBusy(true); setNote("");
+    try {
+      await call("PUT", `/api/bots/${bot.id}/connectors/${c.id}/reads`, { only: to });
+      if (!to || c.status.state === "needs-sign-in") return;
+      const r = await api("POST", `/api/connectors/${c.id}/test`, {});
+      if (!r.ok) return;
+      const n = r.tools.filter((t: any) => t.reads).length, all = r.tools.length;
+      setNote(n ? `${name} can use ${n} of its ${all} tools.` : `${title} does not say which of its tools only read, so ${name} can use none of them now.`);
+    } catch { /* said at the top of the window */ } finally { setBusy(false); }
+  };
+  return (
+    <div className="only-reads">
+      <label><input type="checkbox" checked={only} disabled={door.limited || busy} onChange={(e) => void set(e.target.checked)} /> <span>Only read in {title}, never change or send anything</span></label>
+      {note && <p className="muted small" role="status">{note}</p>}
+    </div>
+  );
+}
 
 export function Connectors({ state, refresh, close, start }: { state: State; refresh: () => Promise<void>; close: () => void; /** Opened for this app (its name in FEATURED): its form is filled in already. */ start?: string | null }) {
   const blank = { name: "", description: "", kind: "remote" as "remote" | "command", url: "", command: "", args: "", client_id: "", client_secret: "" };

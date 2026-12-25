@@ -40,7 +40,8 @@ export async function signInStand(port = 0) {
     const m = JSON.parse(raw); said.calls.push(m.method);
     if (m.id === undefined) return res.writeHead(202).end();
     const result = m.method === "initialize" ? { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "stand", version: "1" } }
-      : m.method === "tools/list" ? { tools: [{ name: "search_pages", description: "Search your pages.", inputSchema: { type: "object" } }, { name: "write_page", description: "Write a page.", inputSchema: { type: "object" } }] } : {};
+      : m.method === "tools/list" ? { tools: [{ name: "search_pages", description: "Search your pages.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }, { name: "write_page", description: "Write a page.", inputSchema: { type: "object" } }] }
+      : m.method === "tools/call" ? { content: [{ type: "text", text: `${m.params.name} was called` }] } : {};
     return json(200, { jsonrpc: "2.0", id: m.id, result });
   });
   await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
