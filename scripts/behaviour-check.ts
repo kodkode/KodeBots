@@ -504,6 +504,21 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
   } catch (e) { failed++; console.log(`FAIL  taking back broke off: ${e instanceof Error ? e.stack : e}`); }
   finally { for (const n of ["check-kept.md", "check-link.md"]) fs.rmSync(at(n), { force: true }); await call("DELETE", `/api/bots/${a}`); }
 }
+// Alone: it changes a setting that every Bot goes by.
+{
+  console.log("-- stopping a group between two turns");
+  const a = await mk("Behaviour check group stop");
+  const b = await mk("Behaviour check 3"), g = (await call("POST", "/api/groups", { name: "Behaviour check stop", botIds: [a, b] })).json.id;
+  const old = (await call("GET", "/api/state")).json.settings.rollover_tokens, said = (id: string) => !!get("SELECT 1 FROM items WHERE group_id = ? AND bot_id = ? AND kind = 'assistant'", g, id);
+  try {
+    await call("PUT", "/api/settings", { rollover_tokens: 1 }); // every answer is followed by tidying up, while the Bot is still at work
+    await call("POST", `/api/groups/${g}/messages`, { text: "pass to Behaviour-check-3" });
+    await until(async () => said(a) && (await detail(a)).bot.running);
+    await call("POST", `/api/bots/${a}/stop`); await idle(a); await wait(1200);
+    check("stopped after its answer, a Bot does not wake the next one", said(a) && !said(b) && !(await detail(b)).bot.running);
+  } finally { await call("PUT", "/api/settings", { rollover_tokens: old }); await call("DELETE", `/api/groups/${g}`); await call("DELETE", `/api/bots/${b}`); }
+  await call("DELETE", `/api/bots/${a}`);
+}
 // Alone and last: this one stops every Bot there is.
 {
   console.log("-- stopping everything");

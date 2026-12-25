@@ -397,7 +397,7 @@ export type Job = {
   soon?: boolean;          // "Send now": the run that is going on takes it in after its present step
 };
 /** `dropped`: it was still waiting its turn when the Bot was stopped, so nothing of it ran. */
-export type RunResult = { status: "done" | "error" | "stopped" | "skipped"; text: string; cost?: number; dropped?: boolean };
+export type RunResult = { status: "done" | "error" | "stopped" | "skipped"; text: string; cost?: number; dropped?: boolean; /** Stop was pressed, though its answer was finished already. */ halted?: boolean };
 
 const running = new Map<string, AbortController>();
 const queues = new Map<string, { job: Job; done: (r: RunResult) => void }[]>();
@@ -741,6 +741,7 @@ async function runBot(botId: string, job: Job): Promise<RunResult> {
   } finally {
     running.delete(botId);
     result.cost = endRunCost(botId);
+    result.halted = abort.signal.aborted;
     // The answer to a Bot's message goes back to the Bot that sent it: shown in its chat now, and given to
     // its model as a note on its next turn. It does not wake that Bot, so two Bots cannot keep each other busy.
     runGroup.delete(botId);

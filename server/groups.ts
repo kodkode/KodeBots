@@ -84,7 +84,7 @@ function wake(group: Group, bot: BotRow, origin: "chat" | "bot", from?: string) 
   void submit(bot.id, { text, origin, label: from, groupId: group.id }).then((res) => {
     // Stopped before its turn came: the Bot has not read these lines, so it is shown them next time.
     if (res.dropped) run("UPDATE group_members SET last_seen = MIN(last_seen, ?) WHERE group_id = ? AND bot_id = ?", seen, group.id, bot.id);
-    if (res.status !== "done" || !res.text) return;
+    if (res.status !== "done" || res.halted || !res.text) return; // stopped while tidying up after its answer: that ends the round too
     // A reply that mentions other members passes them the turn, within the limit.
     for (const next of mentioned(res.text, membersOf(group.id), bot.id)) {
       const used = turns.get(group.id) ?? 0;
