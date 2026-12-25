@@ -187,6 +187,7 @@ web address yourself), open "Sign-in (OAuth) options" and paste the client ID an
 
 - Your own copy runs with `npm start` on port 8787: it builds the interface and serves that fixed build.
 - A separate development copy: `BOTCLAW_DEV=1 BOTCLAW_DATA=/some/scratch/dir PORT=8790 node server/index.ts`.
+  With `BOTCLAW_PHONE_LOCAL=1` its phone access answers on this Mac only, which is all a simulator needs.
   It has its own data folder, so testing never touches real Bots or keys.
 - `BOTCLAW_BROWSER_IDLE_MIN` sets how many minutes the Bots' browser may sit unused before it is closed
   (default 10; fractions work, for testing).

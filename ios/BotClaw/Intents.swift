@@ -154,7 +154,7 @@ struct StartDictationIntent: AudioRecordingIntent, LiveActivityIntent {
             if await SiriDictation.shared.start(botId: to.id, name: name, color: color) {
                 return .result(dialog: "Listening.")
             }
-            said = try await $message.requestValue("What do you want to tell \(name)?") ?? ""
+            said = try await $message.requestValue("What do you want to tell \(name)?")
         }
         let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .result(dialog: "There was nothing to send.") }

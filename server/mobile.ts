@@ -43,6 +43,9 @@ const CERT = path.join(DATA_DIR, "phone-cert.pem");
 const KEY = path.join(DATA_DIR, "phone-key.pem");
 export const MOBILE_PORT = Number(process.env.PORT ?? 8787) + 10;
 export const REMOTE_PORT = MOBILE_PORT + 1;   // this Mac only: where the tunnel hands requests over
+// A development copy can keep its phone access to this Mac: a simulator needs no more, and nothing on the home network can knock.
+const LOCAL_ONLY = process.env.BOTCLAW_DEV === "1" && process.env.BOTCLAW_PHONE_LOCAL === "1";
+const doorAddress = () => (LOCAL_ONLY ? "127.0.0.1" : lanAddress());
 const TUNNEL_READY = `http://127.0.0.1:${MOBILE_PORT + 2}/ready`; // the tunnel program's own "am I connected"
 
 /** The tunnel's address ("bots.example.com"), written by scripts/tunnel.sh, or "" when none is set up. */
@@ -85,7 +88,7 @@ const attempts: number[] = [];
 export async function startPhonePairing() {
   const { fingerprint } = ensureCert();
   pairing = { code: randomBytes(5).toString("hex").toUpperCase(), until: Date.now() + 10 * 60_000 };
-  const payload = { host: lanAddress(), port: MOBILE_PORT, fp: fingerprint, code: pairing.code };
+  const payload = { host: doorAddress(), port: MOBILE_PORT, fp: fingerprint, code: pairing.code };
   return { ...payload, qr: await QRCode.toString(JSON.stringify(payload), { type: "svg", margin: 1 }) };
 }
 export async function phoneStatus() {
@@ -97,7 +100,7 @@ export async function phoneStatus() {
     try { connected = (await fetch(TUNNEL_READY, { signal: AbortSignal.timeout(700) })).ok; } catch { /* not running */ }
   }
   return {
-    enabled, listening: !!server, address: lanAddress(), port: MOBILE_PORT,
+    enabled, listening: !!server, address: doorAddress(), port: MOBILE_PORT,
     fingerprint: enabled && fs.existsSync(CERT) ? ensureCert().fingerprint : "",
     // "notified" says whether a phone asked for notifications; its push address itself stays in the database.
     devices: all("SELECT id, name, kind, created, last_seen, push_token != '' AS notified FROM phone_devices ORDER BY created"),
@@ -255,7 +258,7 @@ export function applyPhoneAccess() {
     const { cert, key } = ensureCert();
     server = https.createServer({ cert, key, minVersion: "TLSv1.2" }, (req, res) => void handle(req, res));
     server.on("error", (e) => { console.error("phone access:", e.message); server = null; });
-    server.listen(MOBILE_PORT, "0.0.0.0");
+    server.listen(MOBILE_PORT, LOCAL_ONLY ? "127.0.0.1" : "0.0.0.0");
   } else if (!want && server) {
     server.closeAllConnections();
     server.close();
