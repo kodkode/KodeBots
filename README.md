@@ -1255,6 +1255,11 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
   (`readOnlyHint`); a tool that says nothing is left out, and the window says how many tools remain. This trusts the app's
   word: one that wrongly calls a tool read-only would get past. Switching the app off and on again does not lift it, and a
   phone can see it but not change it.
+- **"Yes" or "no" typed at a waiting card answers it** (`web/src/yes-no.ts`), in English or Hebrew, as in Grok Bot; before, the
+  message waited in line behind that same card. A line above the box says what Return will do. It presses the card's own
+  button, so an edited draft goes out as edited, and never means "Always allow". Left as an ordinary message: anything longer,
+  two cards waiting at once, or a card that came up after you began typing. A card out of sight is shown first. In the Mac
+  window only so far, not on the iPhone.
 - **Stop everything**, on Today, in the search box, on the iPhone and through Siri ("Stop my Bots in KodeBots"): every Bot stops now, and no routine, watch, webhook, email
   or Slack trigger starts until you press Resume, also after a restart. What came due meanwhile is noted as skipped and waits for its
   next time; a one-time routine says in the chat that it did not run. You can still write to a Bot or run a routine by hand.

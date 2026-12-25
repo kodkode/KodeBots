@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FEATURED, SignInAgain } from "./connectors.tsx";
+import { yesOrNo } from "./yes-no.ts";
 import { FilesTouched } from "./kept.tsx";
 import { api, door, upload, type Bot, type Detail, type Item, type State } from "./api.ts";
 import { AppTile, FilePreview, Pictures, fileSize, isImageName, Avatar, Icon, Md, behindText, messageHint, onColor, timeLabel, useAutoGrow } from "./ui.tsx";
@@ -378,16 +379,16 @@ function ItemViewInner({ item, bot, onError, openPages, actions, onReply, retry 
       if (Array.isArray(d.draft)) return <DraftCard item={item} onError={onError} />;
       const decide = (decision: string) => api("POST", `/api/approvals/${item.id}`, { decision }).catch((e) => onError(e.message));
       return (
-        <div className="card approval">
+        <div className="card approval" data-answer={item.id}>
           <div className="card-label">Needs your OK{d.origin !== "chat" ? " · started without you, expires in 30 minutes" : ""}</div>
           <div className="card-title">{cap(d.title)}</div>
           <pre className="card-detail" dir="auto">{d.summary}</pre>
           {d.reason && <div className="card-reason">{d.reason}</div>}
           {d.warning && <div className="card-warning">{d.warning}</div>}
           <div className="row">
-            {!(d.macOnly && door.limited) && <button className="primary" onClick={() => decide("once")}>Allow once</button>}
+            {!(d.macOnly && door.limited) && <button className="primary" data-yes onClick={() => decide("once")}>Allow once</button>}
             {d.rule && !door.limited && <button onClick={() => decide("always")}>Always allow {d.rule.kind === "command" ? <code>{d.rule.pattern}</code> : d.rule.kind === "connector" ? "this tool" : d.rule.kind === "phone" ? "this on your iPhone" : d.rule.kind === "image" ? "creating pictures" : d.rule.kind === "search" ? "web searches" : "on this site"}</button>}
-            <button onClick={() => decide("deny")}>Deny</button>
+            <button data-no onClick={() => decide("deny")}>Deny</button>
           </div>
           {d.macOnly && door.limited && <div className="muted small">To allow this, answer on the Mac.</div>}
         </div>
@@ -566,7 +567,7 @@ function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void
   const heading = fields.find((f) => !f.long && (f.key === "subject" || f.key === "title"));
   const app = String(d.app ?? "").trim() || cap(d.title);
   return (
-    <div className="card approval draft">
+    <div className="card approval draft" data-answer={item.id}>
       <div className="draft-head">
         <AppTile name={app} size={18} />
         <span className="draft-app-name">{app}</span>
@@ -594,9 +595,9 @@ function DraftCard({ item, onError }: { item: Item; onError: (m: string) => void
         {d.rule && !door.limited && <button className="link" disabled={busy} title="Send this, and let this Bot use this tool without a draft from now on"
           onClick={() => void sure("Send this and stop drafting?", { text: "From now on this Bot uses this tool without showing you a draft first.", yes: "Send and stop drafting" }).then((ok) => { if (ok) decide("always"); })}>Stop drafting</button>}
         <span className="grow" />
-        <button className="link" disabled={busy} onClick={() => decide("deny")}>Discard</button>
+        <button className="link" disabled={busy} data-no onClick={() => decide("deny")}>Discard</button>
         <button className="link" disabled={busy} title="Keep it as a Page, with your changes. Nothing is sent." onClick={() => decide("save")}>Save Draft</button>
-        <button className="primary" disabled={busy} onClick={() => decide("once")}>{edited ? "Send with my edits" : "Send"}</button>
+        <button className="primary" disabled={busy} data-yes onClick={() => decide("once")}>{edited ? "Send with my edits" : "Send"}</button>
       </div>
     </div>
   );
@@ -934,8 +935,26 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
   useEffect(takeWaiting, [takeWaiting]);
   const dropping = useDropFiles(input, addFiles); // anywhere on this chat
 
+  // A card waiting for a yes or no can be answered by typing it (yes-no.ts). Only when there is one such card, and it was
+  // there before this message was begun: a "yes" meant for something else must not land on a card that has just come up.
+  const cards = detail.items.filter((i) => i.kind === "approval" && i.data.status === "pending"), open = cards.length === 1 ? cards[0] : null;
+  const begun = useRef("");
+  useEffect(() => { if (!draft) begun.current = open?.id ?? ""; }, [draft, open?.id]);
+  const plain = open && begun.current === open.id && !files.length && !comments.length && !replyTo && !(open.data.macOnly && door.limited);
+  const typed = plain ? yesOrNo(draft, Array.isArray(open.data.draft)) : null;
+  const typedDoes = typed === "yes" ? (Array.isArray(open?.data.draft) ? "sends the draft above" : "allows this once") : Array.isArray(open?.data.draft) ? "discards the draft above" : "denies this";
+
   const send = async () => {
     const text = draft.trim();
+    if (typed) {
+      // The card's own button is pressed, so a draft goes out as it was edited there. Out of sight, it is shown first.
+      const card = document.querySelector(`[data-answer="${open!.id}"]`), button = card?.querySelector<HTMLButtonElement>(`[data-${typed}]`);
+      if (!button || button.disabled) return;
+      const at = button.getBoundingClientRect(), pane = button.closest(".transcript")?.getBoundingClientRect();
+      if (pane && (at.top < pane.top || at.bottom > pane.bottom)) { button.scrollIntoView({ block: "center" }); return; }
+      hush(); setDraft(""); setMention(null); button.click();
+      return;
+    }
     if ((!text && !files.length && !comments.length) || uploading) return;
     if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
     hush();
@@ -1000,6 +1019,7 @@ function Composer({ bot, detail, state, input, replyTo, setReplyTo, onError, ref
             ))}
           </div>
         )}
+        {typed && <p className="typed-answer" role="status">Return {typedDoes}.</p>}
         {replyTo && (
           <div className="replying">
             <Icon name="reply" size={13} />
