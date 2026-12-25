@@ -11,6 +11,7 @@ import path from "node:path";
 import { DATA_DIR, WORKSPACE, all, get, run } from "../server/db.ts";
 import { readMail } from "../server/mail-text.ts";
 import { writePage } from "../server/pages.ts";
+import { whyNot } from "../server/plain-error.ts";
 import { PHONE_ALLOW, PHONE_EVENTS } from "../server/phone-policy.ts";
 import { DAYS, describeSchedule, nextRun, scheduleSchema, type Schedule } from "../server/schedule.ts";
 
@@ -562,6 +563,25 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
     check("one you added can be removed", (await call("DELETE", `/api/providers/${strict}`)).status === 200 && !(await listed(strict)));
     check("one the app comes with cannot", (await call("DELETE", "/api/providers/openai")).status === 400 && !!(await listed("openai")));
   } finally { stand.close(); await call("DELETE", `/api/bots/${bot}`); for (const id of [strict, open, none]) await call("DELETE", `/api/providers/${id}`); }
+}
+{
+  console.log("-- what could not be reached is told in plain words");
+  const why = (url: string) => fetch(url).then(() => "", (e) => whyNot(e) ?? "");
+  const shut = http.createServer(); await new Promise<void>((done) => shut.listen(0, "127.0.0.1", done));
+  const port = (shut.address() as { port: number }).port; await new Promise((done) => shut.close(done));
+  check("nothing at the address", await why(`http://127.0.0.1:${port}/`) === "nothing answers at that address", await why(`http://127.0.0.1:${port}/`));
+  check("no such server", /no server by that name/.test(await why("https://nowhere.invalid/")), await why("https://nowhere.invalid/"));
+  check("an error of another kind is left as it is", whyNot(new Error("the token is wrong")) === undefined);
+  const page = http.createServer((_req, res) => { res.writeHead(502, { "content-type": "text/html" }).end("<html><body>Bad gateway</body></html>"); });
+  await new Promise<void>((done) => page.listen(0, "127.0.0.1", done));
+  const app = async (name: string, more: object) => {
+    const { id } = (await call("POST", "/api/connectors", { name, description: "", ...more })).json;
+    const said = (await call("POST", `/api/connectors/${id}/test`)).json; await call("DELETE", `/api/connectors/${id}`); return String(said.error);
+  };
+  const [site, none] = [await app("check-website", { kind: "remote", url: `http://127.0.0.1:${(page.address() as { port: number }).port}/mcp` }), await app("check-program", { kind: "command", command: "no-such-program", args: [] })];
+  page.close();
+  check("a website that is not an app is told as that, without its page", /answers with a web page, not as an app/.test(site) && !/[<>]/.test(site), site);
+  check("a program that is not there is named", /the program “no-such-program” is not on this Mac/.test(none), none);
 }
 // Alone and last: this one stops every Bot there is.
 {

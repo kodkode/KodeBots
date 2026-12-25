@@ -1269,6 +1269,9 @@ starters and Copy on code; **its code up to `98381c4` has been built on the Mac,
   added yourself can be removed again, unless a Bot uses it.
 - **When a model does not answer, the chat says why in plain words**: no credit, a refused or missing key, a model that is not
   there, a limit, no connection. It never shows the provider's raw answer; about a key it has a button to Models & keys.
+- **Channels and connected apps say in plain words why they do not work**: a refused token or mail password, a wrong address, no
+  connection, a missing Slack permission. A channel shows "Checking…" until the service has really taken its details, and a reply
+  that could not be sent is told under Settings, Channels.
 - **Stop everything**, on Today, in the search box, on the iPhone and through Siri ("Stop my Bots in KodeBots"): every Bot stops now, and no routine, watch, webhook, email
   or Slack trigger starts until you press Resume, also after a restart. What came due meanwhile is noted as skipped and waits for its
   next time; a one-time routine says in the chat that it did not run. You can still write to a Bot or run a routine by hand.

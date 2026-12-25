@@ -4,6 +4,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { all, get, getKey, run, setKey } from "./db.ts";
+import { whyNot } from "./plain-error.ts";
 
 // Connectors are MCP servers: the standard way apps (mail, calendars, chat, trackers...) expose tools.
 // The MCP client runs here, in the app, for every model provider, so each call passes an approval card.
@@ -147,7 +148,10 @@ function explain(c: ConnectorRow, e: unknown, doing: string): Error {
   if (/dynamic client registration|registration_endpoint/i.test(message)) {
     return new Error(`"${c.name}" needs a client ID before anyone can sign in. Remove this connector and add it again with the client ID and secret from the service, under "Sign-in (OAuth) options".`);
   }
-  return new Error(scrub(c.id, `${doing} "${c.name}": ${message}`));
+  // An address that answers with a web page is a website, or a server in trouble: its page is not something to read out.
+  const page = /<(!doctype|html|head|body)\b/i.test(message), status = (e as { code?: unknown })?.code;
+  const why = whyNot(e) ?? (page ? `that address answers with a web page, not as an app${typeof status === "number" && status > 0 ? ` (error ${status})` : ""}. Check the address` : message);
+  return new Error(scrub(c.id, `${doing} "${c.name}": ${why}`));
 }
 async function failed(c: ConnectorRow, e: unknown, doing: string): Promise<never> {
   const err = explain(c, e, doing);

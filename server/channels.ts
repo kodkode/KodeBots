@@ -9,6 +9,7 @@ import { yesOrNo } from "../web/src/yes-no.ts";
 import { heldSince, resumeEverything, stopEverything } from "./scheduler.ts";
 import type { BotRow } from "./tool-types.ts";
 import { authenticated } from "./mail-auth.ts";
+import { whyNot } from "./plain-error.ts";
 
 // Channels let the user talk to their Bots from somewhere other than this app. An inbound message carries
 // the user's authority, so the whole design is about who may send one:
@@ -28,7 +29,8 @@ export type Kind = keyof Config;
 
 const read = (): Config => { try { return JSON.parse(getKey("channels") ?? "{}"); } catch { return {}; } };
 const write = (c: Config) => setKey("channels", Object.keys(c).length ? JSON.stringify(c) : "");
-const state: Record<Kind, { running: boolean; error: string; pairCode?: string; pairUntil?: number }> = {
+// "works" is set once the service has taken the saved details; "unsent" says why the last reply did not go out.
+const state: Record<Kind, { running: boolean; error: string; works?: boolean; unsent?: string; pairCode?: string; pairUntil?: number }> = {
   telegram: { running: false, error: "" }, slack: { running: false, error: "" }, email: { running: false, error: "" },
 };
 
@@ -45,7 +47,7 @@ export function channelStatus() {
     },
   };
 }
-const pub = (k: Kind) => ({ running: state[k].running, error: state[k].error, pairCode: state[k].pairUntil && state[k].pairUntil! > Date.now() ? state[k].pairCode : undefined });
+const pub = (k: Kind) => ({ running: state[k].running, works: !!state[k].works, error: state[k].error || state[k].unsent || "", pairCode: state[k].pairUntil && state[k].pairUntil! > Date.now() ? state[k].pairCode : undefined });
 
 export function configure(kind: Kind, input: Record<string, unknown>) {
   const c = read();
@@ -134,6 +136,14 @@ async function deliver(via: string, raw: string, fallbackBot: string | undefined
   }
 }
 
+/** What went wrong with a service, in words that say what to do. */
+const trouble = (who: string, e: any) => { const why = whyNot(e); return why ? `Could not reach ${who}: ${why}. KodeBots keeps trying.` : String(e?.message ?? e); };
+/** Notes whether the last reply went out. A reply that is lost shows under Settings, Channels until one gets through. */
+function sent(kind: Kind, who = "", e?: any) {
+  if (e) console.error(`${kind}:`, e.message);
+  state[kind].unsent = !e ? "" : `The last reply was not sent. ${e.code === "EAUTH" ? `${who[0].toUpperCase()}${who.slice(1)} does not accept this address and password.` : trouble(who, e).replace(" KodeBots keeps trying.", "")}`;
+}
+
 // --- Telegram: long polling, so nothing on this Mac is exposed to the internet ---------------
 
 const TG = process.env.BOTCLAW_TELEGRAM_API ?? "https://api.telegram.org";
@@ -143,20 +153,23 @@ async function telegramLoop(run: number) {
   let offset = 0;
   const call = async (token: string, method: string, body: unknown, timeout = 40_000) => {
     const res = await fetch(`${TG}/bot${token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
-    const data = await res.json() as any;
-    if (!data.ok) throw new Error(data.description ?? `Telegram error ${res.status}`);
+    const data = await res.json().catch(() => ({})) as any;
+    // 404 is what Telegram says to something that is not shaped like a token.
+    if (!data.ok && (res.status === 401 || res.status === 404)) throw new Error("Telegram does not accept the bot token. Copy it again from @BotFather.");
+    if (!data.ok && res.status === 409) throw new Error("Another program already answers for this Telegram bot. Give KodeBots a bot of its own.");
+    if (!data.ok) throw new Error((res.status < 500 && data.description) || `Telegram has trouble just now (error ${res.status}). KodeBots keeps trying.`);
     return data.result;
   };
   const send = (token: string, chatId: number) => async (text: string) => {
     for (let i = 0; i < text.length; i += 3900) await call(token, "sendMessage", { chat_id: chatId, text: text.slice(i, i + 3900) });
   };
   s.running = true; s.error = "";
-  while (run === tgRun) {
+  while (run === tgRun) { // the first look does not wait for a message, so a wrong token shows at once
     const cfg = read().telegram;
     if (!cfg?.enabled || !cfg.token) break;
     try {
-      const updates = await call(cfg.token, "getUpdates", { offset, timeout: 25, allowed_updates: ["message"] });
-      s.error = "";
+      const updates = await call(cfg.token, "getUpdates", { offset, timeout: s.works ? 25 : 0, allowed_updates: ["message"] });
+      s.error = ""; s.works = true;
       for (const u of updates) {
         offset = u.update_id + 1;
         const msg = u.message;
@@ -168,15 +181,23 @@ async function telegramLoop(run: number) {
           continue;
         }
         if (msg.chat.id !== cfg.chatId) continue; // anyone else is ignored without a reply
-        void deliver("Telegram", msg.text, cfg.botId, reply).catch((e) => console.error("telegram:", e.message));
+        void deliver("Telegram", msg.text, cfg.botId, reply).then(() => sent("telegram"), (e) => sent("telegram", "Telegram", e));
       }
     } catch (e: any) {
       if (run !== tgRun) break;
-      s.error = /Unauthorized|401/.test(e.message) ? "Telegram rejected the bot token." : e.name === "TimeoutError" ? "" : e.message;
+      s.error = s.works && e.name === "TimeoutError" ? "" : trouble("Telegram", e);
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
   if (run === tgRun) s.running = false;
+}
+
+/** Slack's answers are single words made for programs ("missing_scope"). */
+function slackSays(data: { error?: string; needed?: string }, token: string, status: number) {
+  const which = token.startsWith("xapp-") ? "app-level token (xapp-…)" : "bot token (xoxb-…)";
+  if (/auth|token|account_inactive/.test(data.error ?? "")) return `Slack does not accept the ${which}. Copy it again from your Slack app's settings.`;
+  if (data.error === "missing_scope") return `Your Slack app is missing a permission: ${data.needed || "see the scopes named above"}. Add it to the ${which}, then install the app again.`;
+  return data.error ? `Slack answered “${data.error}”.` : `Slack has trouble just now (error ${status}). KodeBots keeps trying.`;
 }
 
 // --- Slack: Socket Mode, an outbound connection, so no public address is needed --------------
@@ -187,8 +208,8 @@ async function slackLoop(run: number) {
   const s = state.slack;
   const api = async (token: string, method: string, body?: unknown) => {
     const res = await fetch(`https://slack.com/api/${method}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30_000) });
-    const data = await res.json() as any;
-    if (!data.ok) throw new Error(`Slack: ${data.error}`);
+    const data = await res.json().catch(() => ({})) as any;
+    if (!data.ok) throw new Error(slackSays(data, token, res.status));
     return data;
   };
   s.running = true; s.error = "";
@@ -196,10 +217,13 @@ async function slackLoop(run: number) {
     const cfg = read().slack;
     if (!cfg?.enabled || !cfg.appToken || !cfg.botToken) break;
     try {
+      // The bot token is used only for replies: without this look, a wrong one would show when the first reply is lost.
+      await api(cfg.botToken, "auth.test");
       const { url } = await api(cfg.appToken, "apps.connections.open");
       await new Promise<void>((resolve) => {
         const ws = new WebSocket(url);
         const stop = setInterval(() => { if (run !== slackRun) ws.close(); }, 2000);
+        ws.onopen = () => { s.error = ""; s.works = true; };
         ws.onclose = () => { clearInterval(stop); resolve(); };
         ws.onerror = () => ws.close();
         ws.onmessage = (ev) => {
@@ -232,13 +256,12 @@ async function slackLoop(run: number) {
             return;
           }
           if (e.user !== cur.userId) return;
-          void deliver("Slack", e.text, cur.botId, reply).catch((err) => console.error("slack:", err.message));
+          void deliver("Slack", e.text, cur.botId, reply).then(() => sent("slack"), (err) => sent("slack", "Slack", err));
         };
       });
-      s.error = "";
     } catch (e: any) {
       if (run !== slackRun) break;
-      s.error = /invalid_auth|not_authed/.test(e.message) ? "Slack rejected a token." : e.message;
+      s.error = trouble("Slack", e);
       await new Promise((r) => setTimeout(r, 8000));
     }
   }
@@ -293,14 +316,16 @@ async function emailLoop(run: number) {
               text: out, inReplyTo: mail.messageId, references: mail.messageId, headers: { "Auto-Submitted": "auto-replied" },
             });
           };
-          void deliver("Email", text, cfg.botId, reply).catch((e) => console.error("email:", e.message));
+          void deliver("Email", text, cfg.botId, reply).then(() => sent("email"), (e) => sent("email", `the mail server ${cfg.smtpHost}`, e));
         }
       } finally { lock.release(); }
       await client.logout();
-      s.error = "";
+      s.error = ""; s.works = true;
     } catch (e: any) {
       if (run !== mailRun) break;
-      s.error = /auth|credentials|login/i.test(e.message) ? "The mail server rejected the login." : e.message;
+      // The library's own words for a refused login are "Command failed"; the mark on the error tells them apart.
+      s.error = e.authenticationFailed || /auth|credentials|login/i.test(e.message) ? "The mail server does not accept this address and password. Many providers want an app password here, made in your mail account's security settings."
+        : trouble(`the mail server ${cfg.imapHost}`, e);
       try { client.close(); } catch {}
     }
     await new Promise((r) => setTimeout(r, 60_000));
@@ -309,7 +334,7 @@ async function emailLoop(run: number) {
 }
 
 function restart(kind: Kind) {
-  state[kind].running = false; state[kind].error = "";
+  state[kind].running = false; state[kind].error = ""; state[kind].works = false; state[kind].unsent = "";
   if (kind === "telegram") void telegramLoop(++tgRun);
   if (kind === "slack") void slackLoop(++slackRun);
   if (kind === "email") void emailLoop(++mailRun);

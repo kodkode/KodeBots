@@ -442,14 +442,16 @@ function Channels({ state, onError }: { state: State; onError: (m: string) => vo
       </select>
     </label>
   );
-  const head = (title: string, c: any) => (
+  const head = (title: string, c: any) => (<>
     <div className="row between">
       <strong>{title}</strong>
       <span className="row">
-        {c.error ? <span className="pill bad">{c.error.slice(0, 60)}</span> : c.configured && c.enabled ? <span className={"pill " + (c.paired ? "ok" : "warn")}>{c.paired ? "Connected" : "Not paired yet"}</span> : <span className="pill">Off</span>}
+        {!(c.configured && c.enabled) ? <span className="pill">Off</span> : c.error ? <span className="pill bad">Not working</span> : !c.works ? <span className="pill">Checking…</span>
+          : <span className={"pill " + (c.paired ? "ok" : "warn")}>{c.paired ? "Connected" : "Not paired yet"}</span>}
       </span>
     </div>
-  );
+    {c.configured && c.enabled && c.error && <p className="error small" role="status">{c.error}</p>}
+  </>);
   const pairing = (kind: "telegram" | "slack", c: any, where: string) => c.configured && !c.paired && (
     c.pairCode
       ? <div className="note">Send this code to your bot {where} within 10 minutes: <code className="code-big">{c.pairCode}</code></div>
