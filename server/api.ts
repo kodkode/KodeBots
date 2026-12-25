@@ -768,7 +768,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       const known = get<{ name: string }>("SELECT name FROM connectors WHERE name = ? COLLATE NOCASE", held.connector);
       throw new HttpError(409, known ? `${known.name} isn't switched on for ${name}.` : `${held.connector} isn't connected.`);
     }
-    const no = await refusal(bot.id, app, held.tool);
+    const no = await refusal(bot.id, app, held.tool, AbortSignal.timeout(30_000)).catch((e) => { throw new HttpError(502, scrubSecrets(String(e?.message ?? e)).slice(0, 500)); });
     if (no) throw new HttpError(409, no.replace("This Bot", name).replace("the Bot's", "its"));
     const key = `${m[1]}\n${wanted}`;
     if (pressing.has(key)) throw new HttpError(409, "That button is already running.");

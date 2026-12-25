@@ -229,7 +229,7 @@ async function read(botId: string, w: Watch, signal?: AbortSignal, first = false
     if (!c) throw new Error("That app is not connected for this Bot any more.");
     if (first && (await readsOnly(c, w.tool)) === false) throw new Error(`${c.name} says that ${w.tool} changes things there. Only something that just reads, like a list or a search, can be watched.`);
     if (!hasRule(botId, "connector", `${c.id}:${w.tool}`)) throw new Error(`This Bot has no “always allow” for ${w.tool} in ${c.name}. Let the Bot use it once in chat and choose Always allow, then try again.`);
-    const no = await refusal(botId, c, w.tool);
+    const no = await refusal(botId, c, w.tool, signal);
     if (no) throw new Error(no);
     lines = linesOf(await callTool(c, w.tool, w.args, signal ?? AbortSignal.timeout(120_000)));
   }

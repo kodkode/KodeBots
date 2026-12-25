@@ -84,7 +84,7 @@ export const CONNECTOR_TOOLS = [
     summarize: (i) => `${i.connector} · ${i.tool}`,
     run: async (i, ctx) => {
       const c = find(ctx, i.connector);
-      const no = await refusal(ctx.bot.id, c, i.tool);
+      const no = await refusal(ctx.bot.id, c, i.tool, ctx.signal);
       if (no) throw new Error(no);
       const request: ApprovalRequest = {
         title: `use ${c.name}: ${i.tool}`,

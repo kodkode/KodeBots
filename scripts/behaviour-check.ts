@@ -373,6 +373,12 @@ const parts: Record<string, (a: string) => Promise<void>> = {
       check("it is told only of the tools it can use", /search_pages/.test(await last()) && !/write_page/.test(await last()), await last());
       await call("PUT", `/api/bots/${a}/connectors`, { ids: [] }); await call("PUT", `/api/bots/${a}/connectors`, { ids: [id] });
       check("switching the app off and on again does not lift it", (await mine()).readers.join() === a);
+      stand.expire();
+      await say(a, `call ${app} search_pages`); await wait(800); await idle(a);
+      check("signed out, it says so, not that the tool may change things", /sign in/i.test(await last()) && !/may only read/.test(await last()), await last());
+      const pressed = await press("search_pages");
+      check("and so does a Page's button", pressed.status === 502 && /sign in/i.test(JSON.stringify(pressed.json)), pressed);
+      await fetch((await mine()).status.authUrl);
       await call("PUT", `/api/bots/${a}/connectors/${id}/reads`, { only: false });
       await say(a, `call ${app} write_page`); await until(async () => called() === 4); await idle(a);
       check("lifted, it works as before", called() === 4, await last());

@@ -274,9 +274,10 @@ export const readersOf = (connector: string) => all<{ bot_id: string }>("SELECT 
 export const onlyReads = (botId: string, connector: string) => !!get("SELECT 1 FROM app_reads WHERE bot_id = ? AND connector_id = ?", botId, connector);
 /** Why this Bot may not call this tool although it has the app, or "" when it may ask. Looked at before every call and before
  *  any approval, so no "Always allow", no Auto Review and no button on a Page gets round it. An app that does not say
- *  whether a tool only reads is taken at its worst. */
-export async function refusal(botId: string, c: ConnectorRow, tool: string): Promise<string> {
-  if (!onlyReads(botId, c.id) || (await readsOnly(c, tool)) === true) return "";
+ *  whether a tool only reads is taken at its worst. Throws when the app cannot be asked (signed out, not answering), so
+ *  that is what is said, and not that the tool may change something. */
+export async function refusal(botId: string, c: ConnectorRow, tool: string, signal?: AbortSignal): Promise<string> {
+  if (!onlyReads(botId, c.id) || (await listTools(c, signal)).find((t) => t.name === tool)?.reads) return "";
   return `This Bot may only read in ${c.name}, and ${c.name} does not say that ${tool} only reads. Nothing was called. This is set in the Bot's Details, under Connected apps.`;
 }
 
