@@ -53,6 +53,14 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   reading and for clicking or typing. Bots cannot type into password, one-time-code or payment fields.
   The browser does not stay open: a Bot's tab is closed after 10 minutes without use, and when no tab is left
   Chrome itself exits, with its cookies saved first. The next browser step opens it again.
+  Hidden or visible, it tells websites the same thing about itself: the ordinary Chrome it is, with this Mac's
+  language and time zone, and without the marks of a hidden, automated browser that sites turn away. Each Bot
+  has one tab: a link that would open a new tab opens in that tab instead. When a site still answers with an
+  "are you a robot" check or a refusal, the Bot is told so in plain words and told to stop; it never solves
+  such a check. You can pass it once yourself with "Take control", and the browser remembers. The proxy tries
+  every address of a site, IPv4 first, and still refuses a name if any of its addresses is local.
+  For development only: `BOTCLAW_CHROME` names another Chrome to run, and with `BOTCLAW_TEST_PAGES=1` names
+  under `.botclaw-test.example` lead to the made-up test address 203.0.113.1.
 - `server/connectors.ts`, `server/connector-tools.ts`: connectors to apps and services through MCP servers,
   either a remote URL (fixed token header, or OAuth sign-in) or a command run on this Mac. Only you add
   connectors, under "Connectors"; tick them per Bot under Details. Every call shows an approval card with the
@@ -71,6 +79,13 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   or email (a dedicated IMAP/SMTP mailbox). Chat apps are paired with a one-time code; email is accepted only
   from listed addresses that the mail provider authenticated. Approvals are never answered over a channel.
   Nothing is exposed to the internet: all three connect outward.
+  Photos and files sent with a message come along: Telegram photos (with or without a caption; an album is one
+  message), documents, videos, audio and voice messages; files in a Slack direct message (the Slack app needs the
+  `files:read` bot scope for these); email attachments and pictures shown inside the mail. They are saved in the
+  workspace's `uploads` folder like a file attached in the app, at most ten a message and 20 MB each, and only
+  after the sender was checked: nothing is fetched or stored for anyone but the paired chat or the allowed,
+  verified address. Whatever does not arrive (too large, could not be fetched, a missing Slack permission, a poll)
+  is named in a reply to you and in the message the Bot gets. Replies to a channel are still text only.
 - `server/api.ts`: every route the app answers, each with a name. Two doors lead to it. `server/index.ts` is
   the web server on this Mac, which serves all of them to this Mac's own browser tabs.
 - `server/mobile.ts`: phone access for the iPhone app in `ios/`. A separate HTTPS listener (main port + 10),
@@ -102,6 +117,20 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   show it. `/api/files/image` serves a workspace file only if its bytes are a PNG, JPEG, GIF or WebP, with
   that fixed type; a phone is not served images from hidden folders. Image links to the internet are never
   loaded by either app.
+- Pictures a Bot sees (`server/pictures.ts`, `server/uploads.ts`). The pictures among a message's files are shown
+  to the model itself when the Bot's run starts, in its own chat and in a group chat alike: up to eight a message.
+  Each is made ready first: at most 1568 pixels on its long side, as a JPEG unless it is small already, and HEIC,
+  TIFF, BMP and AVIF are converted. macOS's own `sips` does this, inside the Bots' shell sandbox when it runs there
+  and otherwise on the one temporary copy the app wrote (`BOTCLAW_SIPS` points tests at a stand-in). A HEIC photo
+  is also saved as a JPEG when it is uploaded, so the chat shows it. A picture that cannot be shown is never left
+  out silently: the message the model gets names it and says why. The `view_image` tool shows a Bot any picture in
+  the workspace, and a step may return pictures with its text (`Tool.run` may answer `{ text, images }`): Claude
+  gets them inside the step's result, the OpenAI format in a message from the app after the results.
+- Pictures in a long conversation (`server/providers/pictures.ts`). A request carries at most twenty pictures:
+  older ones are replaced, in that request only, by a line that says a picture was there; the stored history is
+  not changed. If a service refuses a request that holds pictures (a model that cannot see, or a picture it will
+  not take), the request is sent once more without them and the chat says the answer was written without seeing
+  them, instead of the conversation failing on every message from then on.
 - `server/team-tools.ts`: Bot-to-Bot messages (one hop only: a Bot woken by a Bot cannot hand work on) and Pages.
 - Auto Review (on for new Bots, switchable per Bot): a model checks each action before it runs and lets low-risk ones
   through; everything else, and any failed or unclear check, still shows a card. Rules are under Settings.
@@ -138,14 +167,21 @@ and team sharing. (This early list is superseded by Status below.)
 
 ## Browser limits
 
-- Bots see pages as text (visible text plus a numbered list of controls), not as images. Content inside
-  iframes, canvas-only pages and drag-and-drop are out of reach. Sites that block automated browsers may refuse it.
+- Bots see pages as text: the visible text, a numbered list of controls, and the pictures on the page with
+  their descriptions and addresses. That includes up to five visible frames and what components keep inside
+  themselves (open shadow roots). Long pages are shown a part at a time, around what is in view (12,000
+  characters, 200 controls). When the text is not enough (product photos, a chart, a layout) the `browser_look`
+  tool shows the Bot the part in view as a picture; a page that shows a saved password in plain sight is not
+  shown that way, because a picture cannot have it taken out. Drag-and-drop and closed shadow roots are out of reach.
+- Sites can still refuse the browser: for the address it comes from, for how it behaves, or with a check only
+  a person can pass. The Bot then says so instead of retrying.
 - Once you sign in to a site through "Take control" and allow clicking and typing there, a Bot acts as you on
   that site. It is told to ask in chat before sending, buying, deleting or changing settings, but that is an
   instruction to the model, not an enforced block. Use "Allow once" rather than "Always allow" on sites that matter.
 - Approval to read a site controls what comes back to the Bot, not every request: a link or redirect from an
   approved site reaches the next site before its card appears.
-- Sign-ins are kept in `data/browser-profile` and `data/browser-cookies.json`. Delete both to sign out everywhere.
+- Sign-ins are kept in `data/browser-profile` and `data/browser-cookies.json` (saved every 20 seconds while the
+  browser is in use, and when it closes). Delete both to sign out everywhere.
 - "Take control" opens a "Google Chrome for Testing" window, and is only available while no Bot is working.
 - A page a Bot left open is closed 10 minutes after the Bot stops, and the browser with it once no page is
   left. Sign-ins survive (cookies are saved on that close), but anything else on the page does not: a form
@@ -319,8 +355,8 @@ Not tested in round 8: **a real picture from OpenRouter** (it would have spent y
 their documentation of December 12 and the stand-in answers in the documented shape), a real model choosing the
 tool and writing the description, the daily cap stopping a picture, a fifth picture inside one run being refused,
 and a routine making one (with no standing permission its card waits for you, like any other card).
-A picture asked for over Telegram, Slack or email is made the same way and is in the app; channels carry text
-only, as before, so the picture itself is not sent there.
+A picture asked for over Telegram, Slack or email is made the same way and is in the app; replies to a channel
+carry text only, as before, so the picture itself is not sent there.
 Not built: video creation (Grok Bot makes short clips; it is slow, costlier, and works as a job that is checked
 on later, so it is its own piece of work), image models from providers other than OpenRouter, and a price on the
 card before you answer (OpenRouter prices some models per picture and others per token).
