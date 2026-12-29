@@ -6,6 +6,7 @@ import { resolveInWorkspace, runSandboxed, workspaceRoot } from "./sandbox.ts";
 import { firstRun, scheduleSchema, describeSchedule } from "./schedule.ts";
 import type { ToolSpec } from "./providers/types.ts";
 import { tool } from "./tool-types.ts";
+import { fileForModel } from "./pictures.ts";
 import { BROWSER_TOOLS } from "./browser-tools.ts";
 import { CONNECTOR_TOOLS } from "./connector-tools.ts";
 import { TEAM_TOOLS } from "./team-tools.ts";
@@ -65,6 +66,22 @@ export const TOOLS = [
       const stat = fs.statSync(p);
       if (stat.size > MAX_FILE) return `File is ${stat.size} bytes; too large to read whole. Use shell tools (head, grep) on it.`;
       return fs.readFileSync(p, "utf8");
+    },
+  }),
+  tool({
+    name: "view_image",
+    description:
+      "Look at a picture in the workspace: it is shown to you, so you can say what is in it, read text in it or compare it. " +
+      "Use it for a picture you downloaded or made, one another Bot left, a file the person sent that was not shown to you, " +
+      "or one from earlier in the conversation that is no longer in front of you. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and AVIF work; " +
+      "large pictures are made smaller first. Path is relative to the workspace root. The person does not see anything from this step: " +
+      "to show them a picture, name its path in your reply.",
+    input: z.object({ path: z.string().min(1).max(400) }),
+    summarize: (i) => i.path,
+    run: async (i) => {
+      const made = await fileForModel(i.path);
+      if ("skipped" in made) throw new Error(made.skipped);
+      return { text: `This is ${i.path}.`, images: [made] };
     },
   }),
   tool({

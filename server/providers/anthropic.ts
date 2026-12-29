@@ -1,7 +1,27 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { ProviderAdapter, ToolResult, TurnRequest, TurnResult } from "./types.ts";
+import type { ImageInput, ProviderAdapter, ToolResult, TurnRequest, TurnResult } from "./types.ts";
+import { GONE, UNSEEN, leftOut, maybePictures } from "./pictures.ts";
 
 type Msg = Anthropic.Beta.BetaMessageParam;
+
+const picture = (i: ImageInput) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mediaType, data: i.data } });
+
+/** The history as one request carries it: the oldest pictures beyond the limit (or, with `none`, all of them)
+ *  are replaced by a line of text. Pictures sit in a user message, or inside a step's result. The stored history is not touched. */
+export function withPictures(history: Msg[], none = false): { messages: Msg[]; pictures: number } {
+  const isPic = (b: any) => b?.type === "image";
+  const inside = (b: any): any[] => (b?.type === "tool_result" && Array.isArray(b.content) ? b.content : []);
+  let total = 0;
+  for (const m of history) if (Array.isArray(m.content)) for (const b of m.content) total += isPic(b) ? 1 : inside(b).filter(isPic).length;
+  const cut = none ? total : leftOut(total);
+  if (!cut) return { messages: history, pictures: total };
+  let seen = 0;
+  const swap = (b: any) => (isPic(b) && seen++ < cut ? { type: "text" as const, text: none ? UNSEEN : GONE } : b);
+  const messages = history.map((m) => (seen >= cut || !Array.isArray(m.content) ? m : {
+    ...m, content: m.content.map((b: any) => (inside(b).length ? { ...b, content: b.content.map(swap) } : swap(b))),
+  } as Msg));
+  return { messages, pictures: total };
+}
 
 // Models that take the server-side refusal fallback ("default" routing).
 const FALLBACK_MODELS = /claude-(fable-5-[12]|opus-5-[56]|opus-5$|sonnet-5-[56])/;
@@ -16,7 +36,7 @@ export function anthropicAdapter(apiKey: string | undefined): ProviderAdapter {
     userMessage: (text, images): Msg => ({
       role: "user",
       content: images?.length
-        ? [...images.map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mediaType, data: i.data } })), { type: "text" as const, text }]
+        ? [...images.map(picture), { type: "text" as const, text }]
         : text,
     }),
 
@@ -32,11 +52,12 @@ export function anthropicAdapter(apiKey: string | undefined): ProviderAdapter {
       };
     },
 
-    // All results of one assistant turn go back in a single user message.
+    // All results of one assistant turn go back in a single user message. A step's pictures go inside its result.
     toolResults: (results: ToolResult[]): Msg[] => [{
       role: "user",
       content: results.map((r) => ({
-        type: "tool_result" as const, tool_use_id: r.id, content: r.content, is_error: r.isError || undefined,
+        type: "tool_result" as const, tool_use_id: r.id, is_error: r.isError || undefined,
+        content: r.images?.length ? [{ type: "text" as const, text: r.content }, ...r.images.map(picture)] : r.content,
       })),
     }],
 
@@ -46,7 +67,11 @@ export function anthropicAdapter(apiKey: string | undefined): ProviderAdapter {
       const betas: string[] = [];
       if (useFallback) betas.push("server-side-fallback-2026-07-01");
 
+      // Set when the service refused the request and it holds pictures: it is sent once more without them, so a
+      // picture the service will not take (too many, too large) cannot stop the conversation for good.
+      let blind = false;
       for (let attempt = 0; ; attempt++) {
+        const { messages, pictures } = withPictures(req.history as Msg[], blind);
         const stream = client.beta.messages.stream({
           model: req.model,
           max_tokens: 64000,
@@ -57,7 +82,7 @@ export function anthropicAdapter(apiKey: string | undefined): ProviderAdapter {
             name: t.name, description: t.description, eager_input_streaming: true,
             input_schema: t.schema as Anthropic.Beta.BetaTool.InputSchema,
           })),
-          messages: req.history as Msg[],
+          messages,
           cache_control: { type: "ephemeral" },
           ...(legacy ? {} : {
             thinking: { type: "adaptive" as const, display: "summarized" as const },
@@ -76,6 +101,10 @@ export function anthropicAdapter(apiKey: string | undefined): ProviderAdapter {
         } catch (err) {
           // API errors (auth, rate limit, bad request) and user aborts go straight up. What is left is
           // a tool input the SDK could not parse or a dropped connection: re-issue the turn, twice at most.
+          if (!blind && pictures && !req.signal.aborted && err instanceof Anthropic.APIError && maybePictures(err.status) && (err.status === 413 || /image|picture|media/i.test(err.message))) {
+            blind = true;
+            continue;
+          }
           if (err instanceof Anthropic.APIError || req.signal.aborted || attempt >= 2) throw err;
           continue;
         }
@@ -101,7 +130,8 @@ export function anthropicAdapter(apiKey: string | undefined): ProviderAdapter {
             cached: message.usage.cache_read_input_tokens ?? 0,
             cacheWrite: message.usage.cache_creation_input_tokens ?? 0,
           },
-          note: fallback ? `${fallback.from?.model} declined; ${fallback.to?.model} continued this turn.` : undefined,
+          note: [fallback ? `${fallback.from?.model} declined; ${fallback.to?.model} continued this turn.` : "",
+            blind ? "The model's service did not accept the pictures in this conversation, so this was answered without them. Send a picture again, or ask for it to be looked at again, if it is needed." : ""].filter(Boolean).join(" ") || undefined,
         };
       }
     },

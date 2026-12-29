@@ -4,7 +4,8 @@
 
 export type ToolSpec = { name: string; description: string; schema: Record<string, unknown> };
 export type ToolCall = { id: string; name: string; input: unknown };
-export type ToolResult = { id: string; name: string; content: string; isError?: boolean };
+// `images`: pictures a step returned for the model to look at (view_image, a look at the browser's page).
+export type ToolResult = { id: string; name: string; content: string; isError?: boolean; images?: ImageInput[] };
 
 export type TurnRequest = {
   model: string;

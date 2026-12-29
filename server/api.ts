@@ -17,7 +17,7 @@ import { badgeSoon, countUnreadWith, seenAtMac } from "./push.ts";
 import { channelStatus, configure, removeChannel, startPairing } from "./channels.ts";
 import { listLogins, rememberTransient, removeLogin, saveLogin, scrubSecrets, siteOf, updateLogin } from "./vault.ts";
 import { imageSettings, setImageModel } from "./images.ts";
-import { imagesIn, isUpload } from "./uploads.ts";
+import { isUpload, saveUploadBytes } from "./uploads.ts";
 import { browserStatus, closePage, recordingStatus, screenshot, setHeaded, shutdownBrowser, startRecording, stopRecording } from "./browser.ts";
 import { callTool, connectorStatus, connectorsFor, listTools, readersOf, refusal, removeConnector, scrub, storeSecrets, type ConnectorRow } from "./connectors.ts";
 import { listDir, type BotRow } from "./tools.ts";
@@ -224,13 +224,7 @@ function botSummary(b: BotRow) {
 
 /** A file sent with a message lands in the workspace's uploads folder, under a name that cannot collide. */
 async function saveUpload(req: http.IncomingMessage, url: URL) {
-  const buf = await rawBody(req, 20_000_000);
-  const name = path.basename(url.searchParams.get("name") ?? "file").replace(/[^\w. -]/g, "_").slice(0, 100) || "file";
-  const rel = path.join("uploads", `${Date.now().toString(36)}-${name}`);
-  const target = resolveInWorkspace(rel);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, buf);
-  return { path: rel, name, size: buf.length, image: !!sniffImage(buf) };
+  return saveUploadBytes(url.searchParams.get("name") ?? "file", await rawBody(req, 20_000_000));
 }
 /** A question card still open when you write something else closes: your message is the answer now. */
 function closeQuestions(botId: string) {
@@ -548,10 +542,10 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       const t = plainLine(String(JSON.parse(target.data).text ?? ""));
       replyTo = { id: target.id, who: target.kind === "user" ? "You" : bot.name.trim(), text: t.length > 140 ? t.slice(0, 139) + "…" : t };
     }
-    // Attached files were saved by the upload route below. Small images among them are also shown to the model.
+    // Attached files were saved by the upload route below. The pictures among them are also shown to the model,
+    // when the Bot's run starts (agent.ts).
     const files = msg.files;
     if (!files.every(isUpload)) throw new HttpError(400, "unknown attachment");
-    const images = imagesIn(files);
     run("UPDATE bots SET read_at = ? WHERE id = ?", Date.now(), bot.id);
     badgeSoon();
     closeQuestions(bot.id);
@@ -565,7 +559,7 @@ export const routes: [name: string, method: string, pattern: RegExp, handler: Ro
       return { stopped: true };
     }
     if (stop && wasBusy) { stopBot(bot.id); return { stopped: true }; }
-    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, images, replyTo, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
+    void submit(bot.id, { text: msg.text.trim() || "(see the attached files)", origin: "chat", files, replyTo, via: who.via === "phone" ? (who.device.kind === "mac" ? who.device.name : "iPhone") : undefined });
     return { queued: wasBusy };
   }],
   ["items.react", "POST", /^\/api\/items\/([\w-]+)\/react$/, async (m, req) => {

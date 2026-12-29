@@ -1,9 +1,25 @@
 import OpenAI from "openai";
 import type { ProviderAdapter, ToolResult, TurnRequest, TurnResult } from "./types.ts";
+import { BLIND_NOTE, GONE, UNSEEN, leftOut, maybePictures } from "./pictures.ts";
 
 // One adapter for every service that speaks the OpenAI chat-completions format:
 // OpenAI, xAI Grok, OpenRouter, Ollama, LM Studio and so on. Claude never goes through here.
 type Msg = OpenAI.Chat.ChatCompletionMessageParam;
+
+/** The history as one request carries it: the oldest pictures beyond the limit (or, with `none`, all of them)
+ *  are replaced by a line of text. The stored history is not touched. */
+export function withPictures(history: Msg[], none = false): { messages: Msg[]; pictures: number } {
+  const isPic = (part: any) => part?.type === "image_url";
+  let total = 0;
+  for (const m of history) if (Array.isArray(m.content)) total += m.content.filter(isPic).length;
+  const cut = none ? total : leftOut(total);
+  if (!cut) return { messages: history, pictures: total };
+  let seen = 0;
+  const messages = history.map((m) => (seen >= cut || !Array.isArray(m.content) ? m : {
+    ...m, content: m.content.map((part: any) => (isPic(part) && seen++ < cut ? { type: "text" as const, text: none ? UNSEEN : GONE } : part)),
+  } as Msg));
+  return { messages, pictures: total };
+}
 
 export function openaiCompatAdapter(baseURL: string, apiKey: string | undefined): ProviderAdapter {
   const client = new OpenAI({ baseURL, apiKey: apiKey || "not-needed" });
@@ -27,24 +43,48 @@ export function openaiCompatAdapter(baseURL: string, apiKey: string | undefined)
       };
     },
 
-    toolResults: (results: ToolResult[]): Msg[] =>
-      results.map((r) => ({ role: "tool", tool_call_id: r.id, content: r.content })),
+    // A step's result is text in this format, so pictures a step returned follow the results in one message of
+    // their own. It is written as from the app: nothing in it is the person speaking.
+    toolResults: (results: ToolResult[]): Msg[] => {
+      const out: Msg[] = results.map((r) => ({ role: "tool", tool_call_id: r.id, content: r.content }));
+      const withPics = results.filter((r) => r.images?.length);
+      if (withPics.length) out.push({
+        role: "user",
+        content: [
+          { type: "text", text: `[From the app, not the user] ${withPics.flatMap((r) => r.images!).length > 1 ? "The pictures" : "The picture"} from the step${withPics.length > 1 ? "s" : ""} above (${withPics.map((r) => r.name).join(", ")})${withPics.flatMap((r) => r.images!).length > 1 ? ", in order" : ""}. Carry on with what you were doing.` },
+          ...withPics.flatMap((r) => r.images!.map((i) => ({ type: "image_url" as const, image_url: { url: `data:${i.mediaType};base64,${i.data}` } }))),
+        ],
+      });
+      return out;
+    },
 
     async turn(req: TurnRequest): Promise<TurnResult> {
-      const request = (withUsage: boolean) => client.chat.completions.create({
-        model: req.model,
-        stream: true,
-        ...(withUsage ? { stream_options: { include_usage: true } } : {}),
-        messages: [{ role: "system", content: req.system }, ...(req.history as Msg[])],
-        tools: req.tools.map((t) => ({
-          type: "function" as const,
-          function: { name: t.name, description: t.description, parameters: t.schema },
-        })),
-      }, { signal: req.signal });
-      // Ask for token counts; a few compatible servers reject that option, so fall back to asking without it.
-      const stream = await request(true).catch((e) => {
-        if (e instanceof OpenAI.BadRequestError) return request(false);
-        throw e;
+      const send = (blind: boolean) => {
+        const { messages } = withPictures(req.history as Msg[], blind);
+        const request = (withUsage: boolean) => client.chat.completions.create({
+          model: req.model,
+          stream: true,
+          ...(withUsage ? { stream_options: { include_usage: true } } : {}),
+          messages: [{ role: "system", content: req.system }, ...messages],
+          tools: req.tools.map((t) => ({
+            type: "function" as const,
+            function: { name: t.name, description: t.description, parameters: t.schema },
+          })),
+        }, { signal: req.signal });
+        // Ask for token counts; a few compatible servers reject that option, so fall back to asking without it.
+        return request(true).catch((e) => {
+          if (e instanceof OpenAI.BadRequestError) return request(false);
+          throw e;
+        });
+      };
+      // A model that takes no pictures refuses every request once one is in the conversation, and the conversation
+      // is replayed whole each time. So a refused request that holds pictures is sent once more without them, and
+      // the person is told why the answer did not see them.
+      let blind = false;
+      const stream = await send(false).catch((e) => {
+        if (req.signal.aborted || !(e instanceof OpenAI.APIError) || !maybePictures(e.status) || !withPictures(req.history as Msg[]).pictures) throw e;
+        blind = true;
+        return send(true).catch(() => { throw e; }); // not the pictures after all: the first answer says what is wrong
       });
 
       let text = "";
@@ -92,7 +132,7 @@ export function openaiCompatAdapter(baseURL: string, apiKey: string | undefined)
       if (finish === "length") stop = "max_tokens";
       else if (finish === "content_filter") stop = "refusal";
       else if (toolCalls.length) stop = "tool_use";
-      return { raw: [assistant], text, toolCalls, stop, usage };
+      return { raw: [assistant], text, toolCalls, stop, usage, ...(blind ? { note: BLIND_NOTE } : {}) };
     },
   };
 }

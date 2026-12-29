@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { ImageInput } from "./providers/types.ts";
 
 export type BotRow = {
   id: string; name: string; color: string; job: string; provider_id: string; model: string;
@@ -49,8 +50,11 @@ export type Tool<S extends z.ZodType> = {
   // Return a request to show an approval card before the tool runs; null or absent runs it directly.
   gate?: (input: z.infer<S>) => ApprovalRequest | null;
   summarize: (input: z.infer<S>) => string;
-  run: (input: z.infer<S>, ctx: Ctx) => Promise<string>;
+  // What the model is told. A step that has pictures for the model to look at returns them beside its text.
+  run: (input: z.infer<S>, ctx: Ctx) => Promise<string | Seen>;
 };
+/** A step's result with pictures the model is shown. The chat keeps only the text. */
+export type Seen = { text: string; images: ImageInput[] };
 export const tool = <S extends z.ZodType>(t: Tool<S>) => t;
 
 export const DENIED = "The user denied this action. Do not retry it or work around it.";

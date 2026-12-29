@@ -20,7 +20,8 @@ export function mockAdapter(): ProviderAdapter {
         ? { decision: "allow", reason: "Read-only command inside the workspace.", warning: null }
         : { decision: "ask", reason: blocked ? "Matches one of your Ask first rules." : "This changes something, so it needs your OK.", warning: /rm |delete/.test(action) ? "irreversible" : null }) };
     },
-    toolResults: (results): Entry[] => [{ role: "tool", results }],
+    // Pictures a step returned are noted in its text; the stand-in looks at nothing.
+    toolResults: (results): Entry[] => [{ role: "tool", results: results.map(({ images, ...r }) => (images?.length ? { ...r, content: `${r.content}\n[${images.length} image(s) returned]` } : r)) }],
 
     async turn(req: TurnRequest): Promise<TurnResult> {
       const history = req.history as Entry[];
@@ -96,12 +97,14 @@ export function mockAdapter(): ProviderAdapter {
           : /^back$/i.test(ask) ? { name: "browser_back", input: {} }
           : /^key (\w+)/i.test(ask) ? { name: "browser_key", input: { key: /^key (\w+)/i.exec(ask)![1] } }
           : /^read page$/i.test(ask) ? { name: "browser_read", input: {} }
+          : /^look page$/i.test(ask) ? { name: "browser_look", input: {} }
+          : /^scroll (down|up|bottom|top)$/i.test(ask) ? { name: "browser_scroll", input: { to: /^scroll (\w+)/i.exec(ask)![1].toLowerCase() } }
           : /^sign in$/i.test(ask) ? { name: "browser_sign_in", input: {} }
           : /^ask (.+)/i.test(ask) ? { name: "ask_user", input: { question: /^ask (.+)/i.exec(ask)![1], options: ["Send it now", "Review first", "Skip this week"] } }
           : /^suggest$/i.test(ask) ? { name: "suggest_routine", input: { name: "Weekly pipeline digest", prompt: "Summarise the week's pipeline and save it as a Page.", schedule: { type: "daily", time: "08:00" }, why: "You ask for this every Monday." } }
           : /^send (\S+)/i.test(ask) ? { name: "send_file", input: { path: /^send (\S+)/i.exec(ask)![1], note: "The file you asked for." } }
           : /^write (\S+) (.+)/i.test(ask) ? { name: "write_file", input: { path: /^write (\S+) (.+)/i.exec(ask)![1], content: /^write (\S+) (.+)/i.exec(ask)![2] } }
-          : /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save|web_search|remember|forget)) ?(.*)/i.test(ask) ? { name: /^use ((?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save|web_search|remember|forget))/i.exec(ask)![1], input: JSON.parse(/^use (?:phone_\w+|send_voice_memo|create_image|create_watch|create_routine|list_routines|update_routine|page_save|web_search|remember|forget) ?(.*)/i.exec(ask)![1] || "{}") }
+          : /^use ((?:phone_\w+|send_voice_memo|create_image|view_image|create_watch|create_routine|list_routines|update_routine|page_save|web_search|remember|forget)) ?(.*)/i.test(ask) ? { name: /^use ((?:phone_\w+|send_voice_memo|create_image|view_image|create_watch|create_routine|list_routines|update_routine|page_save|web_search|remember|forget))/i.exec(ask)![1], input: JSON.parse(/^use (?:phone_\w+|send_voice_memo|create_image|view_image|create_watch|create_routine|list_routines|update_routine|page_save|web_search|remember|forget) ?(.*)/i.exec(ask)![1] || "{}") }
           : /^card (.+)/i.test(ask) ? { name: "connector_card", input: { app: /^card (.+)/i.exec(ask)![1] } }
           : /^connectors$/i.test(ask) ? { name: "connector_list_tools", input: {} }
           : /^tools (.+)/i.test(ask) ? { name: "connector_list_tools", input: { connector: /^tools (.+)/i.exec(ask)![1] } }

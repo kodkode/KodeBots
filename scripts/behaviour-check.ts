@@ -617,5 +617,51 @@ await Promise.all(Object.entries(parts).map(async ([title, part], n) => {
   } catch (e) { failed++; console.log(`FAIL  stopping everything broke off: ${e instanceof Error ? e.stack : e}`); }
   finally { await call("POST", "/api/hold", { on: false }); for (const id of [a, b]) { await call("POST", `/api/bots/${id}/stop`); await call("DELETE", `/api/bots/${id}`); } }
 }
+console.log("-- pictures the model is shown");
+{
+  // A real PNG of the given size, made here: the app judges pictures by their bytes.
+  const zlib = await import("node:zlib");
+  const png = (w: number, h: number) => {
+    const chunk = (type: string, data: Buffer) => { const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8); out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(zlib.crc32(body), body.length + 4); return out; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(Buffer.alloc((w * 3 + 1) * h, 0x80))), chunk("IEND", Buffer.alloc(0))]);
+  };
+  const send = async (to: string, name: string, bytes: Buffer) => (await (await fetch(`${origin}${to}/upload?name=${encodeURIComponent(name)}`, { method: "POST", headers: { origin }, body: new Uint8Array(bytes) })).json()) as { path: string; name: string; image: boolean };
+  const said = (bot: string, group = "") => { const c = get<{ id: string }>("SELECT id FROM conversations WHERE bot_id = ? AND group_id = ? ORDER BY created DESC, rowid DESC LIMIT 1", bot, group); return c ? history(c.id).map((r) => JSON.parse(r)) : []; };
+  const asks = (id: string) => until(async () => (await items(id)).some((i) => i.kind === "approval" && i.data.status === "pending"));
+  const a = await mk("Pictures A"), b = await mk("Pictures B");
+  let g = "";
+  try {
+    const small = await send(`/api/bots/${a}`, "clipboard", png(40, 30)), notOne = await send(`/api/bots/${a}`, "fake.png", Buffer.from("just words"));
+    check("a picture sent without an ending is given one, so the chat shows it", small.image && small.name === "clipboard.png" && !notOne.image, small);
+    // The stand-in model answers a message with files by its usual steps, one of which asks first.
+    await call("POST", `/api/bots/${a}/messages`, { text: "what is in this?", files: [small.path, notOne.path] }); await asks(a);
+    const first = said(a)[0]?.text ?? "";
+    check("a picture sent with a message is shown to the model, and a file that is no picture is not", /\[1 image\(s\) attached\]/.test(first) && first.includes(`in this order: ${small.path}]`) && first.includes(`saved in the workspace: ${small.path}, ${notOne.path}]`), first);
+    await call("POST", `/api/bots/${a}/stop`); await idle(a);
+    const last = () => said(a).filter((e: any) => e.role === "tool").pop().results[0];
+    await say(a, `use view_image {"path":"${small.path}"}`); await idle(a);
+    const step = (await items(a)).filter((i) => i.kind === "tool" && i.data.tool === "view_image").pop();
+    check("view_image hands a workspace picture to the model, and the chat keeps the step's words only", last().content === `This is ${small.path}.\n[1 image(s) returned]` && step?.data.status === "done" && step.data.output === `This is ${small.path}.`, last());
+    await say(a, `use view_image {"path":"${notOne.path}"}`); await idle(a);
+    check("a file that is no picture is refused in words", last().isError && /is not a picture/.test(last().content), last());
+    await say(a, `use view_image {"path":"../botclaw.db"}`); await idle(a);
+    check("and nothing outside the workspace is looked at", last().isError && /outside the workspace/.test(last().content), last());
+    const many: string[] = []; for (let i = 0; i < 10; i++) many.push((await send(`/api/bots/${a}`, `p${i}.png`, png(20 + i, 20))).path);
+    await call("POST", `/api/bots/${a}/messages`, { text: "and these?", files: many }); await asks(a);
+    const ten = said(a).filter((e: any) => e.role === "user").pop().text;
+    check("past the eighth picture the model is told which were not shown, and how to look", /\[8 image\(s\) attached\]/.test(ten) && ten.includes(`Not shown, but in the workspace: ${many[8]}, ${many[9]}. Look at any of them with view_image.`), ten);
+    await call("POST", `/api/bots/${a}/stop`); await idle(a);
+
+    g = (await call("POST", "/api/groups", { name: "Pictures", botIds: [a, b] })).json.id;
+    const shared = await send(`/api/groups/${g}`, "shared.png", png(64, 64));
+    await call("POST", `/api/groups/${g}/messages`, { text: "@Pictures-B what is this?", files: [shared.path] }); await wait(300); await idle(b);
+    const turn = said(b, g)[0]?.text ?? "";
+    check("in a group, the Bot whose turn it is sees the picture sent with the message", /\[1 image\(s\) attached\]/.test(turn) && turn.includes(`[Attached, in the workspace: ${shared.path}]`), turn);
+    await call("POST", `/api/groups/${g}/messages`, { text: "@Pictures-B thanks" }); await wait(300); await idle(b);
+    check("and is not shown it again with the next message", !/image\(s\) attached/.test(said(b, g).filter((e: any) => e.role === "user").pop().text));
+  } catch (e) { failed++; console.log(`FAIL  pictures broke off: ${e instanceof Error ? e.stack : e}`); }
+  finally { if (g) await call("DELETE", `/api/groups/${g}`); for (const id of [a, b]) { await call("POST", `/api/bots/${id}/stop`); await call("DELETE", `/api/bots/${id}`); } }
+}
 console.log(failed ? `\n${failed} FAILED` : "\nAll passed");
 process.exit(failed ? 1 : 0);

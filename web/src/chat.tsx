@@ -14,10 +14,10 @@ import { clearComments, commentsAsText, editComment, removeComment, restoreComme
 const TOOL_LABEL: Record<string, string> = {
   phone_calendar: "Used the iPhone's calendar", phone_reminders: "Used the iPhone's reminders", phone_contacts: "Looked in the iPhone's contacts",
   phone_location: "Read where the iPhone is", phone_timer: "Used a timer on the iPhone", phone_home: "Used Apple Home", phone_health: "Read Apple Health",
-  shell: "Ran a command", read_file: "Read a file", write_file: "Wrote a file", list_dir: "Looked in a folder",
+  shell: "Ran a command", read_file: "Read a file", view_image: "Looked at a picture", write_file: "Wrote a file", list_dir: "Looked in a folder",
   web_search: "Searched the web", remember: "Saved to memory", forget: "Removed from memory", save_skill: "Saved a skill", list_skills: "Listed skills", read_skill: "Loaded a skill",
   create_routine: "Created a routine", browser_open: "Opened a page", browser_read: "Read the page", browser_click: "Clicked",
-  browser_type: "Typed", browser_sign_in: "Signed in", browser_key: "Pressed a key", browser_back: "Went back", connector_list_tools: "Checked a connector", connector_card: "Showed an app's card",
+  browser_type: "Typed", browser_sign_in: "Signed in", browser_key: "Pressed a key", browser_back: "Went back", browser_select: "Chose an option", browser_scroll: "Scrolled", browser_look: "Looked at the page", connector_list_tools: "Checked a connector", connector_card: "Showed an app's card",
   connector_call: "Used a connector", message_bot: "Messaged a Bot", page_save: "Wrote a Page", page_read: "Read a Page",
   ask_user: "Asked you", suggest_routine: "Suggested a routine", send_file: "Sent a file", create_image: "Created a picture", create_watch: "Set up a watch", list_routines: "Looked at its routines",
   update_routine: "Changed a routine", set_notifications: "Changed its notifications",
