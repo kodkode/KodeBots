@@ -10,6 +10,7 @@ import { heldSince, resumeEverything, stopEverything } from "./scheduler.ts";
 import type { BotRow } from "./tool-types.ts";
 import { authenticated } from "./mail-auth.ts";
 import { whyNot } from "./plain-error.ts";
+import { saveUploadBytes } from "./uploads.ts";
 
 // Channels let the user talk to their Bots from somewhere other than this app. An inbound message carries
 // the user's authority, so the whole design is about who may send one:
@@ -17,6 +18,8 @@ import { whyNot } from "./plain-error.ts";
 //  - email is accepted only from an allow-listed address that the mailbox provider itself authenticated.
 // Nothing is ever allowed over a channel: the Bot says it is waiting, and the card is answered in the app. It can be refused.
 // Bots reply only to the paired chat or address.
+// Photos and files sent with a message come along (see "Photos and files" below), and only ever from that same
+// paired chat or address: nothing is fetched or stored for anyone else.
 
 type Telegram = { token: string; chatId?: number; botId?: string; enabled: boolean };
 type Slack = { appToken: string; botToken: string; userId?: string; channel?: string; botId?: string; enabled: boolean };
@@ -91,27 +94,80 @@ bus.on("event", (e: any) => {
   }
 });
 
-function pickBot(text: string, fallbackId?: string): { bot: BotRow | undefined; text: string } {
+function pickBot(text: string, fallbackId?: string, alone = false): { bot: BotRow | undefined; text: string } {
   const bots = all<BotRow>("SELECT * FROM bots ORDER BY is_primary DESC, created");
   // "@Name ..." at the start sends the message to that Bot; otherwise the channel's Bot, else the primary one.
-  const m = /^@([\p{L}\p{N}\p{M}_-]+)[\s,:]+([^]*)$/u.exec(text.trim());
-  if (m) {
+  // `alone`: a photo or file came with it, so "@Name" with nothing after it is a whole caption.
+  const m = /^@([\p{L}\p{N}\p{M}_-]+)(?:[\s,:]+([^]*))?$/u.exec(text.trim());
+  if (m && (m[2] !== undefined || alone)) {
     const named = bots.find((b) => b.name.trim().replace(/\s+/g, "-").toLowerCase() === m[1].toLowerCase());
-    if (named) return { bot: named, text: m[2] };
+    if (named) return { bot: named, text: m[2] ?? "" };
   }
   return { bot: bots.find((b) => b.id === fallbackId) ?? bots[0], text: text.trim() };
 }
 
+// --- Photos and files sent with a message ----------------------------------------------------
+// A photo or file sent over a channel is saved in the workspace's uploads folder, like one attached in the app, and
+// goes to the Bot with the message. Each is fetched only when the message is about to be handed over, which is after
+// every check of who sent it. The limits are the app's own: ten files a message, 20 MB each. Whatever does not
+// arrive is named, to the person in a reply and to the Bot in the message, so neither has to guess.
+
+/** One photo or file as the channel offers it: its name (untrusted; the uploads folder cleans it), its size if known, and how to fetch it. */
+type Sent = { name: string; size?: number; get: () => Promise<Buffer> };
+const MAX_FILES = 10, MAX_BYTES = 20_000_000;
+/** A reason a file did not arrive, in words for the person. Anything else thrown is reported as "could not be fetched". */
+class Untaken extends Error {}
+
+/** The body of an answer, given up on as soon as it is larger than a file may be. */
+async function bytesOf(res: Response): Promise<Buffer> {
+  if (Number(res.headers.get("content-length") ?? 0) > MAX_BYTES) { await res.body?.cancel().catch(() => {}); throw new Untaken("over 20 MB"); }
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of res.body ?? []) {
+    size += part.length;
+    if (size > MAX_BYTES) throw new Untaken("over 20 MB");
+    parts.push(Buffer.from(part));
+  }
+  return Buffer.concat(parts);
+}
+
+/** Fetches and saves what was sent. Returns the workspace paths; what did not make it is added to `left`. */
+async function take(sent: Sent[], left: string[]): Promise<string[]> {
+  const files: string[] = [], used = new Map<string, number>();
+  for (const f of sent.slice(0, MAX_FILES)) {
+    let name = f.name.replace(/\s+/g, " ").trim().slice(0, 90) || "file";
+    // An album's photos all have one name, and files saved in the same instant under one name would replace each other.
+    const n = (used.get(name.toLowerCase()) ?? 0) + 1;
+    used.set(name.toLowerCase(), n);
+    if (n > 1) name = /\.[^./]+$/.test(name) ? name.replace(/(\.[^./]+)$/, `-${n}$1`) : `${name}-${n}`;
+    if ((f.size ?? 0) > MAX_BYTES) { left.push(`${name} (over 20 MB)`); continue; }
+    try {
+      const buf = await f.get();
+      if (buf.length > MAX_BYTES) throw new Untaken("over 20 MB");
+      if (!buf.length) throw new Untaken("it arrived empty");
+      files.push((await saveUploadBytes(name, buf)).path);
+    } catch (e) {
+      // Never the error's own words: a fetch can fail with the address in it, and Telegram's address holds the token.
+      left.push(`${name} (${e instanceof Untaken ? e.message : "could not be fetched"})`);
+    }
+  }
+  if (sent.length > MAX_FILES) left.push(`${sent.length - MAX_FILES} more ${sent.length - MAX_FILES === 1 ? "file" : "files"} (only ${MAX_FILES} go with one message)`);
+  return files;
+}
+
 const recent: number[] = [];
-async function deliver(via: string, raw: string, fallbackBot: string | undefined, reply: (text: string) => Promise<unknown>) {
+/** `sent`: photos and files that came with the message, not fetched yet. `left`: what came with it and cannot be passed on at all. */
+async function deliver(via: string, raw: string, fallbackBot: string | undefined, reply: (text: string) => Promise<unknown>, sent: Sent[] = [], left: string[] = []) {
   const now = Date.now();
   while (recent.length && recent[0] < now - 3600_000) recent.shift();
   if (recent.length >= 60 && !stopWord(raw.trim().replace(/^@\S+[\s,:]+/, ""))) { // a call to stop always gets through
     await reply("Too many messages in the last hour. Try again later, or use the app."); return; }
   recent.push(now);
-  const { bot, text } = pickBot(raw, fallbackBot);
+  const { bot, text: words } = pickBot(raw, fallbackBot, sent.length > 0);
   if (!bot) { await reply("There are no Bots yet. Create one in the KodeBots app first."); return; }
-  if (!text) return;
+  // A photo with no caption is still a message: the same words the app uses for one.
+  const text = words || (sent.length ? "(see the attached files)" : "");
+  if (!text) { if (left.length) await reply(`Not passed on to ${bot.name.trim()}: ${left.join("; ")}.`); return; }
   // "Stop" stops, at once, also from far away: it must not wait in line behind the work it is about.
   const stop = stopWord(text), changed = () => bus.emit("event", { botId: "*", type: "setup" });
   if (stop === "everything") { stopEverything(); changed(); await reply("Everything is stopped. No routine starts until you send “resume”, or press Resume in the app."); return; }
@@ -126,9 +182,15 @@ async function deliver(via: string, raw: string, fallbackBot: string | undefined
     if (said) { await reply(`${name} is still waiting. ${said === "yes" ? "To be safe, that can only be allowed" : "That has to be answered"} in the KodeBots app, on your Mac or iPhone.`); return; }
     await reply(`${name} reads this once you have answered its question in the KodeBots app.`);
   }
+  // Only now, with the sender checked and the message on its way to a Bot, is anything fetched or stored.
+  const files = await take(sent, left);
+  const untaken = left.length ? reply(`Not passed on to ${bot.name.trim()}: ${left.join("; ")}.`) : null;
+  if (!words && !files.length) { await untaken; return; } // nothing arrived that a Bot could work with, and the person is told so
+  await untaken?.catch(() => {}); // what did arrive still goes to the Bot if this note cannot be sent; its message says the same
+  const told = left.length ? `${text}\n\n[From the app, not the user: more was sent with this message over ${via} and did not arrive: ${left.join("; ")}]` : text;
   waiting.set(bot.id, reply);
   try {
-    const res = await submit(bot.id, { text, origin: "chat", via });
+    const res = await submit(bot.id, { text: told, origin: "chat", via, ...(files.length ? { files } : {}) });
     const out = res.status === "done" ? res.text || "Done." : res.status === "stopped" ? "Stopped." : `That did not finish: ${res.text || res.status}`;
     await reply(`${bot.name.trim()}: ${out}`);
   } finally {
@@ -163,6 +225,45 @@ async function telegramLoop(run: number) {
   const send = (token: string, chatId: number) => async (text: string) => {
     for (let i = 0; i < text.length; i += 3900) await call(token, "sendMessage", { chat_id: chatId, text: text.slice(i, i + 3900) });
   };
+  // A file is asked for by its ID, then fetched from an address that has the token in it: no error from here
+  // carries that address, and `take` reports any other failure in its own words.
+  const fetchFile = (token: string, id: string) => async () => {
+    const info = await call(token, "getFile", { file_id: id }).catch((e) => { throw /too big/i.test(String(e?.message)) ? new Untaken("over 20 MB, the most Telegram hands to a bot") : new Error("getFile failed"); });
+    const where = String(info?.file_path ?? "");
+    if (!where || where.split("/").includes("..")) throw new Error("no file path");
+    const res = await fetch(`${TG}/file/bot${token}/${where.split("/").map(encodeURIComponent).join("/")}`, { signal: AbortSignal.timeout(120_000) }).catch(() => { throw new Error("download failed"); });
+    if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error(`download answered ${res.status}`); }
+    return bytesOf(res);
+  };
+  /** What came with a message: photos and files to fetch, things that cannot be passed on, and words for what is neither (a place, a contact). */
+  const media = (token: string, msg: any) => {
+    const files: Sent[] = [], left: string[] = [], words: string[] = [];
+    const file = (f: any, name: string) => { if (f?.file_id) files.push({ name, size: Number(f.file_size) || undefined, get: fetchFile(token, String(f.file_id)) }); };
+    const ext = (mime: unknown, fallback: string) => /^[\w-]+\/([a-z0-9]{2,5})$/i.exec(String(mime ?? ""))?.[1] ?? fallback;
+    if (Array.isArray(msg.photo) && msg.photo.length) {
+      // Telegram offers each photo in several sizes: the largest that a bot may fetch.
+      const sizes = [...msg.photo].sort((a: any, b: any) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0));
+      file(sizes.find((p: any) => (p.file_size ?? 0) <= MAX_BYTES) ?? sizes[0], "photo.jpg");
+    }
+    // A GIF arrives as both an animation and a document: the document is the same file, with its name.
+    if (msg.document) file(msg.document, String(msg.document.file_name || `file.${ext(msg.document.mime_type, "bin")}`));
+    else if (msg.animation) file(msg.animation, String(msg.animation.file_name || "animation.mp4"));
+    if (msg.video) file(msg.video, String(msg.video.file_name || `video.${ext(msg.video.mime_type, "mp4")}`));
+    if (msg.audio) file(msg.audio, String(msg.audio.file_name || `audio.${ext(msg.audio.mime_type, "mp3")}`));
+    if (msg.voice) file(msg.voice, "voice-message.ogg");
+    if (msg.video_note) file(msg.video_note, "video-message.mp4");
+    if (msg.sticker) { if (msg.sticker.is_animated || msg.sticker.is_video) left.push("an animated sticker (only a still one is a picture)"); else file(msg.sticker, "sticker.webp"); }
+    if (msg.venue) words.push(`[Place shared: ${[msg.venue.title, msg.venue.address].filter(Boolean).join(", ")} (${msg.venue.location?.latitude}, ${msg.venue.location?.longitude})]`);
+    else if (msg.location) words.push(`[Location shared: ${msg.location.latitude}, ${msg.location.longitude}]`);
+    if (msg.contact) words.push(`[Contact shared: ${[msg.contact.first_name, msg.contact.last_name].filter(Boolean).join(" ")}, ${msg.contact.phone_number}]`);
+    for (const [key, what] of [["poll", "a poll"], ["dice", "a dice throw"], ["game", "a game"], ["story", "a story"], ["invoice", "an invoice"], ["paid_media", "paid media"], ["checklist", "a checklist"]] as const) {
+      if (msg[key]) left.push(`${what} (only text, photos and files can be passed on)`);
+    }
+    return { files, left, words };
+  };
+  // An album arrives as one message per photo, all with the same group ID: they are held for a moment and handed
+  // over as one message, so the Bot answers once and sees them together.
+  const albums = new Map<string, { said: string[]; sent: Sent[]; left: string[]; timer?: NodeJS.Timeout }>();
   s.running = true; s.error = "";
   while (run === tgRun) { // the first look does not wait for a message, so a wrong token shows at once
     const cfg = read().telegram;
@@ -174,15 +275,26 @@ async function telegramLoop(run: number) {
       for (const u of updates) {
         offset = u.update_id + 1;
         const msg = u.message;
-        if (!msg?.text || msg.chat?.type !== "private") continue; // one-to-one chats only
+        if (!msg || msg.chat?.type !== "private") continue; // one-to-one chats only
+        // A photo's or file's words are its caption. Nothing is fetched here: only what a message carries is looked at.
+        const got = media(cfg.token, msg);
+        const said = [String(msg.text ?? msg.caption ?? "").trim(), ...got.words].filter(Boolean).join("\n");
+        if (!said && !got.files.length && !got.left.length) continue; // a notice from Telegram itself, say
         const reply = send(cfg.token, msg.chat.id);
         if (!cfg.chatId) {
-          if (tryPair("telegram", msg.text)) { const c = read(); c.telegram!.chatId = msg.chat.id; write(c); cfg.chatId = msg.chat.id; await reply("Paired with KodeBots. Send a message to talk to your Bots; start with @Name to pick one."); }
+          if (tryPair("telegram", String(msg.text ?? msg.caption ?? ""))) { const c = read(); c.telegram!.chatId = msg.chat.id; write(c); cfg.chatId = msg.chat.id; await reply("Paired with KodeBots. Send a message to talk to your Bots; start with @Name to pick one."); }
           else await reply("This bot is not paired yet. Open KodeBots → Settings → Channels, start pairing, and send me the six-digit code.");
           continue;
         }
-        if (msg.chat.id !== cfg.chatId) continue; // anyone else is ignored without a reply
-        void deliver("Telegram", msg.text, cfg.botId, reply).then(() => sent("telegram"), (e) => sent("telegram", "Telegram", e));
+        if (msg.chat.id !== cfg.chatId) continue; // anyone else is ignored without a reply, and nothing of theirs is fetched
+        const hand = (words: string, files: Sent[], left: string[]) => void deliver("Telegram", words, cfg.botId, reply, files, left).then(() => sent("telegram"), (e) => sent("telegram", "Telegram", e));
+        if (!msg.media_group_id) { hand(said, got.files, got.left); continue; }
+        const key = String(msg.media_group_id), album = albums.get(key) ?? { said: [], sent: [], left: [] };
+        albums.set(key, album);
+        if (said) album.said.push(said);
+        album.sent.push(...got.files); album.left.push(...got.left);
+        clearTimeout(album.timer);
+        album.timer = setTimeout(() => { albums.delete(key); hand(album.said.join("\n"), album.sent, album.left); }, 1500);
       }
     } catch (e: any) {
       if (run !== tgRun) break;
@@ -214,6 +326,43 @@ async function slackLoop(run: number) {
     if (!data.ok) throw new Error(slackSays(data, token, res.status));
     return data;
   };
+  // A file in Slack is fetched from its private address with the bot token, which needs the files:read permission.
+  // Without it Slack answers with its sign-in page instead of the file, so that is what is looked for. The token
+  // goes to Slack's own file servers only, and is not sent on if they point somewhere else.
+  const NO_FILES = "the Slack app may not read files: add the files:read bot scope under OAuth & Permissions and install the app again";
+  const fetchFile = (token: string, f: any) => async () => {
+    const slacks = (u: URL) => (u.protocol === "https:" && (u.hostname === "slack.com" || u.hostname.endsWith(".slack.com"))) || u.origin === new URL(SLACK).origin;
+    let url: URL;
+    try { url = new URL(String(f.url_private_download || f.url_private)); } catch { throw new Untaken("Slack gave no address for it"); }
+    if (!slacks(url)) throw new Untaken("it is not kept at Slack, so it was not fetched");
+    for (let hop = 0; hop < 4; hop++) {
+      const res = await fetch(url, { headers: { authorization: `Bearer ${token}` }, redirect: "manual", signal: AbortSignal.timeout(120_000) });
+      const drop = () => res.body?.cancel().catch(() => {});
+      if (res.status >= 300 && res.status < 400) {
+        await drop();
+        try { url = new URL(res.headers.get("location") ?? "", url); } catch { break; }
+        if (!slacks(url)) break;
+        continue;
+      }
+      const html = /^text\/html/i.test(res.headers.get("content-type") ?? "") && !/html/i.test(String(f.mimetype ?? "") + String(f.filetype ?? ""));
+      if (res.status === 401 || res.status === 403 || html) { await drop(); break; }
+      if (!res.ok) { await drop(); throw new Error(`download answered ${res.status}`); }
+      return bytesOf(res);
+    }
+    throw new Untaken(NO_FILES);
+  };
+  /** The files of a message: those to fetch, and those Slack only points to or has put away. */
+  const media = (token: string, e: any) => {
+    const files: Sent[] = [], left: string[] = [];
+    for (const f of Array.isArray(e.files) ? e.files : []) {
+      const name = String(f?.name || f?.title || "file");
+      if (f?.mode === "external") left.push(`${name} (a link to a file kept outside Slack)`);
+      else if (f?.mode === "tombstone" || f?.mode === "hidden_by_limit") left.push(`${name} (Slack no longer shows it)`);
+      else if (f?.file_access === "check_file_info" || !(f?.url_private_download || f?.url_private)) left.push(`${name} (${NO_FILES})`);
+      else files.push({ name, size: Number(f.size) || undefined, get: fetchFile(token, f) });
+    }
+    return { files, left };
+  };
   s.running = true; s.error = "";
   while (run === slackRun) {
     const cfg = read().slack;
@@ -234,10 +383,14 @@ async function slackLoop(run: number) {
           if (m.envelope_id) ws.send(JSON.stringify({ envelope_id: m.envelope_id }));
           if (m.type === "disconnect") { ws.close(); return; }
           const e = m.payload?.event;
-          if (m.type !== "events_api" || e?.type !== "message" || e.bot_id || e.subtype || !e.text) return;
+          // A message with a file has the subtype "file_share" and may have no words; edits and the rest stay out.
+          if (m.type !== "events_api" || e?.type !== "message" || e.bot_id || (e.subtype && e.subtype !== "file_share")) return;
+          const hasFiles = Array.isArray(e.files) && e.files.length > 0;
+          if (!e.text && !hasFiles) return;
           // A message in a channel the app was invited to can start a routine watching it. It reaches the Bot
           // only as outside data, and nothing is posted back.
           if (e.channel_type === "channel" || e.channel_type === "group") {
+            if (!e.text) return; // a file posted with no words starts nothing
             void (async () => {
               const cur = read().slack!;
               let name = channelNames.get(e.channel);
@@ -245,7 +398,9 @@ async function slackLoop(run: number) {
                 name = await api(cur.botToken, "conversations.info", { channel: e.channel }).then((d) => String(d.channel?.name ?? "")).catch(() => "");
                 channelNames.set(e.channel, name);
               }
-              for (const r of slackRoutines(e.channel, name, e.text)) startFromOutside(r, `Slack message in #${name || e.channel}\nFrom: <@${e.user}>\n\n${String(e.text).slice(0, 15_000)}`);
+              // Files posted in a channel are named, never fetched: they are not from the paired person.
+              const names = hasFiles ? `\n\n[Files posted with it, not fetched: ${e.files.slice(0, 10).map((f: any) => String(f?.name || f?.title || "file").slice(0, 100)).join(", ")}]` : "";
+              for (const r of slackRoutines(e.channel, name, e.text)) startFromOutside(r, `Slack message in #${name || e.channel}\nFrom: <@${e.user}>\n\n${String(e.text).slice(0, 15_000)}${names}`);
             })().catch((err) => console.error("slack routine:", err.message));
             return;
           }
@@ -254,12 +409,13 @@ async function slackLoop(run: number) {
           const cur = read().slack!;
           const reply = (text: string) => api(cur.botToken, "chat.postMessage", { channel: e.channel, text: text.slice(0, 39_000) });
           if (!cur.userId) {
-            if (tryPair("slack", e.text)) { const c = read(); c.slack!.userId = e.user; c.slack!.channel = e.channel; write(c); void reply("Paired with KodeBots. Message me to talk to your Bots; start with @Name to pick one."); }
+            if (tryPair("slack", String(e.text ?? ""))) { const c = read(); c.slack!.userId = e.user; c.slack!.channel = e.channel; write(c); void reply("Paired with KodeBots. Message me to talk to your Bots; start with @Name to pick one."); }
             else void reply("This app is not paired yet. Open KodeBots → Settings → Channels, start pairing, and send me the six-digit code.");
             return;
           }
-          if (e.user !== cur.userId) return;
-          void deliver("Slack", e.text, cur.botId, reply).then(() => sent("slack"), (err) => sent("slack", "Slack", err));
+          if (e.user !== cur.userId) return; // anyone else is ignored, and nothing of theirs is fetched
+          const got = media(cur.botToken, e);
+          void deliver("Slack", String(e.text ?? ""), cur.botId, reply, got.files, got.left).then(() => sent("slack"), (err) => sent("slack", "Slack", err));
         };
       });
       // Said, and waited after: without this it would ask Slack for one connection after another without a pause.
@@ -276,6 +432,12 @@ async function slackLoop(run: number) {
 // --- Email: a dedicated mailbox the app reads and answers from -------------------------------
 
 const addr = (s: string) => s.trim().toLowerCase();
+/** What is attached to a mail. A picture shown inside the mail counts; other parts that only build its page (a font, a style sheet) do not. */
+function mailFiles(mail: Awaited<ReturnType<typeof readMail>>): Sent[] {
+  return (mail.attachments ?? [])
+    .filter((a) => Buffer.isBuffer(a.content) && (!a.related || /^image\//i.test(a.contentType ?? "")))
+    .map((a, i) => ({ name: a.filename || `attachment-${i + 1}.${/^[\w-]+\/([a-z0-9]{2,5})$/i.exec(a.contentType ?? "")?.[1] ?? "bin"}`, size: a.content.length, get: async () => a.content }));
+}
 
 let mailRun = 0;
 async function emailLoop(run: number) {
@@ -305,8 +467,11 @@ async function emailLoop(run: number) {
             // Only mail whose sender the mail server verified, so a forged "from" cannot start a routine.
             if (!authenticated(mail.headers as Map<string, unknown>, from, cfg.imapHost.toLowerCase(), cfg.authServer)) continue;
             const body = (mail.text ?? "").trim().slice(0, 15_000);
+            // What a stranger attached is named, never saved: only the allowed address can put a file in the workspace.
+            const attached = mailFiles(mail).slice(0, 10).map((f) => f.name.replace(/\s+/g, " ").slice(0, 100));
+            const names = attached.length ? `\n\n[Attached to it, not saved: ${attached.join(", ")}]` : "";
             for (const r of emailRoutines(from, mail.subject ?? "")) {
-              startFromOutside(r, `Email to the Bots' mailbox\nFrom: ${mail.from?.text ?? from}\nSubject: ${mail.subject ?? ""}\nDate: ${mail.date?.toISOString() ?? ""}\n\n${body}`);
+              startFromOutside(r, `Email to the Bots' mailbox\nFrom: ${mail.from?.text ?? from}\nSubject: ${mail.subject ?? ""}\nDate: ${mail.date?.toISOString() ?? ""}\n\n${body}${names}`);
             }
             continue;
           }
@@ -321,7 +486,8 @@ async function emailLoop(run: number) {
               text: out, inReplyTo: mail.messageId, references: mail.messageId, headers: { "Auto-Submitted": "auto-replied" },
             });
           };
-          void deliver("Email", text, cfg.botId, reply).then(() => sent("email"), (e) => sent("email", `the mail server ${cfg.smtpHost}`, e));
+          // Attachments come along, from here on only: the sender is on the list and the provider vouched for them.
+          void deliver("Email", text, cfg.botId, reply, mailFiles(mail)).then(() => sent("email"), (e) => sent("email", `the mail server ${cfg.smtpHost}`, e));
         }
       } finally { lock.release(); }
       await client.logout();

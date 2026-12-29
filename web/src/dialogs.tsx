@@ -485,7 +485,7 @@ function Channels({ state, onError }: { state: State; onError: (m: string) => vo
       </section>
       <section className="card">
         {head("Slack", st.slack)}
-        <p className="muted small">Create a Slack app with Socket Mode on, the <code>im:history</code> and <code>chat:write</code> bot scopes, and the <code>message.im</code> event. Paste its app-level token (xapp-…) and bot token (xoxb-…), then pair by sending the code in a direct message to the app.</p>
+        <p className="muted small">Create a Slack app with Socket Mode on, the <code>im:history</code>, <code>chat:write</code> and <code>files:read</code> bot scopes (the last one lets your Bots take the photos and files you send), and the <code>message.im</code> event. Paste its app-level token (xapp-…) and bot token (xoxb-…), then pair by sending the code in a direct message to the app.</p>
         <form className="form" onSubmit={(e) => { e.preventDefault(); void put("slack", { ...sl, enabled: true }).then(() => setSl({ appToken: "", botToken: "" })); }}>
           <div className="two">
             <input type="password" autoComplete="off" placeholder={st.slack.configured ? "Replace app-level token" : "App-level token"} value={sl.appToken} onChange={(e) => setSl({ ...sl, appToken: e.target.value })} required={!st.slack.configured} aria-label="Slack app-level token" />
