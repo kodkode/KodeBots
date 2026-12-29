@@ -659,10 +659,13 @@ const CHECK = `(() => {
   const text = (document.body && document.body.innerText || "").slice(0, 6000), short = text.trim().length < 1500;
   const has = (sel) => { try { return !!document.querySelector(sel); } catch { return false; } };
   const shown = (sel) => { try { return [...document.querySelectorAll(sel)].some((e) => { const r = e.getBoundingClientRect(); return r.width > 120 && r.height > 40; }); } catch { return false; } };
+  // A shop keeps its slider's parts in every page, out of sight, in case it wants them: only one that is drawn counts.
+  const drawn = (sel) => { try { return [...document.querySelectorAll(sel)].some((e) => { const r = e.getBoundingClientRect(), st = getComputedStyle(e);
+    return r.width > 20 && r.height > 15 && st.visibility !== "hidden" && st.display !== "none" && Number(st.opacity) > 0.05; }); } catch { return false; } };
   if (/^just a moment/i.test(title) || has("#challenge-running, #cf-challenge-running, #challenge-stage, #challenge-form, .cf-browser-verification, #cf-wrapper #challenge-error-title")
     || /checking (if the site connection is secure|your browser before accessing)|verifying you are human\\. this may take a few seconds/i.test(text))
     return { kind: "check", what: "Cloudflare is checking the browser", passes: true };
-  if (/_____tmd_____|\\/punish[?/]|x5secdata=/i.test(url) || has("#nc_1_wrapper, #nc_1_n1z, .nc-container, .nc_wrapper, .baxia-dialog, #baxia-dialog-content, #baxia-punish")
+  if (/_____tmd_____|\\/punish[?/]|x5secdata=/i.test(url) || drawn("#nc_1_wrapper, #nc_1_n1z, .nc-container, .nc_wrapper, .baxia-dialog, #baxia-dialog-content, #baxia-punish")
     || short && /slide to (verify|complete)|please slide to verify|unusual traffic from your network|drag the slider/i.test(text))
     return { kind: "check", what: "a slider to drag, shown to visitors it takes for a program" };
   if (has("#px-captcha, .px-captcha-container") || short && /press (&|and) hold/i.test(text)) return { kind: "check", what: "a press-and-hold check" };
@@ -681,8 +684,13 @@ const CHECK = `(() => {
 export async function robotCheck(page: Page): Promise<Check | null> {
   const found = await within(3000, page.evaluate(CHECK) as Promise<Check | null>);
   if (found && found.kind !== "box") return found;
-  // The slider some shops put over the page lives in a frame of its own.
-  if (page.frames().some((f) => f !== page.mainFrame() && SLIDER_FRAME.test(f.url()))) return { kind: "check", what: "a slider to drag, shown to visitors it takes for a program" };
+  // The slider some shops put over the page lives in a frame of its own. The same shops also run a check out of
+  // sight in such a frame on a first visit, with the page itself there in full: only a frame that is drawn counts.
+  for (const f of page.frames()) {
+    if (f === page.mainFrame() || !SLIDER_FRAME.test(f.url())) continue;
+    const box = await within(1500, (async () => (await f.frameElement()).boundingBox())()).catch(() => null);
+    if (box && box.width > 120 && box.height > 40) return { kind: "check", what: "a slider to drag, shown to visitors it takes for a program" };
+  }
   return found ?? null;
 }
 
