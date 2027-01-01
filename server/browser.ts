@@ -499,6 +499,42 @@ export async function setHeaded(want: boolean, relaunch = false): Promise<void> 
 // Above zero while the browser is being relaunched with its tabs, when it briefly has none.
 let switching = 0;
 
+/** Whether the visible window can be opened for this Bot's page now: nobody has it open, and no other Bot would lose what it is doing. */
+export function canShow(botId: string): boolean {
+  const inUse = (id: string) => busy.has(id) || (pages.get(id)?.isClosed() === false && Date.now() - (lastActive.get(id) ?? 0) < 120_000);
+  return !headed && !recording && switching === 0 && ![...new Set([...pages.keys(), ...busy.keys()])].some((id) => id !== botId && inUse(id));
+}
+/**
+ * Shows this Bot's page in the visible window until the person has passed the robot check on it, then hides the
+ * browser again. Nothing here touches the check. What the page said once it was passed comes back too (`text`), in
+ * case the site asks again afterwards. "closed": the person shut the window themselves, perhaps having passed it.
+ */
+export async function showForCheck(botId: string, signal: AbortSignal, max = 5 * 60_000): Promise<{ end: "passed" | "closed" | "late"; text?: string; url?: string }> {
+  const until = Date.now() + max;
+  let end: "passed" | "closed" | "late" = "late", text: string | undefined, url: string | undefined;
+  await setHeaded(true);
+  try {
+    const page = pages.get(botId);
+    await page?.bringToFront().catch(() => {});
+    for (let clear = 0; Date.now() < until && !signal.aborted;) {
+      await new Promise((r) => setTimeout(r, 1200));
+      if (!page || page.isClosed() || !headed) { end = "closed"; break; }
+      const check = await robotCheck(page);
+      // Twice in a row: a check is off the page for a moment while the next part of it, or the page itself, loads.
+      clear = (check && check.kind !== "box") || !(await within(2000, page.evaluate(() => document.readyState !== "loading"))) ? 0 : clear + 1;
+      if (clear < 2 || !(await arrived(page, 4000))) continue;
+      await settled(page);
+      if (await robotCheck(page).then((c) => c && c.kind !== "box")) { clear = 0; continue; }
+      end = "passed"; url = page.url();
+      text = await snapshot(page).catch(() => undefined);
+      break;
+    }
+  } finally {
+    if (headed) await setHeaded(false);
+  }
+  return { end, text, url };
+}
+
 // --- Teach a task --------------------------------------------------------------------------
 // The user demonstrates a workflow in the visible browser while a small script in the page notes each
 // click and each field they fill. This records the user, so: values of password, code and payment fields
@@ -649,9 +685,32 @@ export async function settled(page: Page, max = 6000): Promise<void> {
   }
 }
 
+/**
+ * Some shops send an outline first (a header, a footer, no title) and ask for the page itself afterwards, which takes
+ * seconds: read too early, it looks like an empty page. Waits until the page has come, or a robot check in its place.
+ * False when neither did.
+ */
+export async function arrived(page: Page, max = 10_000): Promise<boolean> {
+  const end = Date.now() + max;
+  let done = 0;
+  for (;;) {
+    const now = await within(2000, page.evaluate(() => ({
+      outline: document.contentType === "text/html" && !document.title.trim() && document.scripts.length > 3 && (document.body?.innerText.trim().length ?? 0) < 1500,
+      loaded: document.readyState === "complete",
+    })));
+    if (!now?.outline || page.isClosed() || await robotCheck(page)) return true;
+    // Everything was loaded and it still has no title some seconds later: nothing more is coming.
+    if (now.loaded && !done) done = Date.now();
+    if (Date.now() >= end || (done && Date.now() - done > 4000)) return false;
+    await page.waitForTimeout(400).catch(() => {});
+  }
+}
+
 // What a site shows a visitor it takes for a program, instead of its page. The Bot never tries to get past
 // one: it is told what it is looking at, and that only the person can pass it, in the visible window.
-export type Check = { kind: "check" | "refused" | "box"; what: string; passes?: boolean };
+// `over`: the check lies over a page that had arrived by then, so what the page says can be read, though not used.
+export type Check = { kind: "check" | "refused" | "box"; what: string; passes?: boolean; over?: boolean };
+const OVERLAY = "a check over the page, shown to visitors it takes for a program";
 const CAPTCHA_FRAME = /google\.com\/recaptcha\/|recaptcha\.net\/recaptcha\/|hcaptcha\.com\/|challenges\.cloudflare\.com\/|captcha-delivery\.com\/|arkoselabs\.com\/|funcaptcha\.com\/|geetest\.com\//i;
 const SLIDER_FRAME = /_____tmd_____|\/punish[?/]|x5secdata=/i;
 const CHECK = `(() => {
@@ -667,7 +726,7 @@ const CHECK = `(() => {
     return { kind: "check", what: "Cloudflare is checking the browser", passes: true };
   if (/_____tmd_____|\\/punish[?/]|x5secdata=/i.test(url) || drawn("#nc_1_wrapper, #nc_1_n1z, .nc-container, .nc_wrapper, .baxia-dialog, #baxia-dialog-content, #baxia-punish")
     || short && /slide to (verify|complete)|please slide to verify|unusual traffic from your network|drag the slider/i.test(text))
-    return { kind: "check", what: "a slider to drag, shown to visitors it takes for a program" };
+    return { kind: "check", what: "${OVERLAY}", over: !short && !!title.trim() };
   if (has("#px-captcha, .px-captcha-container") || short && /press (&|and) hold/i.test(text)) return { kind: "check", what: "a press-and-hold check" };
   if (/\\/sorry\\/index|\\/sorry\\//.test(url) && /unusual traffic/i.test(text)) return { kind: "check", what: "Google's unusual-traffic check" };
   if (short && /enter the characters you see|type the characters you see in this image/i.test(text)) return { kind: "check", what: "a picture of letters to type" };
@@ -689,7 +748,9 @@ export async function robotCheck(page: Page): Promise<Check | null> {
   for (const f of page.frames()) {
     if (f === page.mainFrame() || !SLIDER_FRAME.test(f.url())) continue;
     const box = await within(1500, (async () => (await f.frameElement()).boundingBox())()).catch(() => null);
-    if (box && box.width > 120 && box.height > 40) return { kind: "check", what: "a slider to drag, shown to visitors it takes for a program" };
+    if (!box || box.width <= 120 || box.height <= 40) continue;
+    const over = await within(2000, page.evaluate(() => !!document.title.trim() && (document.body?.innerText.trim().length ?? 0) >= 1500));
+    return { kind: "check", what: OVERLAY, over: !!over };
   }
   return found ?? null;
 }
@@ -740,6 +801,7 @@ export function plainError(e: unknown): Error {
     if (/^ERR_(CONNECTION|TIMED_OUT|EMPTY_RESPONSE|ADDRESS_UNREACHABLE|HTTP2|QUIC|SOCKET|SPDY|INCOMPLETE|CONTENT_LENGTH|INVALID_(HTTP_)?RESPONSE)/.test(net)) {
       return new Error(`The site did not answer properly (${net.slice(4).toLowerCase().replace(/_/g, " ")}). It may be down, slow or turning visitors away; try once more later, or use another source.`);
     }
+    if (net === "ERR_HTTP_RESPONSE_CODE_FAILURE") return new Error("The site answered with an error and no page at all. Usually there is no page at that address (any more): check it, or start from the site's home page.");
     return new Error(`The page could not be loaded (${net.slice(4).toLowerCase().replace(/_/g, " ")}).`);
   }
   if (/Download is starting/i.test(raw)) return new Error("That address is a file to download, not a page. The browser does not download files; the shell can (curl), when network access is on for this Bot.");

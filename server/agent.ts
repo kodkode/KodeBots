@@ -125,8 +125,9 @@ function buildSystem(bot: BotRow): string {
     `A page comes back as text, a part at a time around what is in view: \`browser_scroll\` shows more, \`browser_select\` ` +
     `chooses from a dropdown, and \`browser_look\` shows you the page as a picture when the text is not enough (product ` +
     `photos, charts, layout). If a page comes back marked as a robot check or a refusal, stop: do not retry it or try to ` +
-    `solve it. Tell the person they can pass it once with "Take control" in the Computer panel, after which the browser ` +
-    `remembers, or get the information another way.`,
+    `solve it. In the person's own chat the app has then usually asked them already to pass it in a window, and the result says how that went. ` +
+    `Otherwise tell them they can pass it once with "Take control" in the Computer panel, after which the browser ` +
+    `remembers, or get the information another way. A check that came up over a page leaves its text readable: use what is there.`,
     `## Searching the web\nUse \`web_search\` to find things out; open the browser when you need one page in full or have to ` +
     `do something on a site.`,
     `## Connectors\nThe person may have linked apps and services to you as connectors. Use \`connector_list_tools\` ` +

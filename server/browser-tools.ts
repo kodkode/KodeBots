@@ -1,9 +1,9 @@
 import { z } from "zod";
-import type { Locator, Page } from "playwright-core";
+import type { Locator, Page, Response } from "playwright-core";
 import { hasRule } from "./db.ts";
 import {
-  capture, fillLogin, findRef, isCrash, isSecretField, keepInTab, pageFor, pageShot, plainError, resolvePublic, robotCheck, screenshot,
-  scrollPage, settled, snapshot, takeDialogs, takePopup, working, type Check,
+  arrived, canShow, capture, fillLogin, findRef, isCrash, isSecretField, keepInTab, pageFor, pageShot, plainError, resolvePublic, robotCheck, screenshot,
+  scrollPage, settled, showForCheck, snapshot, takeDialogs, takePopup, working, type Check,
 } from "./browser.ts";
 import { rememberPage } from "./seen.ts";
 import { forModel } from "./pictures.ts";
@@ -44,13 +44,32 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Failures that are often gone a moment later: a dropped connection, a site that hung up once.
 const PASSING = /net::ERR_(CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_TIMED_OUT|TUNNEL_CONNECTION_FAILED|EMPTY_RESPONSE|HTTP2_PROTOCOL_ERROR|QUIC_PROTOCOL_ERROR|TIMED_OUT|NETWORK_CHANGED|SOCKET_NOT_CONNECTED)/;
 
+/**
+ * AliExpress sends a browser that has been there before from a shared link to "/item/123.html&channel=x?y=z", an
+ * address it then says does not exist: its "&channel" is in the wrong place. When a redirect went through such an
+ * address and ended at an error page, this is the address it meant. Otherwise null.
+ */
+function meantAddress(answer: Response | null): string | null {
+  if (!answer) return null;
+  const end = new URL(answer.url());
+  if (answer.status() < 400 && !/(^|[/_-])(error|404)([/._-]|$)/i.test(end.pathname)) return null;
+  for (let r = answer.request().redirectedFrom(); r; r = r.redirectedFrom()) {
+    const hop = new URL(r.url()), page = /^(\/.*\.html?)&[^/]*$/i.exec(hop.pathname);
+    if (page) return hop.origin + page[1];
+  }
+  return null;
+}
+
 /** Takes the Bot's tab to an address. The site was approved for reading by the caller, before any request is made. */
 async function go(ctx: Ctx, address: string): Promise<{ page: Page; status: number | null; note: string; slow?: boolean }> {
   for (let attempt = 0; ; attempt++) {
     const page = await pageFor(ctx.bot.id);
     const before = page.url();
     try {
-      const answer = await page.goto(address, { waitUntil: "domcontentloaded" });
+      let answer = await page.goto(address, { waitUntil: "domcontentloaded" });
+      // No new question is asked for it: the site's own redirect has just been to this very host.
+      const meant = meantAddress(answer);
+      if (meant) answer = await page.goto(meant, { waitUntil: "domcontentloaded" });
       // The app's own proxy refused it: the address, or one it led on to, is on this Mac or the local network.
       if (answer?.status() === 403 && (await answer.headerValue("x-kodebots").catch(() => null)) === "blocked") {
         await page.goto("about:blank").catch(() => {});
@@ -76,6 +95,10 @@ async function go(ctx: Ctx, address: string): Promise<{ page: Page; status: numb
 const TAKE_CONTROL = "The person can pass it once themselves with “Take control” in the Computer panel, and the browser remembers it afterwards: tell them that, and what you were trying to open.";
 /** What to say above a page that is not what was asked for: a robot check, a refusal, an error of the site's. */
 function warning(check: Check | null, status: number | null): string {
+  if (check?.kind === "check" && check.over) {
+    return `[A robot check has come up over this page (${check.what}). What follows is the page itself, which had arrived by then: use it, but some of it may be missing. ` +
+      `Do not click or type on this page, do not try to pass the check, and do not reload it or open more of this site now. If what you need is not below: ${TAKE_CONTROL}]\n\n`;
+  }
   if (check?.kind === "check") {
     return `[This is not the page itself: the site is showing a robot check (${check.what}). Do not try to pass it, and do not reload it or try other addresses on this site, ` +
       `which makes a site stricter. ${TAKE_CONTROL} Meanwhile, see whether web_search or another site has what is needed.]\n\n`;
@@ -90,6 +113,29 @@ function warning(check: Check | null, status: number | null): string {
   return "";
 }
 
+/**
+ * A robot check only a person can pass: asks them, and if they agree shows the page in a window on the Mac until they
+ * have. Null when that is not possible now (nobody is there to ask, or another Bot is using the browser).
+ * Asked once per site and run, so a site that keeps asking does not keep asking the person.
+ */
+async function askPerson(ctx: Ctx, host: string, url: string): Promise<{ note: string; text?: string } | null> {
+  const id = ctx.bot.id, once = `check:${siteOf(host)}`;
+  if (ctx.origin !== "chat" || ctx.inGroup || ctx.grants.has(once) || !canShow(id)) return null;
+  ctx.grants.add(once);
+  const decision = await ctx.approve({
+    title: `show you the robot check on ${host}`,
+    summary: `${host} wants to see that a person is there before it shows ${url.length > 120 ? url.slice(0, 119) + "…" : url}\nAllow this and a browser window opens on this Mac. Pass the check in it: the window closes by itself, and the work goes on.`,
+    review: false, macOnly: true,
+  });
+  if (decision !== "once" && decision !== "always") return { note: "\n[The person was asked to pass the check in a window and chose not to. Go on without this page.]" };
+  if (!canShow(id)) return { note: "\n[The window could not be opened: the browser is in use by another Bot, or is open already.]" };
+  const { end, text, url: at } = await showForCheck(id, ctx.signal);
+  if (end === "late") return { note: "\n[The window was open for the person for some minutes, but the check was not passed.]" };
+  // What was read in the window counts only if it was still this site: the person may have gone elsewhere in it.
+  const same = !!at && new URL(at).hostname === host;
+  return { note: "\n[The person opened the window for the check on this site.]", text: end === "passed" && same ? text : undefined };
+}
+
 // After anything that can change the page: make sure the Bot is still somewhere it may read, and only
 // then return what is on it. A click or redirect that lands on an unapproved site asks first.
 // `status` is what the site answered when an address was opened; `slow` says the page is known not to finish loading.
@@ -97,6 +143,8 @@ async function settle(ctx: Ctx, page: Page, note = "", from: { status?: number |
   const id = ctx.bot.id, depth = from.depth ?? 0, status = from.status ?? null;
   if (!from.slow) await page.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => {});
   await settled(page, from.slow ? 2000 : undefined);
+  const began = Date.now(), whole = from.slow || await arrived(page);
+  if (whole && Date.now() - began > 400) await settled(page, 3000); // it had to be waited for, so it has only just come
   // The step opened a new tab, which was closed (browser.ts). The Bot's own tab goes to its address instead,
   // after the same question browser_open asks, and before any request is made from this tab.
   const popup = await takePopup(id);
@@ -139,6 +187,22 @@ async function settle(ctx: Ctx, page: Page, note = "", from: { status?: number |
     if (!check) return settle(ctx, page, note, { depth: depth + 1 });
   }
   await capture(id);
+  if (check?.kind === "check" && !check.over) {
+    const asked = await askPerson(ctx, parsed.hostname, url);
+    if (asked) {
+      // The window had its own tab, and the person may have closed it: back to the page, hidden again.
+      let now = await pageFor(id);
+      if (!/^https?:/.test(now.url())) now = (await go(ctx, url)).page;
+      await settled(now);
+      await arrived(now);
+      const again = await robotCheck(now);
+      if (asked.text && again?.kind === "check" && !again.over) {
+        return asked.text + asked.note + "\n[The page above was read in that window. The site has put its check up again since, so nothing on it can be clicked now.]";
+      }
+      return settle(ctx, now, note + asked.note, { depth });
+    }
+  }
+  if (!whole && !check) note += "\n[Only the outline of this page arrived, without a title or its content. The site may be keeping the page back from this browser: do not take it for an empty page or a product that is gone. Try browser_read once in a moment; if nothing more has come, say so or use another source.]";
   const blocked = check?.kind === "check" || check?.kind === "refused";
   if (!blocked) await notePage(id, page).catch(() => {});
   return warning(check, status) + (await snapshot(page)) + note
@@ -187,6 +251,8 @@ async function press(loc: Locator): Promise<string> {
     return "";
   } catch (e) {
     if (isCrash(e) || !/Timeout \d+ms exceeded|intercepts pointer events|not visible|outside of the viewport|not stable/i.test(String((e as Error)?.message ?? e))) throw e;
+    // What lies over it may be a robot check, and that is not to be reached around.
+    if ((await robotCheck(loc.page()))?.kind === "check") throw new Error(`A robot check is over this page, so nothing on it can be clicked. ${TAKE_CONTROL}`);
     await loc.evaluate((el: HTMLElement) => el.click(), undefined, { timeout: 3000 });
     return "\n[Something was covering that element (a banner or a pop-up, perhaps), so it was clicked directly. If the page did not change, close what is in the way first.]";
   }
@@ -227,7 +293,7 @@ export const BROWSER_TOOLS = [
     description:
       "Open a web address in your browser. " + PAGE_RESULT + " The user approves each website the first time. " +
       "Only public http and https addresses work; addresses on this Mac or the local network are blocked. " +
-      "If the result begins by saying the site shows a robot check or refused the visit, stop there and tell the person: do not retry.",
+      "If the result begins by saying the site shows a robot check or refused the visit, do what it says there: do not retry.",
     input: z.object({ url: z.string().min(1).max(2000) }),
     summarize: (i) => i.url,
     run: async (i, ctx) => {

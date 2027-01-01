@@ -57,7 +57,10 @@ To add a provider with its own API shape, implement `ProviderAdapter` in `server
   language and time zone, and without the marks of a hidden, automated browser that sites turn away. Each Bot
   has one tab: a link that would open a new tab opens in that tab instead. When a site still answers with an
   "are you a robot" check or a refusal, the Bot is told so in plain words and told to stop; it never solves
-  such a check. You can pass it once yourself with "Take control", and the browser remembers. The proxy tries
+  such a check. In a Bot's own chat a card then offers to show you the check: allow it (on the Mac only) and the
+  page opens in a window until you have passed it, for five minutes at most, and the Bot goes on. You can also
+  pass it with "Take control". Either way the browser remembers. A check that comes up over a page that had
+  already arrived does not hide its text from the Bot, which may read it but not click. The proxy tries
   every address of a site, IPv4 first, and still refuses a name if any of its addresses is local.
   For development only: `BOTCLAW_CHROME` names another Chrome to run, and with `BOTCLAW_TEST_PAGES=1` names
   under `.botclaw-test.example` lead to the made-up test address 203.0.113.1.
@@ -183,6 +186,9 @@ and team sharing. (This early list is superseded by Status below.)
 - Sign-ins are kept in `data/browser-profile` and `data/browser-cookies.json` (saved every 20 seconds while the
   browser is in use, and when it closes). Delete both to sign out everywhere.
 - "Take control" opens a "Google Chrome for Testing" window, and is only available while no Bot is working.
+- Sites decide for themselves whom they check, by the network and the visits before as much as by the browser:
+  AliExpress does it now and then in an ordinary Chrome too. No setting here stops that. The card for passing a
+  check is not offered to routines, groups or work another Bot started, nor while another Bot is browsing.
 - A page a Bot left open is closed 10 minutes after the Bot stops, and the browser with it once no page is
   left. Sign-ins survive (cookies are saved on that close), but anything else on the page does not: a form
   half filled in, or where the Bot had scrolled to. The Bot's next step starts on a new, blank tab. Nothing is
